@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Breaking
+
+- Clerkenwell builds on Clapham 0.9.0. A host that also depends on Clapham takes the `v0.9.0` tag;
+  Cargo treats each Git tag as a separate `clapham` crate.
+
 ## 0.17.0
 
 ### Breaking
