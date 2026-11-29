@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.17.0
+
+### Breaking
+
+- Clerkenwell builds on Clapham 0.8.0. A host that also depends on Clapham takes the `v0.8.0` tag;
+  Cargo treats each Git tag as a separate `clapham` crate.
+
+### Fixed
+
+- Clerkenwell takes `jsonschema` 0.61.
+
 ## 0.16.0
 
 ### Breaking
