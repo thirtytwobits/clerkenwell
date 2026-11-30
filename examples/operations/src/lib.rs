@@ -32,8 +32,8 @@ use clerkenwell_events::Principal;
 use clerkenwell_schema::CollaborationExchangeMode;
 use clerkenwell_session::transport::ProjectionErrorCode;
 use clerkenwell_session::{
-    AnnouncementFeed, AuthoringStates, Held, ModificationCounter, Modified, NumberedSnapshot,
-    ProjectionFailure, ProjectionHost, ProjectionRefusal, ProjectionRegistry,
+    announce_store_changes, AnnouncementFeed, AuthoringStates, Held, ModificationCounter, Modified,
+    NumberedSnapshot, ProjectionFailure, ProjectionHost, ProjectionRefusal, ProjectionRegistry,
     ProjectionSubscription,
 };
 use clerkenwell_store::testing::MemoryStorage;
@@ -163,12 +163,13 @@ impl Tasks {
             .expect("a new set holds no other store");
         let modifications = Arc::new(ModificationCounter::default());
         let announcements = Arc::new(AnnouncementFeed::default());
-        let (numbered, announced) = (modifications.clone(), announcements.clone());
-        // Numbered once the store has saved the change, so a snapshot that
-        // reads the number before it reads the tasks is sent the change.
-        stores.changes().listen(move |_| {
-            announced.announce(&["Task"], numbered.take(), ());
-        });
+        announce_store_changes(
+            stores.changes(),
+            &[model::TASK_ENTITY],
+            modifications.clone(),
+            announcements.clone(),
+            |_| Some(()),
+        );
         Self {
             service,
             authoring: AuthoringStates::new(stores, GENERATED_COLLABORATION_SPECS, |_, _| {

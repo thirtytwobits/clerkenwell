@@ -21,7 +21,7 @@ mod subscriptions;
 pub mod testing;
 pub mod transport;
 
-pub use announcements::{Announced, AnnouncementFeed};
+pub use announcements::{announce_store_changes, Announced, AnnouncementFeed};
 pub use authoring::{AuthoringHeld, AuthoringStates, Held};
 pub use modifications::{ModificationCounter, Modified, NumberedSnapshot};
 pub use registry::ProjectionRegistry;

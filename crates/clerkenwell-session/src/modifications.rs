@@ -1,19 +1,19 @@
 //! The order of the modifications behind an application's projections.
 //!
 //! A host takes a number from its [`ModificationCounter`] for each
-//! modification it saves, and reports with each snapshot the number of the
-//! last modification the snapshot holds. A subscription is then sent each
-//! later modification once, and none its snapshot holds.
+//! modification it saves. Each snapshot reports the number through which
+//! it covers those modifications. Later numbers are eligible for delivery.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// Numbers the modifications a server program saves, in the order it saves
-/// them.
+/// Assigns successive numbers to modifications behind a host's projections.
 ///
 /// The host takes a modification's number while holding whatever keeps a
 /// snapshot from reading the data it saves, and reads [`Self::last`] for a
 /// snapshot while holding the same, so that a snapshot holds every
 /// modification numbered up to the number it reports and none after it.
+/// Store-backed projections using [`crate::announce_store_changes`] can
+/// instead report a lower bound and refresh the value on each announcement.
 #[derive(Debug, Default)]
 pub struct ModificationCounter {
     last: AtomicU64,
@@ -31,7 +31,7 @@ impl ModificationCounter {
     }
 }
 
-/// A snapshot, and the number of the last modification it holds.
+/// A snapshot and the number through which it covers all modifications.
 #[derive(Debug, Clone, PartialEq)]
 pub struct NumberedSnapshot<S> {
     pub snapshot: S,

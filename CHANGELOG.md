@@ -4,6 +4,9 @@
 
 ### Breaking
 
+- `clerkenwell-session::announce_store_changes` turns saved changes to selected
+  entities into numbered announcements for store-backed projections.
+
 - `ProjectionServer::try_serve_frames` admits authenticated text-frame sessions alongside
   WebSockets. Disable the default `websocket` feature to build the server without axum.
   `@clerkenwell/client` exports `FrameSocket`, `FrameTransport` and `FrameSession` for hosts

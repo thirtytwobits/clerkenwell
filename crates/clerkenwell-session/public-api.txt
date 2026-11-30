@@ -166,6 +166,7 @@ field clerkenwell_session::RanCommand::command: String
 field clerkenwell_session::RanCommand::modification: Option<u64>
 field clerkenwell_session::RanCommand::operation_id: Option<String>
 field clerkenwell_session::RanCommand::result: C
+fn clerkenwell_session::announce_store_changes<N: Send + Sync + 'static>(changes: &ChangeFeed, entities: &'static [&'static str], modifications: Arc<ModificationCounter>, announcements: Arc<AnnouncementFeed<N>>, describe: impl Fn(&ChangeEvent) -> Option<N> + Send + Sync + 'static)
 fn clerkenwell_session::command_reply<H: ProjectionHost>(ran: &RanCommand<H::CommandResult>, revision: u64) -> Result<Value, H::Failure>
 fn clerkenwell_session::decode_request<F: ProjectionFailure>(method: &str, params: Option<Value>) -> Option<Result<ProjectionRequest, F>>
 async fn clerkenwell_session::deliver_announcement<H, C>(host: &H, connection: &C, announced: &Announced<H::Announcement>) -> Vec<Event<H>> where H: ProjectionHost, C: ProjectionConnection<H::Patch, Held<H::Delivery>>,

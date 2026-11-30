@@ -139,15 +139,14 @@ pub trait ProjectionHost: Sync {
     type Delivery: Clone + PartialEq + Serialize + DeserializeOwned + Send;
     type MutationResult: Serialize + Send + Sync;
     type CommandResult: Serialize + Send + Sync;
-    /// The application's account of a change it makes outside any request.
+    /// The host's account of a change published on its announcement feed.
     type Announcement: Send + Sync;
     type Failure: ProjectionFailure + Send;
 
     /// The projections, mutations and commands served.
     fn registry(&self) -> &ProjectionRegistry;
 
-    /// The counter the host numbers each modification behind its projections
-    /// from, in the order it saves them.
+    /// The counter shared by the host's snapshots and the modifications behind them.
     fn modifications(&self) -> &ModificationCounter;
 
     /// The authoring states of the collaborative documents served, which the
@@ -156,8 +155,7 @@ pub trait ProjectionHost: Sync {
         None
     }
 
-    /// The feed the application announces the changes it makes outside any
-    /// request on; `None` when it announces none.
+    /// The feed for changes published by the host or its stores.
     fn announcements(&self) -> Option<&AnnouncementFeed<Self::Announcement>> {
         None
     }
@@ -165,9 +163,10 @@ pub trait ProjectionHost: Sync {
     /// `projection`'s state for a client that holds `held`, which may carry
     /// only what that client lacks. The session asks for no authoring state.
     ///
-    /// The snapshot reports the number of the last modification it holds,
-    /// read from [`Self::modifications`] while holding whatever keeps a
-    /// modification from saving the data it reads.
+    /// The snapshot covers every modification through the number it reports.
+    /// Read [`Self::modifications`] under the same lock as the data for an
+    /// exact boundary. Store-backed projections using [`crate::announce_store_changes`]
+    /// read the number before the data and refresh the value on later announcements.
     fn snapshot(
         &self,
         projection: &str,
@@ -199,8 +198,7 @@ pub trait ProjectionHost: Sync {
     /// change reaches that subscription some other way. The session asks for
     /// no authoring state: those take each change their store announces.
     ///
-    /// This and the other patch hooks are asked only for a subscription whose
-    /// snapshot does not hold the modification.
+    /// Patch hooks receive modifications numbered after the subscription's snapshot boundary.
     fn mutation_patch(
         &self,
         mutation: &str,
