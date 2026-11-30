@@ -29,7 +29,7 @@ async function importsOf(file: string): Promise<string[]> {
 }
 
 function isLoro(specifier: string): boolean {
-  return specifier === "loro-crdt" || specifier.startsWith("loro-crdt/");
+  return specifier === "#replica-runtime" || specifier === "loro-crdt" || specifier.startsWith("loro-crdt/");
 }
 
 async function reachable(entry: string): Promise<Map<string, string[]>> {

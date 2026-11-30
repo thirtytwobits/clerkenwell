@@ -7,6 +7,12 @@
   "engines": {
     "node": ">=22"
   },
+  "imports": {
+    "#replica-runtime": {
+      "browser": "loro-crdt/browser",
+      "default": "loro-crdt"
+    }
+  },
   "exports": {
     ".": {
       "@clerkenwell/source": "./src/index.ts",

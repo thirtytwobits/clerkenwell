@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- A browser application can start a collaboration replica under Vite's development server with its default configuration.
+
 ## 0.19.0
 
 ### Added

@@ -6,7 +6,8 @@
  * into an empty project, imports every entry point under plain Node, and
  * typechecks two consumers under NodeNext resolution, checking every
  * declaration file they load: a Node command-line tool using the client, and a
- * web application using all three entry points. The tarballs stay in the
+ * web application using all three entry points. It also starts a replica in
+ * Chromium under Vite's dev server and production build. The tarballs stay in the
  * directory the first argument names; otherwise they are removed.
  */
 import { execFileSync } from "node:child_process";
@@ -14,6 +15,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { checkViteConsumer } from "./vite-check.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const bin = (name) => path.join(root, "node_modules", ".bin", name);
@@ -113,7 +115,8 @@ try {
     );
     run(bin("tsc"), ["-p", `tsconfig.${name}.json`], consumer);
   }
-  console.log("The packages install, import and typecheck as a consumer receives them.");
+  await checkViteConsumer(consumer);
+  console.log("The packages install and typecheck, and the replica runs under Vite development and production.");
 } finally {
   rmSync(work, { recursive: true, force: true });
 }
