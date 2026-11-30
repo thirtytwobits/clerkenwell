@@ -1,10 +1,9 @@
-//! Authoring states answered and delivered by the session from the stores an
-//! application keeps its collaborative documents in.
+//! Authoring states and ordinary projections backed by collaborative stores.
 
 use std::future::Future;
 use std::num::NonZeroU32;
 use std::pin::pin;
-use std::sync::{Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex};
 use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
@@ -23,7 +22,8 @@ use clerkenwell_session::transport::{
     ProjectionTransportEvent,
 };
 use clerkenwell_session::{
-    deliver_change, serve, AuthoringHeld, AuthoringStates, Held, ModificationCounter, Modified,
+    announce_store_changes, deliver_announcement, deliver_change, serve, Announced,
+    AnnouncementFeed, AuthoringHeld, AuthoringStates, Held, ModificationCounter, Modified,
     NumberedSnapshot, ProjectionFailure, ProjectionHost, ProjectionRefusal, ProjectionRegistry,
     ProjectionRequest, ProjectionSubscription, ProjectionSubscriptions,
 };
@@ -141,6 +141,14 @@ static DRAFT: &GeneratedCollaborationEntitySpec = &PLANS[2];
 
 static PROJECTIONS: &[GeneratedProjectionSpec] = &[
     GeneratedProjectionSpec {
+        name: "notes.body",
+        description: DESCRIPTION,
+        depends_on: &["Note"],
+        materialization: GeneratedMaterializationPlan::Reset,
+        params_schema: OBJECT_SCHEMA,
+        snapshot_schema: OBJECT_SCHEMA,
+    },
+    GeneratedProjectionSpec {
         name: "notes.authoringState",
         description: DESCRIPTION,
         depends_on: &["Note"],
@@ -218,12 +226,14 @@ fn subscriptions_of_a_client() -> Subscriptions {
     Mutex::new(ProjectionSubscriptions::new(client()))
 }
 
-/// An application whose only projections are authoring states: notes and the
-/// catalogue in its workspace store, and drafts in a store per session.
+/// Notes and the catalogue in a workspace store, and drafts in a store per session.
 struct Library {
     authoring: AuthoringStates,
     changes: Arc<Mutex<Vec<ChangeEvent>>>,
-    modifications: ModificationCounter,
+    modifications: Arc<ModificationCounter>,
+    announcements: Arc<AnnouncementFeed<String>>,
+    /// A test can hold a note snapshot between reading its number and its document.
+    snapshot_started: Option<mpsc::Sender<mpsc::Sender<()>>>,
 }
 
 impl Library {
@@ -245,8 +255,19 @@ impl Library {
                 .register(&name, MemoryStorage::default())
                 .expect("register");
         }
+        let modifications = Arc::default();
+        let announcements = Arc::default();
+        announce_store_changes(
+            stores.changes(),
+            &["Note"],
+            Arc::clone(&modifications),
+            Arc::clone(&announcements),
+            |event| Some(event.data.resource_id.clone()),
+        );
         Self {
-            modifications: ModificationCounter::default(),
+            modifications,
+            announcements,
+            snapshot_started: None,
             authoring: AuthoringStates::new(stores, PLANS, |entity, params| match entity {
                 "Draft" => Some(format!("session/{}", params["session_id"].as_str()?)),
                 _ => Some(WORKSPACE.to_owned()),
@@ -257,6 +278,22 @@ impl Library {
 
     fn store(&self, name: &str) -> CollaborationService {
         self.authoring.stores().store(name).expect("the store")
+    }
+
+    fn note_body(&self, id: &str) -> Value {
+        self.store(WORKSPACE)
+            .read_document(NOTE, &CollaborationDocumentId::new(NOTE.name, id))
+            .expect("read")
+            .expect("a stored note")
+            .document["body"]
+            .clone()
+    }
+
+    fn listen(&self) -> mpsc::Receiver<Arc<Announced<String>>> {
+        let (sender, receiver) = mpsc::channel();
+        self.announcements
+            .listen(move |announcement| sender.send(Arc::clone(announcement)).expect("listener"));
+        receiver
     }
 
     /// Writes the first state of `plan`'s document `id` in `store`.
@@ -335,7 +372,7 @@ impl ProjectionHost for Library {
     type Delivery = ();
     type MutationResult = Value;
     type CommandResult = Value;
-    type Announcement = Value;
+    type Announcement = String;
     type Failure = Failure;
 
     fn registry(&self) -> &ProjectionRegistry {
@@ -350,13 +387,28 @@ impl ProjectionHost for Library {
         &self.modifications
     }
 
+    fn announcements(&self) -> Option<&AnnouncementFeed<String>> {
+        Some(&self.announcements)
+    }
+
     async fn snapshot(
         &self,
         projection: &str,
-        _params: &Value,
+        params: &Value,
         _held: Option<&()>,
     ) -> Result<NumberedSnapshot<Value>, Failure> {
-        panic!("the session asked the host for {projection}")
+        assert_eq!(projection, "notes.body");
+        let through = self.modifications.last();
+        if let Some(started) = &self.snapshot_started {
+            let (resume, wait) = mpsc::channel();
+            started.send(resume).expect("notify test");
+            wait.recv_timeout(Duration::from_secs(5))
+                .expect("resume snapshot");
+        }
+        Ok(NumberedSnapshot {
+            through,
+            snapshot: self.note_body(params["note_id"].as_str().expect("note id")),
+        })
     }
 
     fn delivered(&self, _snapshot: &Value) -> Option<()> {
@@ -416,13 +468,11 @@ impl ProjectionHost for Library {
 
     async fn announcement_patch(
         &self,
-        _announcement: &Value,
+        note_id: &String,
         subscription: &ProjectionSubscription<Held<()>>,
     ) -> Option<Value> {
-        panic!(
-            "the session asked the host to patch {} after an announcement",
-            subscription.projection
-        )
+        assert_eq!(subscription.projection, "notes.body");
+        (subscription.params["note_id"] == note_id.as_str()).then(|| self.note_body(note_id))
     }
 }
 
@@ -940,4 +990,85 @@ fn the_authoring_states_name_each_entity_s_plan_and_the_store_that_keeps_its_doc
         Some(WORKSPACE)
     );
     assert_eq!(library.authoring.route("Draft", &json!({})), None);
+}
+
+#[test]
+fn a_commit_after_the_snapshot_reads_its_number_still_patches_the_subscription() {
+    let mut library = Library::new(&[]);
+    library.create(WORKSPACE, NOTE, "note-1");
+    let announcements = library.listen();
+    let connection = subscriptions_of_a_client();
+    let (started, snapshot) = mpsc::channel();
+    library.snapshot_started = Some(started);
+
+    let (accepted, events) = std::thread::scope(|scope| {
+        let reading = scope.spawn(|| {
+            subscribe(&library, &connection, "notes.body", note("note-1"), None).expect("subscribe")
+        });
+        let resume = snapshot
+            .recv_timeout(Duration::from_secs(5))
+            .expect("snapshot captured its number");
+        library.commit(WORKSPACE, NOTE, "note-1", "Edited during snapshot.");
+        resume.send(()).expect("resume snapshot");
+        reading.join().expect("subscription")
+    });
+
+    assert!(
+        matches!(events.as_slice(),
+            [ProjectionTransportEvent::Snapshot { snapshot, .. }] if snapshot == "Edited during snapshot."
+        ),
+        "{events:?}"
+    );
+    let change = announcements.try_recv().expect("store announcement");
+    let patches = block_on(deliver_announcement(&library, &connection, &change));
+    assert!(
+        matches!(patches.as_slice(),
+            [ProjectionTransportEvent::Patch { subscription_id, patch, .. }]
+            if *subscription_id == accepted.subscription_id && patch == "Edited during snapshot."
+        ),
+        "{patches:?}"
+    );
+}
+
+#[test]
+fn a_snapshot_taken_after_the_commit_covers_its_queued_announcement() {
+    let library = Library::new(&[]);
+    library.create(WORKSPACE, NOTE, "note-1");
+    let announcements = library.listen();
+    library.commit(WORKSPACE, NOTE, "note-1", "Edited before snapshot.");
+    let change = announcements.try_recv().expect("store announcement");
+
+    let connection = subscriptions_of_a_client();
+    let (_, events) =
+        subscribe(&library, &connection, "notes.body", note("note-1"), None).expect("subscribe");
+    assert!(
+        matches!(events.as_slice(),
+            [ProjectionTransportEvent::Snapshot { snapshot, .. }] if snapshot == "Edited before snapshot."
+        ),
+        "{events:?}"
+    );
+    assert!(block_on(deliver_announcement(&library, &connection, &change)).is_empty());
+}
+
+#[test]
+fn a_store_announcement_patches_the_subscription_for_its_resource() {
+    let library = Library::new(&[]);
+    library.create(WORKSPACE, NOTE, "note-1");
+    library.create(WORKSPACE, NOTE, "note-2");
+    let connection = subscriptions_of_a_client();
+    subscribe(&library, &connection, "notes.body", note("note-1"), None).expect("first note");
+    let (second, _) =
+        subscribe(&library, &connection, "notes.body", note("note-2"), None).expect("second note");
+    let announcements = library.listen();
+    library.commit(WORKSPACE, NOTE, "note-2", "Second note edited.");
+
+    let change = announcements.try_recv().expect("store announcement");
+    let patches = block_on(deliver_announcement(&library, &connection, &change));
+    assert!(
+        matches!(patches.as_slice(),
+            [ProjectionTransportEvent::Patch { subscription_id, patch, .. }]
+            if *subscription_id == second.subscription_id && patch == "Second note edited."
+        ),
+        "{patches:?}"
+    );
 }

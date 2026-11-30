@@ -22,8 +22,8 @@ pub struct ProjectionSubscription<D> {
     /// host names it. `None` until such an update, or after one the host
     /// could not name.
     pub delivered: Option<D>,
-    /// The number of the last modification its snapshot holds. It is sent
-    /// each modification numbered after this once, and none up to it.
+    /// The snapshot covers every modification through this number. Later
+    /// modifications affecting this subscription are eligible for delivery.
     pub through: u64,
 }
 
