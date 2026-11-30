@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- The five filesystem and workspace crates from [Walthamstow v0.15.0](https://github.com/thirtytwobits/walthamstow/tree/50aaf93c94d008dce436e72ad82f7c425f8e3f57)
+  join the Clerkenwell workspace. Take the `walthamstow-*` and `clerkenwell-*` crates
+  from the same Clerkenwell tag. Their Rust package names and filesystem formats are preserved.
+
 ## 0.18.0
 
 ### Breaking

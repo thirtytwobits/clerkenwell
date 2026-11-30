@@ -1,0 +1,100 @@
+# The public API of walthamstow_workspace. Written by `cargo run -p clerkenwell-public-api`.
+# Types named from: anyhow, cap_std, clerkenwell_doc, clerkenwell_events, clerkenwell_schema, clerkenwell_store, jsonschema, serde, serde_json, walthamstow_kernel
+
+struct walthamstow_workspace::collaboration::AcceptedCollaborationDocument
+derive walthamstow_workspace::collaboration::AcceptedCollaborationDocument: Debug
+field walthamstow_workspace::collaboration::AcceptedCollaborationDocument::entity: String
+field walthamstow_workspace::collaboration::AcceptedCollaborationDocument::resource_id: String
+field walthamstow_workspace::collaboration::AcceptedCollaborationDocument::uninspected_reason: Option<String>
+field walthamstow_workspace::collaboration::AcceptedCollaborationDocument::value: Option<Value>
+struct walthamstow_workspace::collaboration::AcceptedRead
+field walthamstow_workspace::collaboration::AcceptedRead::value: Value
+field walthamstow_workspace::collaboration::AcceptedRead::version: CollaborationVersion
+struct walthamstow_workspace::collaboration::CollaborationUpdate
+derive walthamstow_workspace::collaboration::CollaborationUpdate: Clone, Debug
+field walthamstow_workspace::collaboration::CollaborationUpdate::base_frontier_base64: String
+field walthamstow_workspace::collaboration::CollaborationUpdate::exchange_mode: CollaborationExchangeMode
+field walthamstow_workspace::collaboration::CollaborationUpdate::fence: ImportFence
+field walthamstow_workspace::collaboration::CollaborationUpdate::intent: Option<String>
+field walthamstow_workspace::collaboration::CollaborationUpdate::operation_id: String
+field walthamstow_workspace::collaboration::CollaborationUpdate::peer_nonces: Vec<String>
+field walthamstow_workspace::collaboration::CollaborationUpdate::schema_version: u32
+field walthamstow_workspace::collaboration::CollaborationUpdate::update_base64: String
+struct walthamstow_workspace::collaboration::CollaborativeDocuments { .. }
+derive walthamstow_workspace::collaboration::CollaborativeDocuments: Clone, Debug
+fn walthamstow_workspace::collaboration::CollaborativeDocuments::accepted(&self) -> KernelResult<Vec<AcceptedCollaborationDocument>>
+fn walthamstow_workspace::collaboration::CollaborativeDocuments::accepted_read(&self, resource_id: &str) -> KernelResult<Option<AcceptedRead>>
+fn walthamstow_workspace::collaboration::CollaborativeDocuments::authoring_state(&self, resource_id: &str, held: Option<CollaborationHeld<'_>>, actor: &Principal) -> KernelResult<AuthoringState>
+fn walthamstow_workspace::collaboration::CollaborativeDocuments::bootstrap(&self, resource_id: &str, seed: &Value, check: impl Fn(&Value) -> KernelResult<()>) -> KernelResult<()>
+fn walthamstow_workspace::collaboration::CollaborativeDocuments::bootstrap_from_file(&self, resource_id: &str, seed: &Value, check: impl Fn(&Value) -> KernelResult<()>) -> KernelResult<()>
+fn walthamstow_workspace::collaboration::CollaborativeDocuments::bootstrap_update(&self, resource_id: &str, schema_version: u32, update_base64: &str, incarnation: Option<&str>, check: impl Fn(&Value) -> KernelResult<()>) -> KernelResult<()>
+fn walthamstow_workspace::collaboration::CollaborativeDocuments::document(&self, resource_id: &str) -> KernelResult<Option<Value>>
+fn walthamstow_workspace::collaboration::CollaborativeDocuments::import(&self, resource_id: &str, actor: &Principal, update: CollaborationUpdate, check: impl Fn(&Value) -> KernelResult<()>) -> KernelResult<CollaborationImportResult>
+fn walthamstow_workspace::collaboration::CollaborativeDocuments::new(service: CollaborationService, resource: &'static CollaborativeResource, publications: Option<PublicationJournal>) -> Self
+fn walthamstow_workspace::collaboration::CollaborativeDocuments::publication_pending(&self, resource_id: &str) -> bool
+fn walthamstow_workspace::collaboration::CollaborativeDocuments::published(&self, resource_id: &str, version: Option<&CollaborationVersion>) -> KernelResult<()>
+fn walthamstow_workspace::collaboration::CollaborativeDocuments::remove(&self, resource_id: &str, actor: &Principal) -> KernelResult<Option<CollaborationVersion>>
+fn walthamstow_workspace::collaboration::CollaborativeDocuments::require_document(&self, resource_id: &str) -> KernelResult<Value>
+fn walthamstow_workspace::collaboration::CollaborativeDocuments::rewrite_as(&self, actor: &Principal, resource_id: &str, operation_id: &str, intent: &str, edit: impl FnOnce(&mut Value) -> bool) -> KernelResult<Option<CollaborationImportResult>>
+fn walthamstow_workspace::collaboration::CollaborativeDocuments::summary(&self, resource_id: &str) -> KernelResult<Option<CollaborationDocumentSummary>>
+fn walthamstow_workspace::collaboration::CollaborativeDocuments::validate_accepted(&self, summary: &CollaborationDocumentSummary) -> KernelResult<()>
+fn walthamstow_workspace::collaboration::CollaborativeDocuments::writer(&self, actor: &Principal, resource_id: &str) -> KernelResult<Writer>
+struct walthamstow_workspace::collaboration::CollaborativeResource { .. }
+derive walthamstow_workspace::collaboration::CollaborativeResource: Debug
+const fn walthamstow_workspace::collaboration::CollaborativeResource::new(spec: &'static GeneratedCollaborationEntitySpec, validate: fn(&str, &Value) -> KernelResult<()>) -> Self
+field walthamstow_workspace::collaboration::CollaborativeResource::spec: &'static GeneratedCollaborationEntitySpec
+struct walthamstow_workspace::collaboration::Writer
+field walthamstow_workspace::collaboration::Writer::accepted: CollaborationAuthoringState
+fn walthamstow_workspace::collaboration::Writer::incremental_update_base64(&self) -> KernelResult<String>
+fn walthamstow_workspace::collaboration::Writer::peer_nonces(&self) -> Vec<String>
+field walthamstow_workspace::collaboration::Writer::peers: PeerBlock
+field walthamstow_workspace::collaboration::Writer::replica: CollaborationReplica
+fn walthamstow_workspace::collaboration::delivered_peer(block: &AuthoringPeerBlock) -> KernelResult<u64>
+struct walthamstow_workspace::documents::WorkspaceWarning
+derive walthamstow_workspace::documents::WorkspaceWarning: Clone, Debug, Eq, PartialEq
+impl std::fmt::Display for walthamstow_workspace::documents::WorkspaceWarning
+field walthamstow_workspace::documents::WorkspaceWarning::code: &'static str
+field walthamstow_workspace::documents::WorkspaceWarning::message: String
+field walthamstow_workspace::documents::WorkspaceWarning::path: Option<String>
+fn walthamstow_workspace::documents::hash_text(value: &str) -> String
+fn walthamstow_workspace::documents::list_documents(directory: &Dir) -> anyhow::Result<Vec<PathBuf>>
+fn walthamstow_workspace::documents::parse_document<T>(path: &Path, text: &str) -> anyhow::Result<T> where T: for<'de> Deserialize<'de>,
+fn walthamstow_workspace::documents::relative_path(root: &Path, file: &Path) -> anyhow::Result<String>
+fn walthamstow_workspace::documents::supported_document(path: &Path) -> bool
+fn walthamstow_workspace::mounts::infer_mime_type(path: &str) -> Option<String>
+fn walthamstow_workspace::mounts::join_mount_path(parent: &str, child: &str) -> String
+fn walthamstow_workspace::mounts::normalize_mount_relative_path(path: &str) -> String
+fn walthamstow_workspace::mounts::open_mount(root: &Path) -> KernelResult<Dir>
+fn walthamstow_workspace::mounts::resolve_mount_path(mount: &Dir, requested_path: &str) -> KernelResult<PathBuf>
+struct walthamstow_workspace::paths::ConfiguredDirectory
+derive walthamstow_workspace::paths::ConfiguredDirectory: Debug
+field walthamstow_workspace::paths::ConfiguredDirectory::dir: Dir
+field walthamstow_workspace::paths::ConfiguredDirectory::relative: String
+fn walthamstow_workspace::paths::resolve_directories<const N: usize>(durability: WriteDurability, root: &Dir, configured: [(&str, &str); N]) -> Result<[ConfiguredDirectory; N]>
+const walthamstow_workspace::publications::JOURNAL: Journal
+struct walthamstow_workspace::publications::PendingCommit { .. }
+derive walthamstow_workspace::publications::PendingCommit: Debug
+impl Drop for walthamstow_workspace::publications::PendingCommit
+struct walthamstow_workspace::publications::PublicationJournal { .. }
+derive walthamstow_workspace::publications::PublicationJournal: Clone, Debug
+fn walthamstow_workspace::publications::PublicationJournal::clear(&self, document: &CollaborationDocumentId, published: impl FnOnce() -> KernelResult<bool>) -> KernelResult<()>
+async fn walthamstow_workspace::publications::PublicationJournal::commit_finished(&self)
+fn walthamstow_workspace::publications::PublicationJournal::count(&self) -> usize
+fn walthamstow_workspace::publications::PublicationJournal::is_marked(&self, document: &CollaborationDocumentId) -> bool
+fn walthamstow_workspace::publications::PublicationJournal::mark(&self, document: &CollaborationDocumentId) -> KernelResult<PendingCommit>
+fn walthamstow_workspace::publications::PublicationJournal::marked(&self) -> Vec<CollaborationDocumentId>
+fn walthamstow_workspace::publications::PublicationJournal::open(store: Arc<dyn LocalStore>) -> KernelResult<Self>
+const walthamstow_workspace::reason_codes::COLLABORATION_DOCUMENT_NOT_FOUND: &str
+struct walthamstow_workspace::schema_describe::WalkerField
+field walthamstow_workspace::schema_describe::WalkerField::allowed_values: Vec<String>
+field walthamstow_workspace::schema_describe::WalkerField::description: String
+field walthamstow_workspace::schema_describe::WalkerField::field_type: String
+field walthamstow_workspace::schema_describe::WalkerField::path: String
+field walthamstow_workspace::schema_describe::WalkerField::required: bool
+fn walthamstow_workspace::schema_describe::schema_summary(schema: &Value) -> String
+fn walthamstow_workspace::schema_describe::walk_describe_schema<F: FnMut(WalkerField)>(schema: &Value, mut emit: F)
+fn walthamstow_workspace::schemas::collect_validation_messages(validator: &Validator, value: &Value, file_label: &str) -> Vec<String>
+fn walthamstow_workspace::schemas::compile_schema_document(schema: &Value, path: &Path) -> Result<Validator>
+fn walthamstow_workspace::schemas::load_schema_document(path: &Path) -> Result<Value>
+fn walthamstow_workspace::schemas::normalize_schema_document(schema: &mut Value)
+fn walthamstow_workspace::schemas::validate_document_value(validator: &Validator, value: &Value, file_label: &str) -> Result<()>

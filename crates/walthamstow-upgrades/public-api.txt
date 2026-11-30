@@ -1,0 +1,24 @@
+# The public API of walthamstow_upgrades. Written by `cargo run -p clerkenwell-public-api`.
+# Types named from: cap_std, walthamstow_kernel
+
+const walthamstow_upgrades::reason_codes::UPGRADE_PATHS_COLLIDE: &str
+const walthamstow_upgrades::reason_codes::UPGRADE_STALE: &str
+const walthamstow_upgrades::workspace::JOURNAL: Journal
+struct walthamstow_upgrades::workspace::Operation { .. }
+derive walthamstow_upgrades::workspace::Operation: Clone, Debug, Deserialize, Serialize
+field walthamstow_upgrades::workspace::Operation::operation_id: String
+field walthamstow_upgrades::workspace::Operation::paths: Vec<PathBuf>
+struct walthamstow_upgrades::workspace::Recovery
+derive walthamstow_upgrades::workspace::Recovery: Clone, Debug, Default, Eq, PartialEq
+field walthamstow_upgrades::workspace::Recovery::discarded: Vec<String>
+field walthamstow_upgrades::workspace::Recovery::finished: Vec<String>
+fn walthamstow_upgrades::workspace::abandon(durability: WriteDurability, data: &Dir, operation_id: &str) -> Result<()>
+fn walthamstow_upgrades::workspace::authorise(durability: WriteDurability, data: &Dir, operation_id: &str, sources: &BTreeMap<PathBuf, Vec<u8>>, changes: &BTreeMap<PathBuf, Vec<u8>>) -> Result<Operation>
+fn walthamstow_upgrades::workspace::check_operation_id(operation_id: &str) -> Result<()>
+fn walthamstow_upgrades::workspace::check_paths<'a>(paths: impl IntoIterator<Item = &'a Path>) -> Result<()>
+fn walthamstow_upgrades::workspace::finish(durability: WriteDurability, root: &Dir, data: &Dir, operation: &mut Operation) -> Result<()>
+fn walthamstow_upgrades::workspace::finish_first(durability: WriteDurability, root: &Dir, data: &Dir, operation: &mut Operation) -> Result<()>
+fn walthamstow_upgrades::workspace::pending(data: &Dir) -> Result<Vec<String>>
+fn walthamstow_upgrades::workspace::recover(root: &Dir, data: &Dir, durability: WriteDurability) -> Result<Recovery>
+fn walthamstow_upgrades::workspace::retire(data: &Dir, operation_id: &str) -> Result<bool>
+fn walthamstow_upgrades::workspace::stage(durability: WriteDurability, data: &Dir, operation_id: &str, changes: &BTreeMap<PathBuf, Vec<u8>>) -> Result<()>

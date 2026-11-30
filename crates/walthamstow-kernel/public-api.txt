@@ -1,0 +1,232 @@
+# The public API of walthamstow_kernel. Written by `cargo run -p clerkenwell-public-api`.
+# Types named from: anyhow, cap_std, clerkenwell_store, jiff, serde, serde_json, tokio, tokio_util
+
+struct walthamstow_kernel::DocumentId { .. }
+derive walthamstow_kernel::DocumentId: Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd
+impl From<CollaborationDocumentId> for walthamstow_kernel::DocumentId
+impl fmt::Display for walthamstow_kernel::DocumentId
+fn walthamstow_kernel::DocumentId::entity(&self) -> &str
+fn walthamstow_kernel::DocumentId::new(entity: impl Into<String>, resource: impl Into<String>) -> Self
+fn walthamstow_kernel::DocumentId::resource(&self) -> &str
+struct walthamstow_kernel::KernelError
+derive walthamstow_kernel::KernelError: Clone, Debug
+impl From<AnyhowError> for walthamstow_kernel::KernelError
+impl From<StoreError> for walthamstow_kernel::KernelError
+impl std::error::Error for walthamstow_kernel::KernelError
+impl std::fmt::Display for walthamstow_kernel::KernelError
+fn walthamstow_kernel::KernelError::cancelled(message: impl Into<String>) -> Self
+field walthamstow_kernel::KernelError::code: &'static str
+fn walthamstow_kernel::KernelError::conflict(message: impl Into<String>) -> Self
+field walthamstow_kernel::KernelError::data: Option<Value>
+fn walthamstow_kernel::KernelError::internal(message: impl Into<String>) -> Self
+fn walthamstow_kernel::KernelError::invalid_request(message: impl Into<String>) -> Self
+field walthamstow_kernel::KernelError::message: String
+fn walthamstow_kernel::KernelError::not_found(message: impl Into<String>) -> Self
+fn walthamstow_kernel::KernelError::reason_code(&self) -> Option<&str>
+fn walthamstow_kernel::KernelError::with_data(mut self, data: Value) -> Self
+fn walthamstow_kernel::KernelError::with_reason(mut self, code: &'static str) -> Self
+type walthamstow_kernel::KernelResult<T> = std::result::Result<T, KernelError>
+struct walthamstow_kernel::WallClock { .. }
+derive walthamstow_kernel::WallClock: Clone
+impl Default for walthamstow_kernel::WallClock
+impl std::fmt::Debug for walthamstow_kernel::WallClock
+fn walthamstow_kernel::WallClock::epoch_ms(&self) -> i64
+fn walthamstow_kernel::WallClock::new(now: impl Fn() -> SystemTime + Send + Sync + 'static) -> Self
+fn walthamstow_kernel::WallClock::now(&self) -> SystemTime
+fn walthamstow_kernel::WallClock::rfc3339(&self) -> String
+fn walthamstow_kernel::WallClock::utc(&self) -> Timestamp
+struct walthamstow_kernel::clock::Moment { .. }
+derive walthamstow_kernel::clock::Moment: Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd
+impl std::ops::Add<Duration> for walthamstow_kernel::clock::Moment
+const walthamstow_kernel::clock::Moment::ORIGIN: Moment
+fn walthamstow_kernel::clock::Moment::duration_since(self, earlier: Moment) -> Duration
+fn walthamstow_kernel::clock::Moment::elapsed(self) -> Duration
+fn walthamstow_kernel::clock::Moment::now() -> Self
+fn walthamstow_kernel::clock::Moment::remaining(self) -> Duration
+struct walthamstow_kernel::clock::WallClock { .. }
+derive walthamstow_kernel::clock::WallClock: Clone
+fn walthamstow_kernel::clock::utc_rfc3339::deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Timestamp, D::Error>
+fn walthamstow_kernel::clock::utc_rfc3339::serialize<S: Serializer>(timestamp: &Timestamp, serializer: S) -> Result<S::Ok, S::Error>
+struct walthamstow_kernel::collaboration_storage::FileCollaborationStorage { .. }
+derive walthamstow_kernel::collaboration_storage::FileCollaborationStorage: Clone, Debug
+impl CollaborationStoragePort for walthamstow_kernel::collaboration_storage::FileCollaborationStorage
+fn walthamstow_kernel::collaboration_storage::FileCollaborationStorage::new(root: &Path, durability: WriteDurability, clock: WallClock) -> AnyhowResult<Self>
+fn walthamstow_kernel::collaboration_storage::FileCollaborationStorage::with_records_at(mut self, records: &Path) -> AnyhowResult<Self>
+fn walthamstow_kernel::collaboration_storage::declared_envelope_format(bytes: &[u8]) -> Option<u32>
+fn walthamstow_kernel::collaboration_storage::foreign_envelope_format(root: &Path) -> AnyhowResult<Option<u32>>
+fn walthamstow_kernel::collaboration_storage::peer_key(data_dir: &Path, durability: WriteDurability) -> AnyhowResult<PeerKey>
+fn walthamstow_kernel::collaboration_storage::prepare_cache_root(root: &Path, durability: WriteDurability) -> AnyhowResult<()>
+trait walthamstow_kernel::daemon::BusEvent: Clone + Send + 'static
+fn walthamstow_kernel::daemon::BusEvent::route(&self) -> Route
+struct walthamstow_kernel::daemon::Daemon { .. }
+derive walthamstow_kernel::daemon::Daemon: Debug, Default
+fn walthamstow_kernel::daemon::Daemon::is_shutting_down(&self) -> bool
+fn walthamstow_kernel::daemon::Daemon::new() -> Self
+fn walthamstow_kernel::daemon::Daemon::shutdown(&self)
+fn walthamstow_kernel::daemon::Daemon::shutdown_token(&self) -> &CancellationToken
+async fn walthamstow_kernel::daemon::Daemon::shutting_down(&self)
+fn walthamstow_kernel::daemon::Daemon::spawn<F>(&self, task: F) -> Option<tokio::task::JoinHandle<F::Output>> where F: std::future::Future + Send + 'static, F::Output: Send + 'static,
+async fn walthamstow_kernel::daemon::Daemon::stop(&self)
+struct walthamstow_kernel::daemon::EventBus<E> { .. }
+impl<E: BusEvent> impl Default for walthamstow_kernel::daemon::EventBus<E>
+impl<E> impl std::fmt::Debug for walthamstow_kernel::daemon::EventBus<E>
+impl<E: BusEvent> fn walthamstow_kernel::daemon::EventBus::listen(&self, listener: impl Fn(&E) + Send + Sync + 'static)
+impl<E: BusEvent> fn walthamstow_kernel::daemon::EventBus::new() -> Self
+impl<E: BusEvent> fn walthamstow_kernel::daemon::EventBus::publish(&self, event: E)
+impl<E: BusEvent> fn walthamstow_kernel::daemon::EventBus::subscribe(&self) -> broadcast::Receiver<E>
+impl<E: BusEvent> fn walthamstow_kernel::daemon::EventBus::subscribe_observability(&self) -> broadcast::Receiver<E>
+impl<E: BusEvent> fn walthamstow_kernel::daemon::EventBus::subscribe_transport(&self) -> broadcast::Receiver<E>
+impl<E: BusEvent> fn walthamstow_kernel::daemon::EventBus::transport_publisher(&self) -> TransportPublisher<E>
+enum walthamstow_kernel::daemon::Route
+derive walthamstow_kernel::daemon::Route: Clone, Copy, Debug, Eq, PartialEq
+variant walthamstow_kernel::daemon::Route::Observability
+variant walthamstow_kernel::daemon::Route::Transport
+struct walthamstow_kernel::daemon::TransportPublisher<E> { .. }
+derive walthamstow_kernel::daemon::TransportPublisher: Clone, Debug
+impl<E> fn walthamstow_kernel::daemon::TransportPublisher::publish(&self, event: E)
+struct walthamstow_kernel::document::DocumentId { .. }
+derive walthamstow_kernel::document::DocumentId: Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd
+enum walthamstow_kernel::durability::WriteDurability
+derive walthamstow_kernel::durability::WriteDurability: Clone, Copy, Debug, Deserialize, Eq, PartialEq
+variant walthamstow_kernel::durability::WriteDurability::Device
+variant walthamstow_kernel::durability::WriteDurability::System
+fn walthamstow_kernel::durability::WriteDurability::sync(self, file: &File) -> io::Result<()>
+#[cfg(unix)] fn walthamstow_kernel::durability::WriteDurability::sync_dir(self, dir: &Dir) -> io::Result<()>
+#[cfg(windows)] fn walthamstow_kernel::durability::WriteDurability::sync_dir(self, dir: &Dir) -> io::Result<()>
+fn walthamstow_kernel::durability::WriteDurability::sync_directory(self, directory: &Path) -> io::Result<()>
+fn walthamstow_kernel::durability::create_dir_all_in(durability: WriteDurability, dir: &Dir, relative: &Path) -> io::Result<()>
+fn walthamstow_kernel::durability::create_dir_all_synced(durability: WriteDurability, directory: &Path) -> io::Result<()>
+fn walthamstow_kernel::durability::staged_by_write(name: &str) -> bool
+fn walthamstow_kernel::durability::write_synced(durability: WriteDurability, path: &Path, bytes: &[u8]) -> anyhow::Result<()>
+fn walthamstow_kernel::durability::write_synced_in(durability: WriteDurability, dir: &Dir, path: &Path, bytes: &[u8]) -> anyhow::Result<()>
+struct walthamstow_kernel::error::KernelError
+derive walthamstow_kernel::error::KernelError: Clone, Debug
+field walthamstow_kernel::error::KernelError::code: &'static str
+field walthamstow_kernel::error::KernelError::data: Option<Value>
+field walthamstow_kernel::error::KernelError::message: String
+type walthamstow_kernel::error::KernelResult<T> = std::result::Result<T, KernelError>
+struct walthamstow_kernel::files::Identity { .. }
+derive walthamstow_kernel::files::Identity: Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd
+fn walthamstow_kernel::files::identity(dir: &Dir) -> std::io::Result<Identity>
+const fn walthamstow_kernel::files::is_windows_device_name(name: &str) -> bool
+fn walthamstow_kernel::files::open_dir(path: &Path) -> std::io::Result<Dir>
+fn walthamstow_kernel::files::open_dir_to_read(path: &Path) -> std::io::Result<Dir>
+fn walthamstow_kernel::files::read_files(dir: &Dir) -> Result<BTreeMap<PathBuf, Vec<u8>>>
+fn walthamstow_kernel::files::safe_id(id: &str) -> Result<()>
+fn walthamstow_kernel::files::windows_allows(component: &str) -> bool
+fn walthamstow_kernel::hashing::sha256_hex(bytes: &[u8]) -> String
+struct walthamstow_kernel::journals::Journal { .. }
+derive walthamstow_kernel::journals::Journal: Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd
+fn walthamstow_kernel::journals::Journal::create_dir(self, durability: WriteDurability, data: &Dir) -> io::Result<Dir>
+fn walthamstow_kernel::journals::Journal::dir(self, data: &Dir) -> io::Result<Option<Dir>>
+const fn walthamstow_kernel::journals::Journal::name(self) -> &'static str
+const fn walthamstow_kernel::journals::Journal::new(name: &'static str) -> Self
+fn walthamstow_kernel::journals::Journal::root(self, data_dir: &Path) -> PathBuf
+struct walthamstow_kernel::journals::Staging { .. }
+derive walthamstow_kernel::journals::Staging: Clone, Copy, Debug, Eq, PartialEq
+fn walthamstow_kernel::journals::Staging::create_dir(self, durability: WriteDurability, data: &Dir) -> io::Result<Dir>
+fn walthamstow_kernel::journals::Staging::dir(self, data: &Dir) -> io::Result<Option<Dir>>
+const fn walthamstow_kernel::journals::Staging::new(name: &'static str) -> Self
+fn walthamstow_kernel::journals::Staging::root(self, data_dir: &Path) -> PathBuf
+struct walthamstow_kernel::leases::FileLeases { .. }
+impl Leases for walthamstow_kernel::leases::FileLeases
+impl fmt::Debug for walthamstow_kernel::leases::FileLeases
+fn walthamstow_kernel::leases::FileLeases::open(root: &Path) -> anyhow::Result<Self>
+struct walthamstow_kernel::leases::Lease { .. }
+derive walthamstow_kernel::leases::Lease: Clone, Debug, Eq, PartialEq
+fn walthamstow_kernel::leases::Lease::document(&self) -> &DocumentId
+fn walthamstow_kernel::leases::Lease::epoch(&self) -> u64
+fn walthamstow_kernel::leases::Lease::expires(&self) -> Option<Moment>
+fn walthamstow_kernel::leases::Lease::holder(&self) -> &LeaseHolder
+struct walthamstow_kernel::leases::LeaseHolder { .. }
+derive walthamstow_kernel::leases::LeaseHolder: Clone, Debug, Eq, Hash, PartialEq
+impl fmt::Display for walthamstow_kernel::leases::LeaseHolder
+fn walthamstow_kernel::leases::LeaseHolder::as_str(&self) -> &str
+fn walthamstow_kernel::leases::LeaseHolder::new(name: impl Into<String>) -> Self
+trait walthamstow_kernel::leases::Leases: Send + Sync + fmt::Debug
+fn walthamstow_kernel::leases::Leases::acquire(&self, document: &DocumentId, holder: &LeaseHolder) -> KernelResult<Option<Lease>>
+fn walthamstow_kernel::leases::Leases::fence(&self, lease: &Lease, write: &mut dyn FnMut() -> KernelResult<()>) -> KernelResult<()>
+fn walthamstow_kernel::leases::Leases::release(&self, lease: &Lease) -> KernelResult<()>
+fn walthamstow_kernel::leases::Leases::renew(&self, lease: &Lease) -> KernelResult<Option<Lease>>
+struct walthamstow_kernel::leases::MemoryLeases { .. }
+derive walthamstow_kernel::leases::MemoryLeases: Clone
+impl Leases for walthamstow_kernel::leases::MemoryLeases
+impl fmt::Debug for walthamstow_kernel::leases::MemoryLeases
+fn walthamstow_kernel::leases::MemoryLeases::new(term: Duration, now: impl Fn() -> Moment + Send + Sync + 'static) -> Self
+struct walthamstow_kernel::local_store::FileLocalStore { .. }
+impl LocalStore for walthamstow_kernel::local_store::FileLocalStore
+impl fmt::Debug for walthamstow_kernel::local_store::FileLocalStore
+fn walthamstow_kernel::local_store::FileLocalStore::open(data_dir: &Path, durability: WriteDurability) -> KernelResult<Arc<Self>>
+struct walthamstow_kernel::local_store::JournalKey { .. }
+derive walthamstow_kernel::local_store::JournalKey: Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd
+impl fmt::Display for walthamstow_kernel::local_store::JournalKey
+fn walthamstow_kernel::local_store::JournalKey::join(&self, name: impl Into<String>) -> KernelResult<Self>
+fn walthamstow_kernel::local_store::JournalKey::journal(journal: Journal) -> Self
+fn walthamstow_kernel::local_store::JournalKey::journal_of(&self) -> Journal
+fn walthamstow_kernel::local_store::JournalKey::names(&self) -> &[String]
+fn walthamstow_kernel::local_store::JournalKey::new<I>(journal: Journal, names: I) -> KernelResult<Self> where I: IntoIterator, I::Item: Into<String>,
+fn walthamstow_kernel::local_store::JournalKey::starts_with(&self, prefix: &JournalKey) -> bool
+trait walthamstow_kernel::local_store::LocalStore: Send + Sync + fmt::Debug
+fn walthamstow_kernel::local_store::LocalStore::compare_and_swap(&self, key: &JournalKey, expected: Option<&Tag>, bytes: &[u8]) -> KernelResult<Option<Tag>>
+fn walthamstow_kernel::local_store::LocalStore::get(&self, key: &JournalKey) -> KernelResult<Option<(Vec<u8>, Tag)>>
+fn walthamstow_kernel::local_store::LocalStore::list(&self, prefix: &JournalKey) -> KernelResult<Vec<JournalKey>>
+fn walthamstow_kernel::local_store::LocalStore::remove(&self, key: &JournalKey, expected: &Tag) -> KernelResult<bool>
+struct walthamstow_kernel::local_store::MemoryLocalStore { .. }
+derive walthamstow_kernel::local_store::MemoryLocalStore: Debug, Default
+impl LocalStore for walthamstow_kernel::local_store::MemoryLocalStore
+fn walthamstow_kernel::local_store::MemoryLocalStore::new() -> Self
+struct walthamstow_kernel::local_store::Tag { .. }
+derive walthamstow_kernel::local_store::Tag: Clone, Debug, Eq, Hash, PartialEq
+fn walthamstow_kernel::local_store::Tag::as_str(&self) -> &str
+fn walthamstow_kernel::local_store::Tag::new(tag: impl Into<String>) -> Self
+struct walthamstow_kernel::publication::Replacement
+derive walthamstow_kernel::publication::Replacement: Clone, Debug, Deserialize, Eq, PartialEq, Serialize
+field walthamstow_kernel::publication::Replacement::path: PathBuf
+field walthamstow_kernel::publication::Replacement::source_hash: Option<String>
+field walthamstow_kernel::publication::Replacement::target_hash: Option<String>
+fn walthamstow_kernel::publication::check_publication_paths<'a>(paths: impl IntoIterator<Item = &'a Path>) -> Result<()>
+fn walthamstow_kernel::publication::check_relative_path(path: &Path) -> Result<()>
+fn walthamstow_kernel::publication::file_hash(dir: &Dir, path: &Path) -> Result<Option<String>>
+fn walthamstow_kernel::publication::publish(durability: WriteDurability, live: &Dir, staged: &Dir, replacements: &[Replacement]) -> Result<()>
+fn walthamstow_kernel::publication::publish_first(durability: WriteDurability, live: &Dir, staged: &Dir, replacements: &[Replacement]) -> Result<()>
+fn walthamstow_kernel::publication::read_regular(dir: &Dir, path: &Path) -> Result<Vec<u8>>
+const walthamstow_kernel::reason_codes::LEASE_LOST: &str
+const walthamstow_kernel::reason_codes::PUBLICATION_PATHS_COLLIDE: &str
+const walthamstow_kernel::reason_codes::PUBLICATION_STALE: &str
+const walthamstow_kernel::reason_codes::WORKSPACE_HELD: &str
+trait walthamstow_kernel::startup::ItemProgress
+fn walthamstow_kernel::startup::ItemProgress::expect(&self, total: usize)
+fn walthamstow_kernel::startup::ItemProgress::next(&self, item: &str)
+struct walthamstow_kernel::startup::Phase
+derive walthamstow_kernel::startup::Phase: Clone, Copy, Debug, Eq, PartialEq
+field walthamstow_kernel::startup::Phase::finished: &'static str
+field walthamstow_kernel::startup::Phase::id: &'static str
+field walthamstow_kernel::startup::Phase::itemised: bool
+const fn walthamstow_kernel::startup::Phase::new(id: &'static str, running: &'static str, finished: &'static str) -> Self
+field walthamstow_kernel::startup::Phase::running: &'static str
+struct walthamstow_kernel::startup::PhaseProgress<'a> { .. }
+impl ItemProgress for walthamstow_kernel::startup::PhaseProgress<'_>
+fn walthamstow_kernel::startup::PhaseProgress::record(&self, counts: &[(&'static str, usize)])
+struct walthamstow_kernel::startup::PhaseRecord
+derive walthamstow_kernel::startup::PhaseRecord: Clone, Debug, Eq, PartialEq
+field walthamstow_kernel::startup::PhaseRecord::counts: Vec<(&'static str, usize)>
+field walthamstow_kernel::startup::PhaseRecord::elapsed: Duration
+field walthamstow_kernel::startup::PhaseRecord::phase: Phase
+struct walthamstow_kernel::startup::StartupProgress { .. }
+impl Drop for walthamstow_kernel::startup::StartupProgress
+fn walthamstow_kernel::startup::StartupProgress::finish(mut self) -> StartupRecord
+fn walthamstow_kernel::startup::StartupProgress::new(clock: &WallClock, now: impl Fn() -> Moment + Send + Sync + 'static) -> Self
+fn walthamstow_kernel::startup::StartupProgress::phase<T>(&mut self, phase: Phase, work: impl FnOnce(&PhaseProgress<'_>) -> Result<T>) -> Result<T>
+fn walthamstow_kernel::startup::StartupProgress::start_heartbeat(&mut self, interval: Duration) -> Result<()>
+struct walthamstow_kernel::startup::StartupRecord
+derive walthamstow_kernel::startup::StartupRecord: Clone, Debug, Eq, PartialEq
+field walthamstow_kernel::startup::StartupRecord::elapsed: Duration
+field walthamstow_kernel::startup::StartupRecord::phases: Vec<PhaseRecord>
+field walthamstow_kernel::startup::StartupRecord::started_at: std::time::SystemTime
+const walthamstow_kernel::startup::TARGET: &str
+#[cfg(any(test, feature = "capture"))] struct walthamstow_kernel::startup::capture::Captured
+#[cfg(any(test, feature = "capture"))] derive walthamstow_kernel::startup::capture::Captured: Clone, Debug
+#[cfg(any(test, feature = "capture"))] fn walthamstow_kernel::startup::capture::Captured::field(&self, name: &str) -> Option<&str>
+#[cfg(any(test, feature = "capture"))] field walthamstow_kernel::startup::capture::Captured::fields: BTreeMap<&'static str, String>
+#[cfg(any(test, feature = "capture"))] field walthamstow_kernel::startup::capture::Captured::name: &'static str
+#[cfg(any(test, feature = "capture"))] fn walthamstow_kernel::startup::capture::startup_lines<T>(work: impl FnOnce() -> T) -> (T, Vec<Captured>)

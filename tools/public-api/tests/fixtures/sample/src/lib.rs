@@ -48,3 +48,14 @@ pub mod gated {
 
 #[cfg(test)]
 pub fn only_in_tests() {}
+
+#[cfg(feature = "adapter")]
+mod macros {
+    #[macro_export]
+    macro_rules! check_adapter {
+        () => {};
+    }
+    macro_rules! internal_rule {
+        () => {};
+    }
+}
