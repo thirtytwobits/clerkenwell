@@ -4,6 +4,9 @@
 
 ### Breaking
 
+- `@clerkenwell/react` exports `useWatchedProjection` and `WatchedProjection`
+  for components that follow a materialised projection as their parameters change.
+
 - `clerkenwell-session::announce_store_changes` turns saved changes to selected
   entities into numbered announcements for store-backed projections.
 

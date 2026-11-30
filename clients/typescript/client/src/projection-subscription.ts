@@ -253,6 +253,7 @@ export async function watchProjection<
     if (connecting) return connecting;
     const current = generation;
     connecting = Promise.resolve().then(async () => {
+      if (disposed || current !== generation) return;
       const resumeFrom = held;
       const accepted = await options.client.projectionSubscribe(
         options.projection,
