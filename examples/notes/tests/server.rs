@@ -1,5 +1,6 @@
 //! Two clients editing one note through the notes server.
 
+use std::convert::Infallible;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -11,13 +12,45 @@ use clerkenwell_example_notes::server::{
 };
 use clerkenwell_example_notes::NOTE;
 use clerkenwell_store::CollaborationDocumentId;
+use futures_channel::mpsc;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
 use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
-type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+enum Socket {
+    WebSocket(Box<WebSocketStream<MaybeTlsStream<TcpStream>>>),
+    Ipc {
+        send: mpsc::Sender<String>,
+        receive: mpsc::Receiver<String>,
+    },
+}
+
+impl Socket {
+    async fn send(&mut self, text: String) {
+        match self {
+            Self::WebSocket(socket) => socket.send(Message::Text(text.into())).await.expect("send"),
+            Self::Ipc { send, .. } => send.send(text).await.expect("send"),
+        }
+    }
+
+    async fn read(&mut self) -> Option<String> {
+        match self {
+            Self::WebSocket(socket) => match socket
+                .next()
+                .await
+                .expect("a frame before EOF")
+                .expect("a frame")
+            {
+                Message::Text(text) => Some(text.to_string()),
+                Message::Close(_) => None,
+                other => panic!("unexpected frame {other:?}"),
+            },
+            Self::Ipc { receive, .. } => receive.next().await,
+        }
+    }
+}
 
 /// A client of the server, numbering its requests and keeping a replica of
 /// the note it subscribes to in step with every update it is sent.
@@ -37,10 +70,28 @@ impl Client {
     /// A client connected as the writer `writer`.
     async fn connect(url: &str, writer: &str) -> Self {
         Self {
-            socket: tokio_tungstenite::connect_async(format!("{url}?writer={writer}"))
-                .await
-                .expect("a connection")
-                .0,
+            socket: Socket::WebSocket(Box::new(
+                tokio_tungstenite::connect_async(format!("{url}?writer={writer}"))
+                    .await
+                    .expect("a connection")
+                    .0,
+            )),
+            requests: 0,
+            held: None,
+        }
+    }
+
+    fn ipc(server: Arc<ProjectionServer<NotesServer>>, writer: &str) -> Self {
+        let (send, incoming) = mpsc::channel(8);
+        let (outgoing, receive) = mpsc::channel(8);
+        let principal = Principal::new(writer, ActorKind::Human);
+        tokio::spawn(
+            server
+                .try_serve_frames(incoming.map(Ok::<_, Infallible>), outgoing, principal)
+                .expect("an admitted session"),
+        );
+        Self {
+            socket: Socket::Ipc { send, receive },
             requests: 0,
             held: None,
         }
@@ -48,13 +99,11 @@ impl Client {
 
     /// The next frame, after taking the update it carries.
     async fn frame(&mut self) -> Value {
-        let message = tokio::time::timeout(Duration::from_secs(5), self.socket.next())
+        let text = tokio::time::timeout(Duration::from_secs(5), self.socket.read())
             .await
             .expect("a frame in time")
-            .expect("an open connection")
-            .expect("a frame");
-        let frame: Value =
-            serde_json::from_str(message.to_text().expect("a text frame")).expect("a JSON frame");
+            .expect("an open connection");
+        let frame: Value = serde_json::from_str(&text).expect("a JSON frame");
         let update = &frame["params"];
         match update["kind"].as_str() {
             Some("snapshot") => {
@@ -103,10 +152,7 @@ impl Client {
         self.requests += 1;
         let id = self.requests;
         let request = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
-        self.socket
-            .send(Message::Text(request.to_string().into()))
-            .await
-            .expect("send");
+        self.socket.send(request.to_string()).await;
         loop {
             let frame = self.frame().await;
             if frame["id"] == json!(id) {
@@ -248,6 +294,38 @@ async fn an_edit_one_client_sends_reaches_another_clients_subscription() {
 
     let delivered = ada.holding(&accepted(&response)).await;
     assert_eq!(delivered["body"], document(&edited)["body"]);
+}
+
+#[tokio::test]
+async fn a_websocket_subscriber_receives_exactly_one_update_for_an_ipc_document_edit() {
+    let (url, server) = start().await;
+    let mut writer = Client::ipc(server.clone(), "grace");
+    let mut reader = Client::connect(&url, "ada").await;
+    let note_id = create(&mut writer, "Launch plan").await;
+    let state = writer.subscribe(&note_id).await;
+    reader.subscribe(&note_id).await;
+
+    let (_, response) = edit(&mut writer, &note_id, &state, "body-edit", |note| {
+        note["body"] = json!("Ship on Friday.");
+    })
+    .await;
+    let accepted = accepted(&response);
+    // Shutdown publishes the close after the accepted edit. Any duplicate
+    // publication must reach this reader before the close frame.
+    tokio::time::timeout(Duration::from_secs(5), server.shut_down())
+        .await
+        .expect("shutdown");
+    let patch = reader.frame().await;
+    assert_eq!(patch["method"], "projection.update");
+    assert_eq!(patch["params"]["kind"], "patch");
+    let held = reader.held.as_ref().expect("the patched note");
+    assert_eq!(held.frontier, accepted);
+    assert_eq!(document(&held.replica)["body"], "Ship on Friday.");
+    assert_eq!(
+        reader.socket.read().await,
+        None,
+        "the next frame must close the WebSocket"
+    );
 }
 
 #[tokio::test]

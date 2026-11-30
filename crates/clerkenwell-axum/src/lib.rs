@@ -1,5 +1,5 @@
-//! A reference transport for the projection session protocol: JSON-RPC 2.0
-//! over an axum WebSocket.
+//! JSON-RPC projection sessions over ordered text frames. The default
+//! `websocket` feature also serves these sessions over axum WebSockets.
 //!
 //! The application authenticates each connection as a principal; every
 //! request on it is made as that principal. Each connection keeps its own
@@ -25,17 +25,20 @@
 //! command finish and be answered, then closes every connection.
 
 use std::collections::HashMap;
+use std::future::Future;
 use std::num::NonZeroUsize;
 use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::http::request::Parts;
-use axum::http::StatusCode;
-use axum::response::IntoResponse;
-use axum::routing::get;
-use axum::Router;
+#[cfg(feature = "websocket")]
+use axum::{
+    extract::ws::{Message, WebSocket, WebSocketUpgrade},
+    http::{request::Parts, StatusCode},
+    response::IntoResponse,
+    routing::get,
+    Router,
+};
 use clerkenwell_events::{ChangeEvent, Principal};
 use clerkenwell_session::transport::{
     ProjectionCommandRequest, ProjectionErrorCode, ProjectionErrorEnvelope, ProjectionOperation,
@@ -47,12 +50,24 @@ use clerkenwell_session::{
     ProjectionFailure, ProjectionHost, ProjectionRefusal, ProjectionReply, ProjectionRequest,
     ProjectionSubscriptions, RanCommand,
 };
-use futures_util::{FutureExt, SinkExt, StreamExt};
+use futures_util::{FutureExt, Sink, SinkExt, Stream, StreamExt};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::{broadcast, oneshot, watch, Semaphore};
+
+/// The server has begun shutting down and refuses new sessions.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ServerStopping;
+
+impl std::fmt::Display for ServerStopping {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the server is shutting down")
+    }
+}
+
+impl std::error::Error for ServerStopping {}
 
 /// The origin of a change no connection made. Connections are numbered from
 /// 1.
@@ -558,6 +573,7 @@ where
     /// which code scanning reads as request input and follows into the
     /// store's paths. The handler's parameters are the request's parts,
     /// which only `authenticate` reads, and the client's upgrade.
+    #[cfg(feature = "websocket")]
     pub fn router(
         self: Arc<Self>,
         path: &str,
@@ -583,6 +599,7 @@ where
 
     /// Serves one WebSocket, authenticated as `principal`, until it closes or
     /// the server shuts down.
+    #[cfg(feature = "websocket")]
     pub async fn serve_socket(self: Arc<Self>, socket: WebSocket, principal: Principal) {
         match self.admit() {
             Some(admitted) => self.serve_admitted(socket, principal, admitted).await,
@@ -593,11 +610,50 @@ where
         }
     }
 
-    /// Serves one admitted WebSocket, authenticated as `principal`, until it
-    /// closes or the server shuts down.
+    /// Admits a text-frame session as the authenticated `principal`.
+    /// Run the returned future to serve the session. Shutdown waits for
+    /// admitted futures to finish or be dropped, even before their first poll.
+    /// An input error, end of input or output error ends the session.
+    /// Orderly server shutdown closes the output after sending pending replies.
+    pub fn try_serve_frames<I, O, E: 'static>(
+        self: Arc<Self>,
+        incoming: I,
+        outgoing: O,
+        principal: Principal,
+    ) -> Result<impl Future<Output = ()> + Send + 'static, ServerStopping>
+    where
+        I: Stream<Item = Result<String, E>> + Send + 'static,
+        O: Sink<String> + Send + 'static,
+    {
+        let admitted = self.admit().ok_or(ServerStopping)?;
+        Ok(self.drive(incoming.map(Result::ok), outgoing, principal, admitted))
+    }
+
+    #[cfg(feature = "websocket")]
     async fn serve_admitted(
         self: Arc<Self>,
         socket: WebSocket,
+        principal: Principal,
+        admitted: Admitted<PublicationOf<A>>,
+    ) {
+        let (sink, stream) = socket.split();
+        let incoming = stream.filter_map(|message| {
+            std::future::ready(match message {
+                Ok(Message::Text(text)) => Some(Some(text)),
+                Ok(Message::Close(_)) | Err(_) => Some(None),
+                Ok(_) => None,
+            })
+        });
+        let outgoing = sink.with(|text: String| {
+            std::future::ready(Ok::<_, axum::Error>(Message::Text(text.into())))
+        });
+        self.drive(incoming, outgoing, principal, admitted).await;
+    }
+
+    async fn drive<T: std::ops::Deref<Target = str>>(
+        self: Arc<Self>,
+        incoming: impl Stream<Item = Option<T>>,
+        outgoing: impl Sink<String>,
         principal: Principal,
         admitted: Admitted<PublicationOf<A>>,
     ) {
@@ -612,13 +668,13 @@ where
         let mut running: HashMap<u64, Option<Value>> = HashMap::new();
         let ran: RanCommands<A> = Arc::default();
         let mut tickets = 0;
-        let (mut sink, mut stream) = socket.split();
+        tokio::pin!(incoming, outgoing);
         'serving: loop {
             let mut closing = false;
             let frames = tokio::select! {
-                message = stream.next() => match message {
-                    Some(Ok(Message::Text(text))) => {
-                        match self.receive(origin, &subscriptions, text.as_str()).await {
+                message = incoming.next() => match message {
+                    Some(Some(text)) => {
+                        match self.receive(origin, &subscriptions, &text).await {
                             Received::Answered(frames) => frames,
                             Received::Command { id, request } => {
                                 tickets += 1;
@@ -638,8 +694,7 @@ where
                             }
                         }
                     }
-                    Some(Ok(Message::Close(_))) | Some(Err(_)) | None => break,
-                    Some(Ok(_)) => continue,
+                    Some(None) | None => break,
                 },
                 sent = published.recv() => match sent {
                     Ok(sent) if matches!(sent.publication, Publication::Closing) => {
@@ -674,12 +729,12 @@ where
                 },
             };
             for frame in frames {
-                if sink.send(Message::Text(frame.into())).await.is_err() {
+                if outgoing.send(frame).await.is_err() {
                     break 'serving;
                 }
             }
             if closing {
-                let _ = sink.send(Message::Close(None)).await;
+                let _ = outgoing.close().await;
                 break;
             }
         }

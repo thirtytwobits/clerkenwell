@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Breaking
+
+- `ProjectionServer::try_serve_frames` admits authenticated text-frame sessions alongside
+  WebSockets. Disable the default `websocket` feature to build the server without axum.
+  `@clerkenwell/client` exports `FrameSocket`, `FrameTransport` and `FrameSession` for hosts
+  that supply the connection.
+
 ### Fixed
 
 - `cargo fmt` preserves the generated Rust model in edition 2024 crates, so
