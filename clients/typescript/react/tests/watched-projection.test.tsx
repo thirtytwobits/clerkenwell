@@ -45,9 +45,9 @@ function mount(t: TestContext, source: Source, strict = false) {
   };
 }
 
-function snapshot(source: Source, id: number, revision: number, title: string) {
+function snapshot(source: Source, id: number, revision: number, title: string, held?: unknown) {
   source.emit({
-    kind: "snapshot", subscription_id: id, revision,
+    kind: "snapshot", subscription_id: id, revision, held,
     snapshot: { projection: "notes.byId", value: { note: { title, body: "" } } }
   });
 }
@@ -203,4 +203,36 @@ test("a late refusal from the previous client cannot replace the new client's va
   await view.render(null);
   assert.deepEqual(current.released, [1]);
   assert.equal(view.container.textContent, "loading");
+});
+
+test("an up-to-date resume restores ready after a failed reconnect without another update", async t => {
+  const source = transportHarness();
+  const view = mount(t, source);
+  const held = { etag: "accepted" };
+  await view.render({ note_id: "a" });
+  await act(() => {
+    source.pending[0]!.resolve({ subscription_id: 1, revision: 1 });
+    snapshot(source, 1, 1, "Saved note", held);
+  });
+  const saved = view.states.at(-1);
+  assert.ok(saved?.status === "ready");
+
+  await act(() => {
+    source.connection("disconnected");
+    source.connection("connected");
+  });
+  const error = new Error("Connection lost during subscribe");
+  await act(() => source.pending[1]!.reject(error));
+  assert.deepEqual(view.states.at(-1), { status: "error", error });
+
+  await act(() => {
+    source.connection("disconnected");
+    source.connection("connected");
+  });
+  assert.deepEqual(source.heldSent, [undefined, held, held]);
+  await act(() => source.pending[2]!.resolve({ subscription_id: 3, revision: 7, up_to_date: true }));
+  const resumed = view.states.at(-1);
+  assert.ok(resumed?.status === "ready");
+  assert.equal(resumed.value, saved.value);
+  assert.equal(view.container.textContent, "Saved note");
 });

@@ -398,3 +398,27 @@ test("a one-shot subscription that fails releases its listener", async () => {
   assert.equal(h.listeners.size, 0);
   assert.deepEqual(h.released, []);
 });
+
+test("a late subscribe refusal from an earlier connection cannot fail a recovered watch", async () => {
+  const h = transportHarness();
+  const errors: unknown[] = [];
+  const ready = watchProjection({
+    client: h.client,
+    plans: TEST_COMPOSITION_PLANS,
+    projection: "notes.list",
+    params: {},
+    onValue: () => undefined,
+    onError: error => errors.push(error)
+  });
+  await tick();
+  h.connection("disconnected");
+  h.connection("connected");
+  await tick();
+  h.pending[1]!.resolve({ subscription_id: 3, revision: 1 });
+  h.snapshot(3, 1, accepted);
+  const watch = await ready;
+  h.pending[0]!.reject(new RefusedRequest("Earlier connection"));
+  await tick();
+  assert.deepEqual(errors, []);
+  await watch.unsubscribe();
+});

@@ -17,6 +17,9 @@
 
 ### Fixed
 
+- After a failed reconnect, a projection watch delivers its held snapshot when the
+  server confirms it is up to date.
+
 - `cargo fmt` preserves the generated Rust model in edition 2024 crates, so
   `clerkenwell-codegen --check` passes after formatting.
 
