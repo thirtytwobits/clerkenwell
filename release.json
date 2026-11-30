@@ -63,6 +63,14 @@
         "check",
         "advisories"
       ]
+    ],
+    "verify": [
+      [
+        "python3",
+        "conformance/filesystem/verify.py",
+        "--tag",
+        "{tag}"
+      ]
     ]
   }
 }

@@ -17,4 +17,5 @@ thiserror.workspace = true
 toml_edit = "0.25.15"
 
 [dev-dependencies]
+regex-lite = "0.1.8"
 tempfile.workspace = true

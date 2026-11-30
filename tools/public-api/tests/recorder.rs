@@ -104,3 +104,13 @@ fn a_record_names_the_crates_it_lists() {
         assert!(text.lines().any(|written| written == line));
     }
 }
+
+#[test]
+fn an_exported_macro_in_a_private_module_is_recorded_at_the_crate_root() {
+    let record = sample();
+    assert!(record
+        .lines
+        .iter()
+        .any(|line| line == r#"#[cfg(feature = "adapter")] macro sample_crate::check_adapter!"#));
+    assert!(!mentions(&record, "internal_rule"));
+}

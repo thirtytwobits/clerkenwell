@@ -25,6 +25,11 @@ pub const RECORDED: &[&str] = &[
     "clerkenwell-schema",
     "clerkenwell-session",
     "clerkenwell-store",
+    "walthamstow-kernel",
+    "walthamstow-logs",
+    "walthamstow-ops",
+    "walthamstow-upgrades",
+    "walthamstow-workspace",
 ];
 
 /// The crates under `crates/` that hold generated bindings, which
@@ -588,6 +593,22 @@ impl Crate {
         }
         for module in &self.modules {
             for (item, own) in &module.items {
+                // macro_export makes the macro reachable at the crate root, even
+                // when its definition is inside a private module.
+                if let Item::Macro(definition) = item {
+                    if definition
+                        .attrs
+                        .iter()
+                        .any(|a| a.path().is_ident("macro_export"))
+                    {
+                        if let Some(name) = &definition.ident {
+                            let path = format!("{}::{name}", self.name);
+                            let condition =
+                                tag(&[module.scope.conditions.as_slice(), own].concat());
+                            entries.push((path.clone(), format!("{condition}macro {path}!")));
+                        }
+                    }
+                }
                 let Item::Impl(block) = item else {
                     continue;
                 };

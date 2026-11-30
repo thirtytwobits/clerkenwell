@@ -51,7 +51,32 @@ jobs:
         run: cargo fmt --all --check
 
       - name: Test
-        run: cargo test --workspace
+        run: cargo test --workspace --all-features --locked
+
+  filesystem-consumer:
+    name: File-backed consumer across releases
+    runs-on: ubuntu-26.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install 1.95.0 --profile minimal
+      - uses: Swatinem/rust-cache@v2
+      - run: python3 conformance/filesystem/verify.py
+        env:
+          RUSTUP_TOOLCHAIN: 1.95.0
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target
+
+  windows:
+    name: Windows workspace storage
+    runs-on: windows-2025
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install 1.99.0 --profile minimal --component clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo +1.99.0 clippy -p "walthamstow-*" --all-targets --all-features --locked -- -D warnings
+      - run: cargo +1.99.0 test -p "walthamstow-*" --all-features --locked
+      - run: cargo +1.99.0 doc -p "walthamstow-*" --all-features --locked --no-deps
 
   clippy:
     name: Clippy
@@ -87,7 +112,7 @@ jobs:
         run: npm ci
 
       - name: Clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 
   documentation:
     name: Documentation
@@ -114,7 +139,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Build the documentation
-        run: cargo doc --workspace --no-deps
+        run: cargo doc --workspace --all-features --no-deps --locked
 
       - name: Index the documentation
         run: cargo run --quiet -p clerkenwell-release -- docs target/doc
@@ -241,4 +266,4 @@ jobs:
         run: npm ci
 
       - name: Test
-        run: cargo +1.95.0 test --workspace --locked
+        run: cargo +1.95.0 test --workspace --all-features --locked
