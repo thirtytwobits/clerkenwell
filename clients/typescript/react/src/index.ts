@@ -29,3 +29,5 @@ export { ProjectionEditOverlay } from "./overlay.js";
 export type { ProjectionReactStoreListener, ProjectionReadableStore } from "./store.js";
 export { ProjectionExternalStore } from "./store.js";
 export { replaceTextBindingValue, useTextBindingValue } from "./text-binding.js";
+export type { WatchedProjection } from "./watched-projection.js";
+export { useWatchedProjection } from "./watched-projection.js";

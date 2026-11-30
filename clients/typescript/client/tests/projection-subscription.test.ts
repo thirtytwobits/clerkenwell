@@ -7,72 +7,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import {
-  PROJECTION_UPDATE_NOTIFICATION,
-  subscribeProjection,
-  watchProjection,
-  type ProjectionConnectionState,
-  type ProjectionNotification,
-  type ProjectionTransport,
-  type ProjectionTransportEvent
-} from "@clerkenwell/client";
-
-import {
-  TEST_COMPOSITION_PLANS,
-  type NoteSummary,
-  type TestProjectionModel
-} from "./support/projections.js";
+import { subscribeProjection, watchProjection } from "@clerkenwell/client";
+import { TEST_COMPOSITION_PLANS, type TestProjectionModel as Model, type NoteSummary } from "./support/projections.js";
+import { RefusedRequest, transportHarness } from "./support/projection-transport.js";
 import { ManualTimers } from "./support/manual-timers.js";
 
-type Model = TestProjectionModel;
-
-class RefusedRequest extends Error {}
-
 const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
-
-function transportHarness() {
-  const listeners = new Set<(notification: ProjectionNotification) => void>();
-  const connections = new Set<(state: ProjectionConnectionState) => void>();
-  const pending: Array<{
-    resolve: (value: { subscription_id: number; revision: number; up_to_date?: boolean }) => void;
-    reject: (error: unknown) => void;
-  }> = [];
-  // What each subscribe said the client holds.
-  const heldSent: unknown[] = [];
-  const released: number[] = [];
-  const resynced: number[] = [];
-  const client: ProjectionTransport<Model> = {
-    addNotificationListener: (listener) => {
-      listeners.add(listener);
-      return () => { listeners.delete(listener); };
-    },
-    addConnectionStateListener: (listener) => {
-      connections.add(listener);
-      return () => { connections.delete(listener); };
-    },
-    projectionSubscribe: async (_projection, _params, options) => {
-      heldSent.push(options?.held);
-      return new Promise((resolve, reject) => pending.push({ resolve, reject }));
-    },
-    projectionUnsubscribe: async (id) => { released.push(id); return { removed: true }; },
-    projectionResync: async (id) => {
-      resynced.push(id);
-      return { subscription_id: id, from_revision: 1, revision: 2 };
-    },
-    isRefusal: (error) => error instanceof RefusedRequest
-  };
-  const emit = (params: ProjectionTransportEvent<Model>) => listeners.forEach((listener) =>
-    listener({ method: PROJECTION_UPDATE_NOTIFICATION, params }));
-  const snapshot = (id: number, revision: number, notes: NoteSummary[], held?: unknown) => emit({
-    kind: "snapshot",
-    subscription_id: id,
-    revision,
-    snapshot: { projection: "notes.list", value: { notes } },
-    ...(held === undefined ? {} : { held })
-  });
-  const connection = (status: string) => connections.forEach((listener) => listener({ status }));
-  return { client, pending, heldSent, released, resynced, listeners, connections, emit, snapshot, connection };
-}
 
 const accepted = [{ note_id: "accepted", title: "Accepted" }];
 
@@ -457,4 +397,28 @@ test("a one-shot subscription that fails releases its listener", async () => {
   await assert.rejects(subscribing, (error) => error === failure);
   assert.equal(h.listeners.size, 0);
   assert.deepEqual(h.released, []);
+});
+
+test("a late subscribe refusal from an earlier connection cannot fail a recovered watch", async () => {
+  const h = transportHarness();
+  const errors: unknown[] = [];
+  const ready = watchProjection({
+    client: h.client,
+    plans: TEST_COMPOSITION_PLANS,
+    projection: "notes.list",
+    params: {},
+    onValue: () => undefined,
+    onError: error => errors.push(error)
+  });
+  await tick();
+  h.connection("disconnected");
+  h.connection("connected");
+  await tick();
+  h.pending[1]!.resolve({ subscription_id: 3, revision: 1 });
+  h.snapshot(3, 1, accepted);
+  const watch = await ready;
+  h.pending[0]!.reject(new RefusedRequest("Earlier connection"));
+  await tick();
+  assert.deepEqual(errors, []);
+  await watch.unsubscribe();
 });

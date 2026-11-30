@@ -194,6 +194,7 @@ export async function watchProjection<
   timers?: Timers;
   projection: TProjection;
   params: ProjectionParams<M, TProjection>;
+  /** Receives materialised updates and the confirmed held value when a resume recovers from an error. */
   onValue: (
     snapshot: ProjectionSnapshot<M, TProjection>,
     patch?: ProjectionPatch<M, TProjection>
@@ -209,6 +210,11 @@ export async function watchProjection<
     options.initialSnapshotTimeoutMs ?? 30_000
   );
   let disposed = false;
+  let needsRecovery = false;
+  const reportError = (error: unknown): void => {
+    needsRecovery = true;
+    options.onError(error);
+  };
   let generation = 0;
   let subscriptionId: number | null = null;
   let connecting: Promise<void> | null = null;
@@ -229,14 +235,15 @@ export async function watchProjection<
       if (update.projection !== options.projection) throw new Error("Projection subscription changed its contract.");
       const snapshot = update.value.snapshot as ProjectionSnapshot<M, TProjection>;
       options.onValue(snapshot, event.kind === "patch" ? event.patch.value as ProjectionPatch<M, TProjection> : undefined);
+      needsRecovery = false;
       held = event.held === undefined ? undefined : { token: event.held, snapshot };
       resolveFirst();
     } catch (error) {
       held = undefined;
-      options.onError(error);
+      reportError(error);
       if (subscriptionId !== null && !resyncing) {
         resyncing = true;
-        void options.client.projectionResync(subscriptionId).catch(options.onError).finally(() => { resyncing = false; });
+        void options.client.projectionResync(subscriptionId).catch(reportError).finally(() => { resyncing = false; });
       }
     }
   };
@@ -253,6 +260,7 @@ export async function watchProjection<
     if (connecting) return connecting;
     const current = generation;
     connecting = Promise.resolve().then(async () => {
+      if (disposed || current !== generation) return;
       const resumeFrom = held;
       const accepted = await options.client.projectionSubscribe(
         options.projection,
@@ -274,14 +282,26 @@ export async function watchProjection<
           revision: accepted.revision,
           snapshot: { projection: options.projection, value: resumeFrom.snapshot }
         } as ProjectionTransportEvent<M>);
+        if (needsRecovery) {
+          options.onValue(resumeFrom.snapshot);
+          needsRecovery = false;
+        }
       }
       for (const event of earlyEvents.splice(0)) receive(event);
     }).finally(() => { if (current === generation) connecting = null; });
     return connecting;
   };
+  const connectForWatch = (): void => {
+    const current = generation;
+    void connect().catch(error => {
+      if (disposed || current !== generation) return;
+      reportError(error);
+      if (options.client.isRefusal(error)) rejectFirst(error);
+    });
+  };
   const removeConnectionListener = options.client.addConnectionStateListener((connection) => {
     if (connection.status === "connected") {
-      void connect().catch(error => { options.onError(error); if (options.client.isRefusal(error)) rejectFirst(error); });
+      connectForWatch();
     } else if (connection.status !== "connecting") {
       generation += 1;
       subscriptionId = null;
@@ -304,7 +324,7 @@ export async function watchProjection<
   };
   options.signal?.addEventListener("abort", abort, { once: true });
   if (options.signal?.aborted) abort();
-  else void connect().catch(error => { if (!disposed) { options.onError(error); if (options.client.isRefusal(error)) rejectFirst(error); } });
+  else connectForWatch();
   try { await firstSnapshot; } catch (error) {
     disposed = true;
     options.signal?.removeEventListener("abort", abort);
