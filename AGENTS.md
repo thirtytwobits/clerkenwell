@@ -56,7 +56,7 @@ itself. Change the record, the manifests and the lockfiles together.
 | Rust tests without Node | `cargo test --workspace --exclude clerkenwell-conformance` |
 | Rust documentation | `cargo doc --workspace --no-deps`, then `cargo run -p clerkenwell-release -- docs target/doc` |
 | TypeScript clients | `npm run typecheck && npm test` |
-| The packages as a consumer receives them | `npm run package:check` |
+| The packages as a consumer receives them | `npx playwright-core install chromium --only-shell`, then `npm run package:check` |
 
 Run one Cargo command at a time; parallel runs contend for the same locks.
 

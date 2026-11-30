@@ -8,16 +8,14 @@
 import {
   decodeFrontiers,
   encodeFrontiers,
-  LoroDoc,
+  LoroDoc as RuntimeDoc,
   LoroList,
   LoroMap,
   LoroMovableList,
   LoroText,
-  UndoManager,
-  type Cursor,
-  type ImportStatus,
-  type LoroEventBatch
-} from "loro-crdt";
+  UndoManager
+} from "#replica-runtime";
+import type { Cursor, ImportStatus, LoroDoc, LoroEventBatch } from "loro-crdt";
 import { base64ToBytes, bytesToBase64 } from "./binary.js";
 import {
   resolveCollaborationContainer,
@@ -102,7 +100,7 @@ export class CollaborationUnrelatedHistoryError extends Error {
 function requireRelatedHistory(entityName: string, doc: LoroDoc, update: Uint8Array): void {
   // A root depends on nothing, so it lands in an empty document even when the
   // rest of the update waits on operations held elsewhere.
-  const scratch = new LoroDoc();
+  const scratch = new RuntimeDoc();
   try {
     scratch.import(update);
     const held = doc.oplogVersion();
@@ -245,7 +243,7 @@ export class CollaborationReplica<TDocument extends DocumentObject> {
     peers: AuthoringPeerBlock
   ): CollaborationReplica<TDocument> {
     const allocator = new PeerAllocator(peers);
-    const doc = new LoroDoc();
+    const doc = new RuntimeDoc();
     doc.setPeerId(allocator.take());
     if (source.kind === "document") {
       const document = validatedCollaborationDocument(plan, source.document);
@@ -799,7 +797,7 @@ export class CollaborationTextView {
     publish: (update: Uint8Array) => void;
   }) {
     const target = resolveTextTarget(input.entityName, input.plan, input.fieldPath, input.identities ?? {});
-    this.doc = new LoroDoc();
+    this.doc = new RuntimeDoc();
     this.doc.setPeerId(input.peer);
     requireImportedDependencies(input.entityName, this.doc.import(input.snapshot));
     if (!target.available(this.doc)) {
@@ -1022,7 +1020,7 @@ export function collaborationDocumentToLoroDoc<TDocument extends DocumentObject>
   document: TDocument
 ): LoroDoc {
   const validated = validatedCollaborationDocument(plan, document);
-  const doc = new LoroDoc();
+  const doc = new RuntimeDoc();
   writeCollaborationDocumentChangesToLoroDoc(doc, plan, {}, validated);
   return doc;
 }

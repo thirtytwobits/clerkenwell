@@ -200,6 +200,9 @@ jobs:
       - name: Install
         run: npm ci
 
+      - name: Install Chromium for the Vite consumer
+        run: npx playwright-core install --with-deps chromium --only-shell
+
       - name: Pack, install and import as a consumer
         run: npm run package:check -- "$RUNNER_TEMP/npm"
 
