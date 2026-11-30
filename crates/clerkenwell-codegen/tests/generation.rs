@@ -84,6 +84,33 @@ fn generated_rust_satisfies_rustfmt() {
     assert_rustfmt_clean(&definition, &config);
 }
 
+#[test]
+fn formatting_an_edition_2024_consumer_keeps_its_generated_module_current() {
+    let directory = tempfile::tempdir().expect("a temporary consumer");
+    let root = directory.path();
+    // The operations model contains descriptions that the two style editions wrap differently.
+    let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/operations");
+    for file in ["clerkenwell-codegen.json", "tasks.projections.json"] {
+        std::fs::copy(example.join(file), root.join(file)).expect("the consumer definition copies");
+    }
+    let config = Config::load(&root.join("clerkenwell-codegen.json")).expect("the config loads");
+    generate(&config, Mode::Write).expect("the consumer model is generated");
+    std::fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname = \"consumer\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    )
+    .expect("the consumer manifest is written");
+    std::fs::write(root.join("src/lib.rs"), "mod model;\n").expect("the consumer uses the model");
+
+    let status = Command::new("cargo")
+        .arg("fmt")
+        .current_dir(root)
+        .status()
+        .expect("cargo fmt runs in the consumer");
+    assert!(status.success());
+    generate(&config, Mode::Check).expect("cargo fmt preserves the generated module");
+}
+
 /// An open object's declared member names wrap as rustfmt wraps them inside
 /// the `impl` that lists them.
 #[test]
@@ -138,7 +165,11 @@ fn assert_rustfmt_clean(definition: &Definition, config: &Config) {
     let outputs = build_outputs(definition, config).expect("renders");
     let directory = tempfile::tempdir().expect("a temporary directory");
     let path = directory.path().join("model.rs");
-    std::fs::write(&path, &outputs.rust_model).expect("written");
+    // Check the generator's 2021 layout independently of the module's formatter opt-out.
+    let model = outputs
+        .rust_model
+        .replace("#![cfg_attr(rustfmt, rustfmt::skip)]\n", "");
+    std::fs::write(&path, model).expect("written");
     let status = Command::new("rustfmt")
         .args(["--check", "--edition", "2021"])
         .arg(&path)

@@ -405,6 +405,8 @@ pub fn render_model_module(definition: &Definition, project: &Project) -> Result
             }
         })
         .collect();
+    // Stable rustc rejects an unconditional inner tool attribute.
+    header.push("#![cfg_attr(rustfmt, rustfmt::skip)]".to_owned());
     header.push(String::new());
     header.push("pub use clerkenwell_schema::{".to_owned());
     header.extend(filled(&SCHEMA_REEXPORTS, "    ", 100));
