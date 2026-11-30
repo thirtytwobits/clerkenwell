@@ -50,6 +50,9 @@ jobs:
       - name: Format
         run: cargo fmt --all --check
 
+      - name: Test frame sessions without WebSockets
+        run: cargo test -p clerkenwell-axum --no-default-features --locked --test frames
+
       - name: Test
         run: cargo test --workspace --all-features --locked
 

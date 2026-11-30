@@ -1,6 +1,6 @@
 [package]
 name = "clerkenwell-axum"
-description = "A reference WebSocket transport for the projection session protocol"
+description = "Projection sessions over ordered text frames and WebSockets"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,7 +8,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-axum = { version = "0.8.8", default-features = false, features = ["ws", "tokio", "http1"] }
+axum = { optional = true, version = "0.8.8", default-features = false, features = ["ws", "tokio", "http1"] }
 clerkenwell-events = { path = "../clerkenwell-events" }
 clerkenwell-session = { path = "../clerkenwell-session" }
 futures-util = { version = "0.3.32", default-features = false, features = ["sink", "std"] }
@@ -18,11 +18,14 @@ serde_json.workspace = true
 tokio = { version = "1.50.0", features = ["sync", "macros", "rt"] }
 
 [features]
+default = ["websocket"]
+websocket = ["dep:axum"]
 # The wire-protocol record, for Clerkenwell's own tests.
 testing = ["clerkenwell-session/testing"]
 
 [dev-dependencies]
-clerkenwell-axum = { path = ".", features = ["testing"] }
+futures-channel = { version = "0.3.32", features = ["sink"] }
+clerkenwell-axum = { path = ".", default-features = false, features = ["testing"] }
 clerkenwell-schema = { path = "../clerkenwell-schema" }
 tokio = { version = "1.50.0", features = ["macros", "net", "rt-multi-thread", "time"] }
 tokio-tungstenite = "0.30.0"

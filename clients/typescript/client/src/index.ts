@@ -122,6 +122,8 @@ export type {
   RpcSocketStatus,
   WebSocketLike
 } from "./rpc-socket.js";
+export type { FrameSession, FrameTransport } from "./frame-socket.js";
+export { FrameSocket } from "./frame-socket.js";
 export { RpcError, RpcSocket } from "./rpc-socket.js";
 
 // The timers and clock the client waits by.
