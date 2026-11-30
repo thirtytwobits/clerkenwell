@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- `cargo fmt` preserves the generated Rust model in edition 2024 crates, so
+  `clerkenwell-codegen --check` passes after formatting.
+
 ## 0.19.1
 
 ### Fixed
