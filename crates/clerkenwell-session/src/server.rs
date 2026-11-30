@@ -155,6 +155,15 @@ pub trait ProjectionHost: Sync {
         None
     }
 
+    /// The store whose document history this principal may read, including after deletion.
+    fn history_store(
+        &self,
+        _principal: &Principal,
+        _request: &crate::history::WatchRequest,
+    ) -> Option<clerkenwell_store::CollaborationService> {
+        None
+    }
+
     /// The feed for changes published by the host or its stores.
     fn announcements(&self) -> Option<&AnnouncementFeed<Self::Announcement>> {
         None

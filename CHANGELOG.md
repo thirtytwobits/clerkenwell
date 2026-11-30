@@ -4,6 +4,10 @@
 
 ### Breaking
 
+- Document commits publish an incarnation-scoped change journal. Storage ports stage and read
+  immutable history blocks. Deletions receive a terminal generation. Clapham contributes
+  history, watch and blame, and authenticated sessions can follow document history.
+
 - `@clerkenwell/react` exports `useWatchedProjection` and `WatchedProjection`
   for components that follow a materialised projection as their parameters change.
 

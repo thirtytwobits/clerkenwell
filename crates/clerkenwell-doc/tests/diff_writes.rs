@@ -144,3 +144,62 @@ fn a_rewritten_list_holds_exactly_the_written_entries() {
         assert_eq!(reread(NOTE, &writer)["tags"], json!(tags));
     }
 }
+
+#[test]
+fn replaying_text_splices_preserves_unicode_and_unchanged_runs() {
+    use clerkenwell_events::{ChangeOperation, ChangeSegment};
+    let old = "📝 The keeper watches the harbour.";
+    let new = "📝 A keeper watches the harbour today.";
+    let before = with(&wire_document(NOTE), "/body/value", json!(old));
+    let after = with(&before, "/body/value", json!(new));
+    let mut replayed: Vec<_> = old.chars().collect();
+    for change in clerkenwell_doc::document_changes(NOTE, Some(&before), Some(&after)).unwrap() {
+        assert_eq!(
+            change.path,
+            [
+                ChangeSegment::Field("body".into()),
+                ChangeSegment::Field("value".into())
+            ]
+        );
+        let ChangeOperation::Text {
+            start,
+            delete,
+            insert,
+        } = change.operation
+        else {
+            panic!("a text splice")
+        };
+        assert!(delete < "keeper watches the harbour".chars().count());
+        replayed.splice(start..start + delete, insert.chars());
+    }
+    assert_eq!(replayed.into_iter().collect::<String>(), new);
+}
+
+#[test]
+fn keyed_moves_and_edits_replay_by_item_identity() {
+    use clerkenwell_events::{ChangeOperation, ChangeSegment::*};
+    let before = board();
+    let mut after = before.clone();
+    after["columns"].as_array_mut().unwrap().reverse();
+    after["columns"][0]["title"] = json!("Changed title");
+    let mut replayed = before.clone();
+    for change in clerkenwell_doc::document_changes(BOARD, Some(&before), Some(&after)).unwrap() {
+        let [Field(columns), Item(id), rest @ ..] = change.path.as_slice() else {
+            panic!("a column identified by key")
+        };
+        let items = replayed[columns].as_array_mut().unwrap();
+        let index = items
+            .iter()
+            .position(|item| item["column_id"] == *id)
+            .unwrap();
+        match (rest, change.operation) {
+            ([], ChangeOperation::MoveItem { index: to }) => {
+                let item = items.remove(index);
+                items.insert(to, item);
+            }
+            ([Field(field)], ChangeOperation::Set { value }) => items[index][field] = value,
+            _ => panic!("a move or an edit"),
+        }
+    }
+    assert_eq!(replayed, after);
+}

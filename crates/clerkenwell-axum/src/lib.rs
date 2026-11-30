@@ -24,6 +24,8 @@
 //! commands and connections that arrive from then on, lets each running
 //! command finish and be answered, then closes every connection.
 
+mod history;
+
 use std::collections::HashMap;
 use std::future::Future;
 use std::num::NonZeroUsize;
@@ -106,11 +108,11 @@ impl RpcFailure {
         ErrorObject {
             code: rpc_code(self.refusal.code),
             message: self.refusal.message.clone(),
-            data: Some(ErrorData {
+            data: Some(Box::new(ErrorData {
                 code: self.refusal.code,
                 projection_error: self.envelope.as_deref().cloned(),
                 details,
-            }),
+            })),
         }
     }
 }
@@ -192,7 +194,7 @@ struct ErrorObject {
     code: i64,
     message: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    data: Option<ErrorData>,
+    data: Option<Box<ErrorData>>,
 }
 
 impl ErrorObject {
@@ -668,13 +670,14 @@ where
         let mut running: HashMap<u64, Option<Value>> = HashMap::new();
         let ran: RanCommands<A> = Arc::default();
         let mut tickets = 0;
+        let mut watches = history::Watches::default();
         tokio::pin!(incoming, outgoing);
         'serving: loop {
             let mut closing = false;
             let frames = tokio::select! {
                 message = incoming.next() => match message {
                     Some(Some(text)) => {
-                        match self.receive(origin, &subscriptions, &text).await {
+                        match self.receive(origin, &subscriptions, &text, &principal, &mut watches).await {
                             Received::Answered(frames) => frames,
                             Received::Command { id, request } => {
                                 tickets += 1;
@@ -696,6 +699,7 @@ where
                     }
                     Some(None) | None => break,
                 },
+                update = watches.next() => vec![update],
                 sent = published.recv() => match sent {
                     Ok(sent) if matches!(sent.publication, Publication::Closing) => {
                         closing = true;
@@ -900,7 +904,14 @@ where
     }
 
     /// What one request frame asks of its connection.
-    async fn receive(&self, origin: u64, subscriptions: &Subscriptions<A>, text: &str) -> Received {
+    async fn receive(
+        &self,
+        origin: u64,
+        subscriptions: &Subscriptions<A>,
+        text: &str,
+        principal: &Principal,
+        watches: &mut history::Watches,
+    ) -> Received {
         let request = match serde_json::from_str::<Request>(text) {
             Ok(request) => request,
             Err(error) => {
@@ -919,6 +930,16 @@ where
                     "Only JSON-RPC 2.0 requests are served.",
                 )),
             )]);
+        }
+        if matches!(
+            request.method.as_str(),
+            clerkenwell_session::history::WATCH | clerkenwell_session::history::UNWATCH
+        ) && id.is_none()
+        {
+            return Received::Answered(Vec::new());
+        }
+        if let Some(result) = watches.request(&self.application, principal, &request) {
+            return Received::Answered(Self::answer(id, result, &[]));
         }
         let request_method = request.method.clone();
         let served = match decode_request::<RpcFailure>(&request.method, request.params) {

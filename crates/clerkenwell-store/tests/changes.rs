@@ -161,7 +161,7 @@ fn a_deletion_announces_the_state_it_removed() {
     assert_eq!(deleted.actorid, operator().id);
     assert_eq!(deleted.actorkind, operator().kind);
     assert_eq!(deleted.subject, created.subject);
-    assert_eq!(deleted.generation, created.generation);
+    assert_eq!(deleted.generation, created.generation.map(|g| g + 1));
     assert_eq!(deleted.data.etag_before, created.data.etag_after);
     assert_eq!(deleted.data.etag_after, None);
 }
@@ -224,4 +224,231 @@ fn each_announcement_is_timed_in_utc_to_the_millisecond() {
         let time: jiff::Timestamp = change.time.parse().expect("an RFC 3339 timestamp");
         assert_eq!(format!("{time:.3}"), change.time, "UTC, to the millisecond");
     }
+}
+
+#[tokio::test]
+async fn resuming_a_watch_after_recreation_replays_through_the_old_deletion() {
+    use std::num::NonZeroUsize;
+    let storage = MemoryStorage::default();
+    let open = || CollaborationService::new(storage.clone(), PLANS, POLICY, key(), "notes");
+    let writer = open();
+    let reader = open();
+    let doc = note("note-1");
+    bootstrap(&writer);
+    let mut live = reader.watch(&doc, None).unwrap();
+    let first = live.cursor().clone();
+    edit(&writer, "one", "One");
+    let one = live.next().await.unwrap().unwrap();
+    drop(live);
+    edit(&writer, "two", "Two");
+    writer.delete(&operator(), &doc).unwrap();
+    bootstrap(&writer);
+    edit(&writer, "new", "New incarnation");
+
+    let old = reader
+        .history(&doc, Some(&first), None, NonZeroUsize::MAX)
+        .unwrap();
+    let mut resumed = open().watch(&doc, one.cursor().as_ref()).unwrap();
+    let mut replayed = vec![one];
+    while let Some(event) = resumed.next().await.unwrap() {
+        replayed.push(event)
+    }
+    assert_eq!(replayed, old.records);
+    assert_eq!(replayed[1].data.operation_id.as_deref(), Some("two"));
+    assert_eq!(replayed.last().unwrap().kind, ChangeKind::Deleted);
+    assert!(replayed
+        .iter()
+        .all(|event| event.data.incarnation == first.incarnation));
+    let new = reader.history(&doc, None, None, NonZeroUsize::MAX).unwrap();
+    assert_ne!(new.through.incarnation, first.incarnation);
+    assert_eq!(
+        new.records.first().unwrap().data.sequence,
+        replayed.last().unwrap().data.sequence + 1
+    );
+    let last = old.through;
+    assert!(reader
+        .watch(&doc, Some(&last))
+        .unwrap()
+        .next()
+        .await
+        .unwrap()
+        .is_none());
+}
+
+#[tokio::test]
+async fn a_pending_watch_observes_a_commit_without_a_process_notification() {
+    let storage = MemoryStorage::default();
+    let open = || CollaborationService::new(storage.clone(), PLANS, POLICY, key(), "notes");
+    let reader = open();
+    let writer = open();
+    let doc = note("note-1");
+    bootstrap(&writer);
+    let mut watch = reader.watch(&doc, None).unwrap();
+    let waiting = watch.next();
+    tokio::pin!(waiting);
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(10), &mut waiting)
+            .await
+            .is_err()
+    );
+    edit(&writer, "remote", "Remote");
+    let event = tokio::time::timeout(std::time::Duration::from_secs(4), waiting)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(event.data.operation_id.as_deref(), Some("remote"));
+}
+
+#[test]
+fn pages_hold_their_upper_bound_and_reject_another_documents_cursor() {
+    use std::num::NonZeroUsize;
+    let (service, _) = heard_service();
+    bootstrap(&service);
+    edit(&service, "first", "First");
+    let doc = note("note-1");
+    let first = service
+        .history(&doc, None, None, NonZeroUsize::MIN)
+        .unwrap();
+    assert!(first.more);
+    edit(&service, "late", "Later");
+    let next = service
+        .history(
+            &doc,
+            first.records[0].cursor().as_ref(),
+            Some(&first.through),
+            NonZeroUsize::MAX,
+        )
+        .unwrap();
+    assert!(!next.more);
+    assert_eq!(next.records.len(), 1);
+    assert_eq!(next.records[0].data.operation_id.as_deref(), Some("first"));
+    assert!(service.watch(&note("other"), Some(&first.through)).is_err());
+}
+
+#[test]
+fn legacy_history_starts_at_an_explicit_baseline_and_earlier_attribution_is_unknown() {
+    use clerkenwell_events::ChangeSegment;
+    use clerkenwell_store::CollaborationStoragePort;
+    use std::num::NonZeroUsize;
+    let storage = MemoryStorage::default();
+    let service = CollaborationService::new(storage.clone(), PLANS, POLICY, key(), "notes");
+    bootstrap(&service);
+    let doc = note("note-1");
+    let stored = storage.read(&storage.source(&doc)).unwrap().unwrap();
+    let mut legacy: Value = serde_json::from_slice(&stored.bytes).unwrap();
+    legacy.as_object_mut().unwrap().remove("history");
+    storage
+        .compare_and_swap(
+            &doc,
+            Some(&stored.version),
+            &serde_json::to_vec(&legacy).unwrap(),
+        )
+        .unwrap()
+        .unwrap();
+    let writes = storage.writes();
+    assert!(service
+        .history(&doc, None, None, NonZeroUsize::MAX)
+        .is_err());
+    assert_eq!(storage.writes(), writes);
+    service.initialise_history(&doc).unwrap();
+    service.initialise_history(&doc).unwrap();
+    let page = service
+        .history(&doc, None, None, NonZeroUsize::MAX)
+        .unwrap();
+    assert_eq!(page.records.len(), 1);
+    assert_eq!(page.records[0].kind, ChangeKind::Baseline);
+    let body = vec![ChangeSegment::Field("body".into())];
+    assert!(service.blame(&doc, &body, None).unwrap().is_none());
+    let mut earlier = page.through.clone();
+    earlier.generation -= 1;
+    let refused = service
+        .history(&doc, Some(&earlier), None, NonZeroUsize::MAX)
+        .unwrap_err();
+    assert_eq!(
+        refused.data.unwrap(),
+        json!({"code":"history_unavailable","earliest":page.through})
+    );
+    let trace = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
+    edit(&service.with_traceparent(trace), "attributed", "Changed");
+    let event = service.blame(&doc, &body, None).unwrap().unwrap();
+    assert_eq!(event.traceparent.as_deref(), Some(trace));
+    assert_eq!(event.data.operation_id.as_deref(), Some("attributed"));
+}
+
+#[tokio::test]
+async fn a_watch_opened_while_a_committer_is_announcing_catches_both_writers_in_order() {
+    use std::sync::mpsc;
+    let storage = MemoryStorage::default();
+    let open = || CollaborationService::new(storage.clone(), PLANS, POLICY, key(), "notes");
+    let first = open();
+    bootstrap(&first);
+    let doc = note("note-1");
+    let start = first.watch(&doc, None).unwrap().cursor().clone();
+    let (entered, committed) = mpsc::sync_channel(0);
+    let (release, gate) = mpsc::sync_channel(0);
+    let gate = Mutex::new(gate);
+    first.changes().listen(move |_| {
+        entered.send(()).unwrap();
+        gate.lock().unwrap().recv().unwrap();
+    });
+    let committing = std::thread::spawn(move || edit(&first, "first", "First"));
+    committed
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .unwrap();
+    let second = open();
+    let mut watch = second.watch(&doc, Some(&start)).unwrap();
+    edit(&second, "second", "Second");
+    release.send(()).unwrap();
+    committing.join().unwrap();
+    for id in ["first", "second"] {
+        assert_eq!(
+            watch
+                .next()
+                .await
+                .unwrap()
+                .unwrap()
+                .data
+                .operation_id
+                .as_deref(),
+            Some(id)
+        );
+    }
+}
+
+#[test]
+fn deletion_closes_readable_history_when_the_checkpoint_is_unreadable() {
+    use clerkenwell_store::CollaborationStoragePort;
+    use std::num::NonZeroUsize;
+    let storage = MemoryStorage::default();
+    let service = CollaborationService::new(storage.clone(), PLANS, POLICY, key(), "notes");
+    bootstrap(&service);
+    let doc = note("note-1");
+    let before = service.watch(&doc, None).unwrap().cursor().clone();
+    let stored = storage.read(&storage.source(&doc)).unwrap().unwrap();
+    let mut broken: Value = serde_json::from_slice(&stored.bytes).unwrap();
+    broken
+        .as_object_mut()
+        .unwrap()
+        .remove("checkpoint_update_base64");
+    storage
+        .compare_and_swap(
+            &doc,
+            Some(&stored.version),
+            &serde_json::to_vec(&broken).unwrap(),
+        )
+        .unwrap()
+        .unwrap();
+    assert!(service.summary(&doc).is_err());
+    service.reset(&operator(), &doc).unwrap();
+    let tail = service
+        .history(&doc, Some(&before), None, NonZeroUsize::MAX)
+        .unwrap();
+    assert_eq!(tail.records.len(), 1);
+    assert_eq!(tail.records[0].kind, ChangeKind::Deleted);
+    assert_eq!(tail.through.incarnation, before.incarnation);
+    let never = vec![clerkenwell_events::ChangeSegment::Field(
+        "never-present".into(),
+    )];
+    assert!(service.blame(&doc, &never, None).unwrap().is_none());
 }

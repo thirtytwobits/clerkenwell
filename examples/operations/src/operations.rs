@@ -57,7 +57,11 @@ impl OperationsHost for TasksOperations {
 /// Refuses every grant but `owner`'s the private task.
 pub fn check(auth: OAuthContext, scope: DocumentScope) -> Ready<Result<(), Forbidden>> {
     ready(
-        if scope.id.as_deref() == Some(PRIVATE_TASK) && auth.subject() != "owner" {
+        if scope
+            .id
+            .as_deref()
+            .is_some_and(|id| !crate::may_read_task(auth.subject(), id))
+        {
             Err(Forbidden::new("Only its owner may reach this task."))
         } else {
             Ok(())

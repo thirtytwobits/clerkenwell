@@ -7,6 +7,11 @@ field clerkenwell_store::AttributedOperation::actor: Principal
 field clerkenwell_store::AttributedOperation::intent: Option<String>
 field clerkenwell_store::AttributedOperation::operation_id: String
 field clerkenwell_store::AttributedOperation::sequence: u64
+struct clerkenwell_store::ChangePage
+derive clerkenwell_store::ChangePage: Clone, Debug, Deserialize, JsonSchema, Serialize
+field clerkenwell_store::ChangePage::more: bool
+field clerkenwell_store::ChangePage::records: Vec<ChangeEvent>
+field clerkenwell_store::ChangePage::through: ChangeCursor
 struct clerkenwell_store::CollaborationAttribution
 derive clerkenwell_store::CollaborationAttribution: Clone, Debug, Eq, PartialEq
 field clerkenwell_store::CollaborationAttribution::operations: Vec<AttributedOperation>
@@ -136,6 +141,7 @@ fn clerkenwell_store::CollaborationService::allocate_peers(&self, principal: &Pr
 fn clerkenwell_store::CollaborationService::attribution(&self, document: &CollaborationDocumentId) -> StoreResult<Option<CollaborationAttribution>>
 fn clerkenwell_store::CollaborationService::audit(&self, query: &CollaborationAuditQuery) -> StoreResult<Vec<CollaborationAuditRecord>>
 fn clerkenwell_store::CollaborationService::authoring_state(&self, plan: &'static GeneratedCollaborationEntitySpec, document: &CollaborationDocumentId, held: Option<CollaborationHeld<'_>>) -> StoreResult<CollaborationAuthoringState>
+fn clerkenwell_store::CollaborationService::blame(&self, doc: &CollaborationDocumentId, path: &[ChangeSegment], at: Option<&ChangeCursor>) -> StoreResult<Option<ChangeEvent>>
 fn clerkenwell_store::CollaborationService::bootstrap<E: From<StoreError>>(&self, plan: &'static GeneratedCollaborationEntitySpec, document: &CollaborationDocumentId, seed: &Value, validate: impl Fn(&Value) -> Result<(), E>) -> Result<CollaborationDocumentSummary, E>
 fn clerkenwell_store::CollaborationService::bootstrap_update<E: From<StoreError>>(&self, plan: &'static GeneratedCollaborationEntitySpec, document: &CollaborationDocumentId, schema_version: u32, update_base64: &str, incarnation: Option<&str>, validate: impl Fn(&Value) -> Result<(), E>) -> Result<CollaborationDocumentSummary, E>
 fn clerkenwell_store::CollaborationService::changes(&self) -> &ChangeFeed
@@ -146,7 +152,9 @@ fn clerkenwell_store::CollaborationService::discard_audit_before(&self, cutoff: 
 fn clerkenwell_store::CollaborationService::edit<E: From<StoreError>>(&self, plan: &'static GeneratedCollaborationEntitySpec, edit: CollaborationDocumentEdit, validate: impl Fn(&Value) -> Result<(), E>) -> Result<CollaborationImportResult, E>
 fn clerkenwell_store::CollaborationService::edit_text<E: From<StoreError>>(&self, plan: &'static GeneratedCollaborationEntitySpec, edit: CollaborationTextEdit, validate: impl Fn(&Value) -> Result<(), E>) -> Result<CollaborationImportResult, E>
 fn clerkenwell_store::CollaborationService::export_for_recovery(&self, actor: &Principal, document: &CollaborationDocumentId) -> StoreResult<Vec<u8>>
+fn clerkenwell_store::CollaborationService::history(&self, doc: &CollaborationDocumentId, after: Option<&ChangeCursor>, through: Option<&ChangeCursor>, limit: NonZeroUsize) -> StoreResult<ChangePage>
 fn clerkenwell_store::CollaborationService::import<E: From<StoreError>>(&self, plan: &'static GeneratedCollaborationEntitySpec, request: CollaborationImportRequest, validate: impl Fn(&Value) -> Result<(), E>) -> Result<CollaborationImportResult, E>
+fn clerkenwell_store::CollaborationService::initialise_history(&self, doc: &CollaborationDocumentId) -> StoreResult<()>
 fn clerkenwell_store::CollaborationService::inspect(&self, entity: Option<&str>, resource_id: Option<&str>, limit: Option<usize>) -> StoreResult<(Vec<CollaborationDocumentInspection>, bool)>
 fn clerkenwell_store::CollaborationService::migrate<E: From<StoreError>>(&self, plan: &'static GeneratedCollaborationEntitySpec, document: &CollaborationDocumentId, from_schema_version: u32, migrated_update_base64: &str, validate: impl Fn(&Value) -> Result<(), E>) -> Result<CollaborationDocumentSummary, E>
 fn clerkenwell_store::CollaborationService::new(storage: impl CollaborationStoragePort + 'static, plans: &'static [GeneratedCollaborationEntitySpec], policy: CommitPolicy, key: PeerKey, source: impl Into<String>) -> Self
@@ -159,16 +167,20 @@ fn clerkenwell_store::CollaborationService::storage(&self) -> &dyn Collaboration
 fn clerkenwell_store::CollaborationService::summaries(&self, entity: &str) -> StoreResult<Vec<CollaborationDocumentSummary>>
 fn clerkenwell_store::CollaborationService::summary(&self, document: &CollaborationDocumentId) -> StoreResult<Option<CollaborationDocumentSummary>>
 fn clerkenwell_store::CollaborationService::verify(&self, document: &CollaborationDocumentId) -> CollaborationDocumentInspection
+fn clerkenwell_store::CollaborationService::watch(&self, doc: &CollaborationDocumentId, after: Option<&ChangeCursor>) -> StoreResult<DocumentWatch>
+fn clerkenwell_store::CollaborationService::with_traceparent(&self, traceparent: impl Into<String>) -> Self
 trait clerkenwell_store::CollaborationStoragePort: std::fmt::Debug + Send + Sync
 fn clerkenwell_store::CollaborationStoragePort::append_audit(&self, record: &CollaborationAuditRecord) -> StoreResult<()>
 fn clerkenwell_store::CollaborationStoragePort::audit(&self, query: &CollaborationAuditQuery) -> StoreResult<Vec<CollaborationAuditRecord>>
 fn clerkenwell_store::CollaborationStoragePort::compare_and_remove(&self, document: &CollaborationDocumentId, expected: &str) -> StoreResult<bool>
 fn clerkenwell_store::CollaborationStoragePort::compare_and_swap(&self, document: &CollaborationDocumentId, expected: Option<&str>, bytes: &[u8]) -> StoreResult<Option<String>>
 fn clerkenwell_store::CollaborationStoragePort::discard_audit_before(&self, unix_ms: u128) -> StoreResult<usize>
+fn clerkenwell_store::CollaborationStoragePort::history_block(&self, document: &CollaborationDocumentId, digest: [u8; 32]) -> StoreResult<Vec<u8>>
 fn clerkenwell_store::CollaborationStoragePort::preserve(&self, document: &CollaborationDocumentId, label: &str, bytes: &[u8]) -> StoreResult<String>
 fn clerkenwell_store::CollaborationStoragePort::read(&self, source: &str) -> StoreResult<Option<StoredEnvelope>>
 fn clerkenwell_store::CollaborationStoragePort::source(&self, document: &CollaborationDocumentId) -> String
 fn clerkenwell_store::CollaborationStoragePort::sources(&self, entity: &str) -> StoreResult<Vec<String>>
+fn clerkenwell_store::CollaborationStoragePort::stage_history(&self, document: &CollaborationDocumentId, digest: [u8; 32], bytes: &[u8]) -> StoreResult<()>
 fn clerkenwell_store::CollaborationStoragePort::stamp(&self, source: &str) -> StoreResult<Option<String>>
 struct clerkenwell_store::CollaborationStores { .. }
 derive clerkenwell_store::CollaborationStores: Clone, Debug
@@ -201,6 +213,9 @@ derive clerkenwell_store::CommitPolicy: Clone, Copy, Debug, Eq, PartialEq
 field clerkenwell_store::CommitPolicy::attempts: NonZeroU32
 field clerkenwell_store::CommitPolicy::backoff: Duration
 field clerkenwell_store::CommitPolicy::retained_operations: usize
+struct clerkenwell_store::DocumentWatch { .. }
+fn clerkenwell_store::DocumentWatch::cursor(&self) -> &ChangeCursor
+async fn clerkenwell_store::DocumentWatch::next(&mut self) -> StoreResult<Option<ChangeEvent>>
 const clerkenwell_store::ENVELOPE_VERSION: u32
 enum clerkenwell_store::ImportFence
 derive clerkenwell_store::ImportFence: Clone, Debug, Eq, PartialEq
@@ -251,7 +266,7 @@ field clerkenwell_store::StoredEnvelope::version: String
 #[cfg(feature = "testing")] field clerkenwell_store::testing::CollaborationOperation::update_base64: String
 #[cfg(feature = "testing")] field clerkenwell_store::testing::CollaborationOperation::update_bytes: usize
 #[cfg(feature = "testing")] field clerkenwell_store::testing::CollaborationOperation::update_sha256: String
-#[cfg(feature = "testing")] struct clerkenwell_store::testing::DurableCollaborationEnvelope
+#[cfg(feature = "testing")] struct clerkenwell_store::testing::DurableCollaborationEnvelope { .. }
 #[cfg(feature = "testing")] derive clerkenwell_store::testing::DurableCollaborationEnvelope: Clone, Debug, Deserialize, Serialize
 #[cfg(feature = "testing")] field clerkenwell_store::testing::DurableCollaborationEnvelope::checkpoint_bytes: usize
 #[cfg(feature = "testing")] field clerkenwell_store::testing::DurableCollaborationEnvelope::checkpoint_sequence: u64
@@ -274,6 +289,7 @@ field clerkenwell_store::StoredEnvelope::version: String
 #[cfg(feature = "testing")] fn clerkenwell_store::testing::MemoryStorage::envelopes(&self) -> BTreeMap<String, StoredEnvelope>
 #[cfg(feature = "testing")] fn clerkenwell_store::testing::MemoryStorage::evidence(&self) -> Vec<Vec<u8>>
 #[cfg(feature = "testing")] fn clerkenwell_store::testing::MemoryStorage::fail_swaps(&self, fail: bool)
+#[cfg(feature = "testing")] fn clerkenwell_store::testing::MemoryStorage::history_blocks(&self) -> BTreeMap<[u8; 32], Vec<u8>>
 #[cfg(feature = "testing")] fn clerkenwell_store::testing::MemoryStorage::lose_swaps(&self, lose: bool)
 #[cfg(feature = "testing")] fn clerkenwell_store::testing::MemoryStorage::reads(&self) -> usize
 #[cfg(feature = "testing")] fn clerkenwell_store::testing::MemoryStorage::without_stamps() -> Self

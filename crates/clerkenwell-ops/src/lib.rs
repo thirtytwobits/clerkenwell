@@ -18,6 +18,7 @@
 
 mod documents;
 mod generated;
+mod history;
 mod host;
 mod policies;
 mod recovery;

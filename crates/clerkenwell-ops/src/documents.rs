@@ -259,7 +259,7 @@ impl From<EditFailure> for Refusal {
 }
 
 /// `operation`, declaring the refusals of a document operation.
-fn declared<I: JsonSchema, O: JsonSchema>(
+pub(crate) fn declared<I: JsonSchema, O: JsonSchema>(
     name: &str,
     description: &str,
     effect: Effect,
@@ -287,6 +287,7 @@ pub(crate) fn contribute(
     authoring: AuthoringStates,
     host: Arc<dyn OperationsHost>,
 ) -> Contribution {
+    let contribution = crate::history::contribute(contribution, &authoring, &host);
     let authoring = Arc::new(authoring);
     let (list_authoring, list_host) = (authoring.clone(), host.clone());
     let (get_authoring, get_host) = (authoring.clone(), host.clone());
@@ -443,7 +444,7 @@ fn store(
 
 /// The plan of `entity`, the store that keeps its document `id`, and the
 /// document.
-fn located(
+pub(crate) fn located(
     authoring: &AuthoringStates,
     entity: &str,
     id: &str,

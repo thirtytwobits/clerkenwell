@@ -71,6 +71,8 @@ impl CollaborationOperation {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DurableCollaborationEnvelope {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) history: Option<crate::history::HistoryNode>,
     pub envelope_version: u32,
     pub entity: String,
     pub resource_id: String,

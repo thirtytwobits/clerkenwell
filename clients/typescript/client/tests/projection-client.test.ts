@@ -161,3 +161,16 @@ test("a watch keeps a projection current through its snapshot and patches", asyn
   await unsubscribed;
   await client.socket.disconnect();
 });
+
+test("a document watch resumes from the supplied incarnation and generation", async () => {
+  const { client, latest } = projectionClient();
+  const after = { store: "notes", entity: "Note", resource_id: "n1", incarnation: "first", generation: 7 };
+  const request = { entity: "Note", id: "n1", after };
+  const watching = client.documentWatch(request);
+  latest().accept();
+  await settle();
+  assert.equal(latest().request(0).method, "document.watch");
+  assert.deepEqual(latest().request(0).params, request);
+  latest().answer(0, { subscription_id: 3, cursor: after });
+  assert.deepEqual(await watching, { subscription_id: 3, cursor: after });
+});

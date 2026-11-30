@@ -6,6 +6,7 @@
 //! belongs to. The crate depends on nothing collaborative, so an application
 //! that only reads events shares the envelope without the store.
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::sync::{Arc, RwLock};
@@ -17,7 +18,7 @@ pub const SPEC_VERSION: &str = "1.0";
 pub const DATA_CONTENT_TYPE: &str = "application/json";
 
 /// What a change did to its document: the event's CloudEvents `type`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub enum ChangeKind {
     /// A commit created the document or accepted new state for it.
     #[serde(rename = "clerkenwell.document.committed")]
@@ -25,10 +26,13 @@ pub enum ChangeKind {
     /// The document was deleted.
     #[serde(rename = "clerkenwell.document.deleted")]
     Deleted,
+    /// The earliest known state of a document adopted into the journal.
+    #[serde(rename = "clerkenwell.document.baseline")]
+    Baseline,
 }
 
 /// The kind of principal that made a change.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ActorKind {
     Human,
@@ -38,7 +42,7 @@ pub enum ActorKind {
 }
 
 /// Who makes a change: an identity the host authenticated, and its kind.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Principal {
     pub id: String,
@@ -55,7 +59,7 @@ impl Principal {
 }
 
 /// One change to one document, as a CloudEvents 1.0 event.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ChangeEvent {
     pub specversion: String,
     /// Unique to this event.
@@ -69,8 +73,7 @@ pub struct ChangeEvent {
     /// When the store accepted the change, in RFC 3339.
     pub time: String,
     pub datacontenttype: String,
-    /// The document's generation after the change; for a deletion, the
-    /// generation deleted, when the store could read it.
+    /// The generation accepted by the store. A deletion closes its incarnation at this generation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub generation: Option<u64>,
     /// The principal that made the change.
@@ -119,9 +122,15 @@ impl ChangeEvent {
 }
 
 /// What a change did to its document's accepted state.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ChangeData {
     pub entity: String,
+    #[serde(default)]
+    pub incarnation: String,
+    #[serde(default)]
+    pub sequence: u64,
+    #[serde(default)]
+    pub diff: Vec<ChangeDelta>,
     pub resource_id: String,
     /// The accepted state's etag before the change, when the document existed.
     pub etag_before: Option<String>,
@@ -133,6 +142,79 @@ pub struct ChangeData {
     pub frontier_after: Option<String>,
     /// The operation the commit accepted, when it accepted one.
     pub operation_id: Option<String>,
+}
+
+/// An exclusive position in one document incarnation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ChangeCursor {
+    pub store: String,
+    pub entity: String,
+    pub resource_id: String,
+    pub incarnation: String,
+    pub generation: u64,
+}
+
+impl ChangeEvent {
+    /// The exclusive resume position of a journalled event.
+    pub fn cursor(&self) -> Option<ChangeCursor> {
+        if self.data.incarnation.is_empty() {
+            return None;
+        }
+        Some(ChangeCursor {
+            store: self.source.clone(),
+            entity: self.data.entity.clone(),
+            resource_id: self.data.resource_id.clone(),
+            incarnation: self.data.incarnation.clone(),
+            generation: self.generation?,
+        })
+    }
+}
+
+/// A member name, positional index or stable keyed-sequence identity.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ChangeSegment {
+    Field(String),
+    Index(usize),
+    Item(String),
+}
+
+/// An ordered edit at a materialised document path.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ChangeDelta {
+    pub path: Vec<ChangeSegment>,
+    #[serde(flatten)]
+    pub operation: ChangeOperation,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum ChangeOperation {
+    Set {
+        value: serde_json::Value,
+    },
+    Remove,
+    /// Offsets and lengths count Unicode scalar values.
+    Text {
+        start: usize,
+        delete: usize,
+        insert: String,
+    },
+    Splice {
+        /// The list length after applying this splice.
+        length: usize,
+        start: usize,
+        delete: usize,
+        insert: Vec<serde_json::Value>,
+    },
+    InsertItem {
+        index: usize,
+        value: serde_json::Value,
+    },
+    MoveItem {
+        index: usize,
+    },
 }
 
 type Listener = Arc<dyn Fn(&ChangeEvent) + Send + Sync>;

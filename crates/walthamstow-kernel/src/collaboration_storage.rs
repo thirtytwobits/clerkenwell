@@ -560,6 +560,16 @@ fn metadata_stamp(metadata: &Metadata) -> Option<(SystemTime, String)> {
     ))
 }
 
+fn history_filename(digest: [u8; 32]) -> String {
+    use std::fmt::Write;
+    let mut name = String::with_capacity(71);
+    for byte in digest {
+        write!(name, "{byte:02x}").expect("writing to a string");
+    }
+    name.push_str(".change");
+    name
+}
+
 impl CollaborationStoragePort for FileCollaborationStorage {
     fn source(&self, document: &CollaborationDocumentId) -> String {
         self.root
@@ -673,6 +683,40 @@ impl CollaborationStoragePort for FileCollaborationStorage {
             directory.sync(self.durability, "the removal")?;
             Ok(true)
         })
+    }
+
+    fn stage_history(
+        &self,
+        document: &CollaborationDocumentId,
+        digest: [u8; 32],
+        bytes: &[u8],
+    ) -> StoreResult<()> {
+        let directory = self.claim_entity(&document.entity)?;
+        let name = history_filename(digest);
+        if sha256_hex(bytes) != name[..64] {
+            return Err(StoreError::internal("Invalid history block digest."));
+        }
+        if let Some(existing) = directory.read_optional(&name)? {
+            if existing != bytes {
+                return Err(StoreError::internal(
+                    "Stored history block failed checksum validation.",
+                ));
+            }
+            return directory.sync(self.durability, "the history block");
+        }
+        directory.write(self.durability, &name, bytes)
+    }
+
+    fn history_block(
+        &self,
+        document: &CollaborationDocumentId,
+        digest: [u8; 32],
+    ) -> StoreResult<Vec<u8>> {
+        self.entity_dir(&document.entity)?
+            .map(|dir| dir.read_optional(&history_filename(digest)))
+            .transpose()?
+            .flatten()
+            .ok_or_else(|| StoreError::internal("Missing collaboration history block."))
     }
 
     fn preserve(

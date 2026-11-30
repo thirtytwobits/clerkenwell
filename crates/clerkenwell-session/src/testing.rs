@@ -60,7 +60,22 @@ pub fn wire_protocol() -> Value {
         schema::<ProjectionCommandRequest>(&mut generator),
         schema::<ProjectionCommandAccepted<Value>>(&mut generator),
     );
+    use crate::history;
+    method(
+        history::WATCH,
+        schema::<history::WatchRequest>(&mut generator),
+        schema::<history::WatchAccepted>(&mut generator),
+    );
+    method(
+        history::UNWATCH,
+        schema::<history::WatchSubscription>(&mut generator),
+        schema::<history::WatchSubscription>(&mut generator),
+    );
     let mut notifications = Map::new();
+    notifications.insert(
+        history::UPDATE.to_owned(),
+        json!({"params":schema::<history::WatchUpdate>(&mut generator)}),
+    );
     notifications.insert(
         PROJECTION_UPDATE_NOTIFICATION.to_owned(),
         json!({ "params": schema::<ProjectionTransportEvent<Value, Value>>(&mut generator) }),

@@ -570,6 +570,7 @@ dependencies = [
  "clerkenwell-events",
  "clerkenwell-schema",
  "clerkenwell-session",
+ "clerkenwell-store",
  "futures-channel",
  "futures-util",
  "schemars",
@@ -621,6 +622,7 @@ name = "clerkenwell-doc"
 version = "0.19.1"
 dependencies = [
  "base64 0.23.1",
+ "clerkenwell-events",
  "clerkenwell-notebook",
  "clerkenwell-schema",
  "loro",
@@ -634,6 +636,7 @@ dependencies = [
 name = "clerkenwell-events"
 version = "0.19.1"
 dependencies = [
+ "schemars",
  "serde",
  "serde_json",
 ]
@@ -678,6 +681,7 @@ dependencies = [
  "clerkenwell-schema",
  "clerkenwell-session",
  "clerkenwell-store",
+ "futures-channel",
  "futures-util",
  "schemars",
  "serde",
@@ -685,6 +689,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-tungstenite 0.30.0",
+ "walthamstow-kernel",
 ]
 
 [[package]]
@@ -712,6 +717,7 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
+ "tokio",
 ]
 
 [[package]]
@@ -776,9 +782,11 @@ dependencies = [
  "hmac",
  "jiff",
  "loro",
+ "schemars",
  "serde",
  "serde_json",
  "sha2 0.11.1",
+ "tokio",
  "uuid",
 ]
 

@@ -13,6 +13,7 @@
 
 mod announcements;
 mod authoring;
+pub mod history;
 mod modifications;
 mod registry;
 pub mod server;

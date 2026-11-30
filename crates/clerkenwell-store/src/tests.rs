@@ -641,6 +641,13 @@ fn pre_commit_faults_leave_the_previous_generation_atomically_visible() {
             .expect("baseline remains");
         assert_eq!(after.generation, before.generation);
         assert_eq!(after.checkpoint_sha256, before.checkpoint_sha256);
+        let page = open_service(&storage)
+            .history(&document, None, None, std::num::NonZeroUsize::MAX)
+            .unwrap();
+        assert_eq!(
+            page.records,
+            vec![before.history.as_ref().unwrap().event.clone()]
+        );
     }
 }
 
@@ -671,6 +678,13 @@ fn a_failed_port_write_leaves_the_previous_generation_visible() {
             .expect("baseline remains");
         assert_eq!(after.generation, before.generation);
         assert_eq!(after.checkpoint_sha256, before.checkpoint_sha256);
+        let page = open_service(&storage)
+            .history(&document, None, None, std::num::NonZeroUsize::MAX)
+            .unwrap();
+        assert_eq!(
+            page.records,
+            vec![before.history.as_ref().unwrap().event.clone()]
+        );
     }
 }
 
@@ -695,12 +709,33 @@ fn a_fault_after_the_commit_leaves_the_new_generation_accepted() {
         .faults
         .inject(CollaborationFaultPoint::AfterDurableCommit);
 
-    import(&service, request, &seed).expect_err("fault reports the interrupted commit");
+    import(&service, request.clone(), &seed).expect_err("fault reports the interrupted commit");
     let after = open_service(&storage)
         .load(&document)
         .expect("restart reads committed generation")
         .expect("committed envelope");
     assert!(after.generation > before.generation);
+    let restarted = open_service(&storage);
+    let read = || {
+        restarted
+            .history(
+                &document,
+                before.history.as_ref().unwrap().event.cursor().as_ref(),
+                None,
+                std::num::NonZeroUsize::MAX,
+            )
+            .unwrap()
+            .records
+    };
+    let events = read();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].generation, Some(after.generation));
+    assert_eq!(
+        events[0].data.operation_id.as_ref(),
+        Some(&request.operation_id)
+    );
+    assert!(import(&restarted, request, &seed).unwrap().duplicate);
+    assert_eq!(read(), events);
     let materialized = service
         .detail(&NOTE_PLAN, &document)
         .expect("materialize accepted generation")
@@ -739,6 +774,29 @@ fn two_services_over_one_store_serialise_concurrent_commits_and_converge() {
     let accepted_b = thread_b.join().expect("writer B thread").expect("writer B");
 
     assert_ne!(accepted_a.generation, accepted_b.generation);
+    let page = open_service(&storage)
+        .history(&document, None, None, std::num::NonZeroUsize::MAX)
+        .unwrap();
+    let [seeded, first, second] = page.records.as_slice() else {
+        panic!("one creation and two accepted edits")
+    };
+    assert_eq!(first.data.frontier_before, seeded.data.frontier_after);
+    assert_eq!(second.data.frontier_before, first.data.frontier_after);
+    for (result, field) in [(&accepted_a, "body"), (&accepted_b, "summary")] {
+        let event = page
+            .records
+            .iter()
+            .find(|e| e.generation == Some(result.generation))
+            .unwrap();
+        assert_eq!(event.data.operation_id.as_ref(), Some(&result.operation_id));
+        assert!(event.data.diff.iter().any(
+            |delta| delta.path == [clerkenwell_events::ChangeSegment::Field(field.to_owned())]
+        ));
+        let other = if field == "body" { "summary" } else { "body" };
+        assert!(!event.data.diff.iter().any(
+            |delta| delta.path == [clerkenwell_events::ChangeSegment::Field(other.to_owned())]
+        ));
+    }
     let converged_a = open_service(&storage)
         .detail(&NOTE_PLAN, &document)
         .expect("writer A projection")
@@ -880,6 +938,8 @@ fn a_commit_adding_operations_under_a_peer_bound_to_another_principal_is_refused
                 frontier_before: None,
                 frontier_after: None,
             },
+            &NOTE_PLAN,
+            &Value::Null,
         )
         .expect_err("the peers are the writer's");
 
@@ -908,6 +968,7 @@ fn opaque_envelope(
         .export(loro::ExportMode::all_updates())
         .expect("an empty document");
     DurableCollaborationEnvelope {
+        history: None,
         envelope_version: ENVELOPE_VERSION,
         entity: entity.to_string(),
         resource_id: resource_id.to_string(),

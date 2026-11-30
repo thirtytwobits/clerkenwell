@@ -8,6 +8,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+clerkenwell-store = { path = "../clerkenwell-store" }
 axum = { optional = true, version = "0.8.8", default-features = false, features = ["ws", "tokio", "http1"] }
 clerkenwell-events = { path = "../clerkenwell-events" }
 clerkenwell-session = { path = "../clerkenwell-session" }
