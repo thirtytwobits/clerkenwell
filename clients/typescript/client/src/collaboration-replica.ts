@@ -7,6 +7,7 @@
  */
 import {
   decodeFrontiers,
+  decodeImportBlobMeta,
   encodeFrontiers,
   LoroDoc as RuntimeDoc,
   LoroList,
@@ -97,21 +98,57 @@ export class CollaborationUnrelatedHistoryError extends Error {
  * Refuses an update holding a root `doc` lacks: a change that depends on
  * nothing, so a history built apart from `doc`'s own.
  */
-function requireRelatedHistory(entityName: string, doc: LoroDoc, update: Uint8Array): void {
-  // A root depends on nothing, so it lands in an empty document even when the
-  // rest of the update waits on operations held elsewhere.
-  const scratch = new RuntimeDoc();
-  try {
-    scratch.import(update);
-    const held = doc.oplogVersion();
-    for (const peer of scratch.oplogVersion().toJSON().keys()) {
-      const first = scratch.getChangeAt({ peer, counter: 0 });
-      if (first.deps.length === 0 && (held.get(peer) ?? 0) === 0) {
-        throw new CollaborationUnrelatedHistoryError(entityName);
-      }
+function requireRelatedHistory(entityName: string, doc: LoroDoc, incoming: LoroDoc): void {
+  const held = doc.oplogVersion();
+  const peers = [...incoming.oplogVersion().toJSON().keys()];
+  const trimmed = incoming.shallowSinceVV();
+  if (incoming.isShallow() && !peers.some(peer => (held.get(peer) ?? 0) > 0)) {
+    throw new CollaborationUnrelatedHistoryError(entityName);
+  }
+  for (const peer of peers) {
+    if ((held.get(peer) ?? 0) > 0 || (trimmed.get(peer) ?? 0) > 0) continue;
+    if (incoming.getChangeAt({ peer, counter: 0 }).deps.length === 0) {
+      throw new CollaborationUnrelatedHistoryError(entityName);
     }
+  }
+}
+
+/** Restore the accepted history together with every operation held locally. */
+function mergeSnapshot(entity: string, local: LoroDoc, snapshot: Uint8Array): LoroDoc {
+  const incoming = new RuntimeDoc();
+  let retained = false;
+  try {
+    requireImportedDependencies(entity, incoming.import(snapshot));
+    requireRelatedHistory(entity, local, incoming);
+    const here = local.oplogVersion();
+    const accepted = incoming.oplogVersion();
+    if ((here.compare(accepted) ?? -1) >= 0) return local;
+
+    const delta = incoming.export({ mode: "update", from: here });
+    const trial = local.fork();
+    let compatible = false;
+    try {
+      const status = trial.import(delta);
+      compatible = (status.pending?.size ?? 0) === 0 && (trial.oplogVersion().compare(accepted) ?? -1) >= 0;
+    } catch {
+      // A late writer may depend on operations below the local shallow root.
+    } finally {
+      trial.free();
+    }
+    if (compatible) {
+      requireImportedDependencies(entity, local.import(delta));
+      return local;
+    }
+
+    requireImportedDependencies(entity, incoming.import(local.export({ mode: "update", from: accepted })));
+    if ((incoming.oplogVersion().compare(here) ?? -1) < 0) {
+      throw new Error(`The ${entity} snapshot cannot replay the edits this replica holds.`);
+    }
+    incoming.setPeerId(local.peerIdStr);
+    retained = true;
+    return incoming;
   } finally {
-    scratch.free();
+    if (!retained) incoming.free();
   }
 }
 
@@ -227,9 +264,10 @@ export class CollaborationReplica<TDocument extends DocumentObject> {
   private constructor(
     private readonly entityName: string,
     private readonly plan: CollaborationEntityPlan,
-    private readonly doc: LoroDoc,
+    private doc: LoroDoc,
     private document: TDocument,
-    private readonly peers: PeerAllocator
+    private readonly peers: PeerAllocator,
+    private shallowSeed?: Uint8Array
   ) {}
 
   /**
@@ -250,15 +288,15 @@ export class CollaborationReplica<TDocument extends DocumentObject> {
       writeCollaborationDocumentChangesToLoroDoc(doc, plan, {}, document);
       return new CollaborationReplica(entityName, plan, doc, document, allocator);
     }
-    requireImportedDependencies(entityName, doc.import(
-      source.kind === "update" ? base64ToBytes(source.updateBase64) : source.snapshot
-    ));
+    const seed = source.kind === "update" ? base64ToBytes(source.updateBase64) : source.snapshot;
+    requireImportedDependencies(entityName, doc.import(seed));
     return new CollaborationReplica(
       entityName,
       plan,
       doc,
       materializeCollaborationDocumentFromLoroDoc<TDocument>(doc, plan, null),
-      allocator
+      allocator,
+      doc.isShallow() ? seed.slice() : undefined
     );
   }
 
@@ -313,7 +351,7 @@ export class CollaborationReplica<TDocument extends DocumentObject> {
     fieldDoc.setPeerId(this.peers.take());
     const binding = new LoroFieldTextBinding(fieldDoc, fieldDoc.getText(container), {
       origin,
-      available: () => target.available(fieldDoc),
+      available: (doc) => target.available(doc),
       publish: (update) => {
         this.doc.import(update);
         this.documentDirty = true;
@@ -443,7 +481,8 @@ export class CollaborationReplica<TDocument extends DocumentObject> {
       this.plan,
       doc,
       this.document,
-      this.peers
+      this.peers,
+      this.shallowSeed
     );
   }
 
@@ -481,12 +520,38 @@ export class CollaborationReplica<TDocument extends DocumentObject> {
    * {@link CollaborationUnrelatedHistoryError}, and takes none of it.
    */
   importUpdateBase64(updateBase64: string): boolean {
+    return this.importOperations(updateBase64, this.doc.isShallow());
+  }
+
+  private importOperations(updateBase64: string, requireComplete: boolean): boolean {
     this.flushTextBindings();
     const update = base64ToBytes(updateBase64);
-    requireRelatedHistory(this.entityName, this.doc, update);
+    if (decodeImportBlobMeta(update, false).mode === "shallow-snapshot") {
+      const before = this.doc.oplogVersion();
+      const previous = this.doc;
+      this.doc = mergeSnapshot(this.entityName, previous, update);
+      if (before.compare(this.doc.oplogVersion()) === 0) return false;
+      this.documentDirty = true;
+      if (previous === this.doc) {
+        this.distribute(this.doc.export({ mode: "update", from: before }));
+      } else {
+        this.shallowSeed = update;
+        this.distribute(this.doc.export({ mode: "snapshot" }));
+        previous.free();
+      }
+      return true;
+    }
+    const scratch = new RuntimeDoc();
+    try {
+      scratch.import(update);
+      requireRelatedHistory(this.entityName, this.doc, scratch);
+    } finally {
+      scratch.free();
+    }
     const before = this.textBindings.size > 0 || this.views.size > 0 ? this.doc.version() : undefined;
     const status = this.doc.import(update);
     if (status.success.size === 0) {
+      if (requireComplete) requireImportedDependencies(this.entityName, status);
       return false;
     }
     this.documentDirty = true;
@@ -495,26 +560,46 @@ export class CollaborationReplica<TDocument extends DocumentObject> {
     if (before) {
       this.distribute(this.doc.export({ mode: "update", from: before }));
     }
+    if (requireComplete) requireImportedDependencies(this.entityName, status);
     return true;
   }
 
   importVersionedUpdateBase64(schemaVersion: number, updateBase64: string): void {
     requireCollaborationSchemaVersion(this.entityName, this.plan, schemaVersion);
-    this.importUpdateBase64(updateBase64);
+    this.importOperations(updateBase64, true);
   }
 
-  /** Every operation this replica holds, or those up to a frontier it holds. */
+  /** A self-contained export at the tip or at a frontier observed since this replica was seeded. */
   exportUpdateBase64(frontierBase64?: string): string {
     this.flushTextBindings();
     if (frontierBase64 === undefined) {
-      return bytesToBase64(this.doc.export({ mode: "update" }));
+      return bytesToBase64(this.doc.export({ mode: this.doc.isShallow() ? "snapshot" : "update" }));
     }
     if (!this.coversFrontierBase64(frontierBase64)) {
       throw new Error(`The ${this.entityName} replica does not hold that frontier.`);
     }
     const frontiers = decodeFrontiers(base64ToBytes(frontierBase64));
     if (sameFrontiers(frontiers, this.doc.oplogFrontiers())) {
-      return bytesToBase64(this.doc.export({ mode: "update" }));
+      return bytesToBase64(this.doc.export({ mode: this.doc.isShallow() ? "snapshot" : "update" }));
+    }
+    // The JS runtime can check out a shallow document, but cannot fork it
+    // at a historical version. Replay the requested range over its seed.
+    if (this.shallowSeed) {
+      const branch = new RuntimeDoc();
+      try {
+        branch.import(this.shallowSeed);
+        const range = this.doc.findIdSpansBetween(branch.oplogFrontiers(), frontiers);
+        if (range.retreat.length > 0) {
+          throw new Error(`The requested frontier precedes the ${this.entityName} replica's snapshot.`);
+        }
+        if (range.forward.length > 0) {
+          const spans = range.forward.map(({ peer, counter, length }) => ({ id: { peer, counter }, len: length }));
+          requireImportedDependencies(this.entityName, branch.import(this.doc.export({ mode: "updates-in-range", spans })));
+        }
+        return bytesToBase64(branch.export({ mode: "snapshot" }));
+      } finally {
+        branch.free();
+      }
     }
     const fork = this.doc.forkAt(frontiers);
     try {
@@ -549,8 +634,10 @@ export class CollaborationReplica<TDocument extends DocumentObject> {
     if (sameFrontiers(frontiers, this.doc.oplogFrontiers())) {
       return materializeCollaborationDocumentFromLoroDoc<TDocument>(this.doc, this.plan, revision);
     }
-    const fork = this.doc.forkAt(frontiers);
+    const shallow = this.doc.isShallow();
+    const fork = shallow ? this.doc.fork() : this.doc.forkAt(frontiers);
     try {
+      if (shallow) fork.checkout(frontiers);
       return materializeCollaborationDocumentFromLoroDoc<TDocument>(fork, this.plan, revision);
     } finally {
       fork.free();
@@ -783,7 +870,6 @@ export class CollaborationDrafts<
  */
 export class CollaborationTextView {
   readonly binding: TextBinding;
-  private readonly doc: LoroDoc;
   private readonly field: LoroFieldTextBinding;
 
   constructor(input: {
@@ -797,16 +883,15 @@ export class CollaborationTextView {
     publish: (update: Uint8Array) => void;
   }) {
     const target = resolveTextTarget(input.entityName, input.plan, input.fieldPath, input.identities ?? {});
-    this.doc = new RuntimeDoc();
-    this.doc.setPeerId(input.peer);
-    requireImportedDependencies(input.entityName, this.doc.import(input.snapshot));
-    if (!target.available(this.doc)) {
+    const doc = new RuntimeDoc();
+    doc.setPeerId(input.peer);
+    requireImportedDependencies(input.entityName, doc.import(input.snapshot));
+    if (!target.available(doc)) {
       throw new Error(`Text field ${input.fieldPath} belongs to a missing record.`);
     }
-    const doc = this.doc;
     this.field = new LoroFieldTextBinding(doc, doc.getText(target.container), {
       origin: "text-view:",
-      available: () => target.available(doc),
+      available: (current) => target.available(current),
       publish: input.publish,
       beforeEdit: () => undefined
     });
@@ -821,7 +906,7 @@ export class CollaborationTextView {
   /** The frontier of every operation this view holds, once its pending edits are published. */
   frontierBase64(): string {
     this.field.flush();
-    return bytesToBase64(encodeFrontiers(this.doc.oplogFrontiers()));
+    return this.field.frontierBase64();
   }
 
   dispose(): void {
@@ -835,8 +920,8 @@ class LoroFieldTextBinding implements TextBinding {
   available: boolean;
   readonly origin: string;
   private readonly listeners = new Set<(change: TextBindingChange) => void>();
-  private readonly undoManager: UndoManager;
-  private readonly unsubscribe: () => void;
+  private undoManager: UndoManager;
+  private unsubscribe: () => void;
   private selectionCursors: Cursor[] = [];
   private restoredCursors: Cursor[] | null = null;
   private selectionAffinity: -1 | 1 = 1;
@@ -847,16 +932,25 @@ class LoroFieldTextBinding implements TextBinding {
   private pendingPublish = false;
   private publishedVersion: ReturnType<LoroDoc["version"]>;
 
-  constructor(private readonly doc: LoroDoc, private readonly text: LoroText, private readonly options: {
+  constructor(private doc: LoroDoc, private text: LoroText, private readonly options: {
     origin: string;
-    available: () => boolean;
+    available: (doc: LoroDoc) => boolean;
     publish: (update: Uint8Array) => void;
     beforeEdit: () => void;
   }) {
     this.publishedVersion = doc.version();
     this.origin = options.origin;
-    this.available = options.available();
-    this.undoManager = new UndoManager(doc, {
+    this.available = options.available(doc);
+    this.undoManager = this.createUndoManager();
+    this.unsubscribe = doc.subscribe((event) => this.receive(event));
+  }
+
+  frontierBase64(): string {
+    return bytesToBase64(encodeFrontiers(this.doc.oplogFrontiers()));
+  }
+
+  private createUndoManager(): UndoManager {
+    return new UndoManager(this.doc, {
       mergeInterval: 0,
       excludeOriginPrefixes: ["document", "undo", "redo"],
       onPush: () => ({ value: this.selectionAffinity, cursors: this.selectionCursors }),
@@ -865,7 +959,6 @@ class LoroFieldTextBinding implements TextBinding {
         this.selectionAffinity = value.value === -1 ? -1 : 1;
       }
     });
-    this.unsubscribe = doc.subscribe((event) => this.receive(event));
   }
 
   get composing(): boolean { return this.compositionDepth !== 0; }
@@ -912,7 +1005,30 @@ class LoroFieldTextBinding implements TextBinding {
       this.pendingImports.push(update);
       return;
     }
-    this.doc.import(update);
+    if (decodeImportBlobMeta(update, false).mode === "shallow-snapshot") {
+      const previous = this.doc;
+      const before = this.read();
+      const merged = mergeSnapshot("text", previous, update);
+      if (merged !== previous) {
+        const container = this.text.id;
+        this.endHistoryGroup();
+        this.unsubscribe();
+        this.undoManager.free();
+        this.doc = merged;
+        this.text = merged.getText(container);
+        this.undoManager = this.createUndoManager();
+        this.unsubscribe = merged.subscribe(event => this.receive(event));
+        this.available = this.options.available(merged);
+        this.revision++;
+        const changes = [{ from: 0, to: before.length, insert: this.read() }];
+        for (const listener of this.listeners) {
+          listener({ revision: this.revision, available: this.available, changes, origin: "remote" });
+        }
+        previous.free();
+      }
+    } else {
+      this.doc.import(update);
+    }
     this.publishedVersion = this.doc.version();
   }
   edit(input: Parameters<TextBinding["edit"]>[0]): void {
@@ -987,7 +1103,7 @@ class LoroFieldTextBinding implements TextBinding {
     return { anchor: positions[0].offset, head: positions[1].offset, affinity: this.selectionAffinity };
   }
   private receive(event: LoroEventBatch): void {
-    const available = this.options.available();
+    const available = this.options.available(this.doc);
     const changes: TextEdit[] = [];
     for (const item of event.events) {
       if (item.target !== this.text.id || item.diff.type !== "text") continue;

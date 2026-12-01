@@ -17,7 +17,7 @@ mod documents;
 
 use std::path::{Path, PathBuf};
 
-use clerkenwell_doc::{conflicting_field_paths, CollaborationReplica};
+use clerkenwell_doc::{conflicting_field_paths, CollaborationReplica, CollaborationReplicaError};
 use clerkenwell_schema::{ActorKind, GeneratedCollaborationEntitySpec};
 use serde_json::{json, Value};
 
@@ -459,6 +459,120 @@ impl Conformance {
                     target.field,
                     target.identities
                 );
+            }
+        }
+    }
+
+    /// Two writers disconnect at different frontiers. The later writer
+    /// reconciles its unsent edit with an update based on trimmed history.
+    pub fn offline_reconnect(&self) {
+        for (plan, fixture) in self.fixtures() {
+            let base = &fixture.wire_document;
+            let Some(target) = text_targets(plan, base).into_iter().next() else {
+                continue;
+            };
+            let original = base
+                .pointer(&target.pointer)
+                .and_then(Value::as_str)
+                .expect("text");
+            for rust_first in [true, false] {
+                let mut authority =
+                    CollaborationReplica::from_document(plan, base, RUST_PEER).unwrap();
+                let old_snapshot = authority.export_shallow_snapshot_base64(None).unwrap();
+                let old_frontier = authority.accepted_frontier_base64();
+                // The later writer bootstraps after the first has gone offline.
+                // Its shallow history omits the dependencies of the first writer's edit.
+                let mut advanced = base.clone();
+                documents::set(
+                    &mut advanced,
+                    &target.pointer,
+                    json!(format!("{original} server")),
+                );
+                authority.replace_document(&advanced).unwrap();
+                let new_snapshot = authority.export_shallow_snapshot_base64(None).unwrap();
+                let new_frontier = authority.accepted_frontier_base64();
+                let (rust_snapshot, ts_snapshot) = if rust_first {
+                    (&old_snapshot, &new_snapshot)
+                } else {
+                    (&new_snapshot, &old_snapshot)
+                };
+                let mut rust = CollaborationReplica::from_versioned_update_base64(
+                    plan,
+                    fixture.schema_version,
+                    rust_snapshot,
+                )
+                .unwrap();
+                rust.set_peer(RUST_PREPARING_PEER).unwrap();
+                let ts = self
+                    .bridge
+                    .hydrate(plan.name, fixture.schema_version, ts_snapshot)
+                    .unwrap();
+                let mut edited = rust.materialized_document(REVISION).unwrap();
+                let rust_body = edited.pointer(&target.pointer).unwrap().as_str().unwrap();
+                let edited_body = format!("rust {rust_body}");
+                documents::set(&mut edited, &target.pointer, json!(edited_body));
+                rust.replace_document(&edited).unwrap();
+                let ts_body = ts.materialize(REVISION);
+                let offset = ts_body
+                    .pointer(&target.pointer)
+                    .unwrap()
+                    .as_str()
+                    .unwrap()
+                    .encode_utf16()
+                    .count();
+                ts.insert_text(target.field, &target.identities, offset, " ts");
+                let first = if rust_first {
+                    rust.export_incremental_update_base64(&old_frontier)
+                        .unwrap()
+                } else {
+                    ts.export_incremental(&old_frontier)
+                };
+                authority
+                    .adopt_versioned_update_base64(fixture.schema_version, &first)
+                    .unwrap();
+                let accepted = authority.accepted_frontier_base64();
+                let resync = authority
+                    .export_shallow_snapshot_base64(Some(&new_frontier))
+                    .unwrap();
+                let second = if rust_first {
+                    assert!(
+                        ts.import(fixture.schema_version, &first).is_err(),
+                        "the late delta needs a snapshot"
+                    );
+                    ts.import(fixture.schema_version, &resync).unwrap();
+                    ts.export_incremental(&accepted)
+                } else {
+                    assert!(
+                        matches!(
+                            rust.adopt_versioned_update_base64(fixture.schema_version, &first),
+                            Err(CollaborationReplicaError::MissingDependency)
+                        ),
+                        "the late delta needs a snapshot"
+                    );
+                    rust.adopt_versioned_update_base64(fixture.schema_version, &resync)
+                        .unwrap();
+                    rust.export_incremental_update_base64(&accepted).unwrap()
+                };
+                authority
+                    .adopt_versioned_update_base64(fixture.schema_version, &second)
+                    .unwrap();
+                let body = authority.materialized_document(REVISION).unwrap();
+                let text = body.pointer(&target.pointer).unwrap().as_str().unwrap();
+                for insertion in ["rust ", " server", " ts"] {
+                    assert_eq!(text.matches(insertion).count(), 1, "{text}");
+                }
+                assert!(text.contains(original));
+                let final_snapshot = authority
+                    .export_shallow_snapshot_base64(Some(&new_frontier))
+                    .unwrap();
+                for _ in 0..2 {
+                    rust.adopt_versioned_update_base64(fixture.schema_version, &final_snapshot)
+                        .unwrap();
+                    ts.import(fixture.schema_version, &final_snapshot).unwrap();
+                }
+                assert_eq!(ts.read_text(target.field, &target.identities), text);
+                self.assert_converged("offline writers", &rust, &ts);
+                self.assert_converged("full-history authority", &authority, &ts);
             }
         }
     }

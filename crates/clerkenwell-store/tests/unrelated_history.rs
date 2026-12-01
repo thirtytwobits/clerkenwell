@@ -48,7 +48,7 @@ fn encode(bytes: &[u8]) -> String {
 /// replica without checking: what a re-seed leaves a client sending.
 fn reseeded_client_edit(service: &CollaborationService) -> CollaborationImportRequest {
     let state = service
-        .authoring_state(&NOTE_PLAN, &note(), None)
+        .checkpoint(&NOTE_PLAN, &note())
         .expect("authoring state");
     let block = service.allocate_peers(&writer(), &note());
     let mut own = CollaborationReplica::from_document(&NOTE_PLAN, &seed(), block.base)

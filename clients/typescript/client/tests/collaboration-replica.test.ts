@@ -495,3 +495,41 @@ test("an export up to a frontier seeds a replica holding the document as it stoo
     replica.currentDocument()
   );
 });
+
+test("shallow resync keeps unsent edits when the snapshot is too recent to replay them", () => {
+  const authority = collaborationDocumentToLoroDoc(NOTE_PLAN, noteDocument());
+  const base = authority.oplogFrontiers();
+  const snapshot = (frontiers = authority.oplogFrontiers()) =>
+    Buffer.from(authority.export({ mode: "shallow-snapshot", frontiers })).toString("base64");
+  const writer = noteReplicaFromUpdate(snapshot());
+  const accepted = writer.acceptedFrontierBase64();
+  const local = { ...writer.currentDocument(), body: "local " + writer.currentDocument().body };
+  writer.replaceDocument(local);
+  const unsent = writer.exportIncrementalUpdateBase64(accepted);
+  const text = authority.getText(NOTE_PLAN.fields.body.storage.container);
+  for (const word of [" remote", " edits", " arrived"]) {
+    text.insert(text.length, word);
+    authority.commit();
+  }
+
+  assert.throws(() => writer.importVersionedUpdateBase64(NOTE_PLAN.schemaVersion, snapshot()));
+  assert.deepEqual(writer.currentDocument(), local);
+  assert.equal(writer.exportIncrementalUpdateBase64(accepted), unsent);
+  writer.importVersionedUpdateBase64(NOTE_PLAN.schemaVersion, snapshot(base));
+  assert.equal(writer.currentDocument().body, local.body + " remote edits arrived");
+  assert.deepEqual(noteReplicaFromUpdate(writer.exportUpdateBase64()).currentDocument(), writer.currentDocument());
+});
+
+test("a shallow author can read and export a retained edit frontier after typing again", () => {
+  const authority = collaborationDocumentToLoroDoc(NOTE_PLAN, noteDocument());
+  const snapshot = authority.export({ mode: "shallow-snapshot", frontiers: authority.oplogFrontiers() });
+  const writer = noteReplicaFromUpdate(Buffer.from(snapshot).toString("base64"));
+  writer.replaceDocument({ ...writer.currentDocument(), body: "first edit" });
+  const first = writer.acceptedFrontierBase64();
+  writer.replaceDocument({ ...writer.currentDocument(), body: "second edit" });
+  assert.equal(writer.documentAt(first).body, "first edit");
+  const restored = noteReplicaFromUpdate(writer.exportUpdateBase64(first));
+  assert.equal(restored.currentDocument().body, "first edit");
+  assert.equal(restored.acceptedFrontierBase64(), first);
+  assert.equal(writer.currentDocument().body, "second edit");
+});

@@ -16,8 +16,7 @@ pub struct AuthoringState {
     pub schema_version: u32,
     /// The frontier of the accepted state the update leaves its client holding.
     pub accepted_frontier_base64: String,
-    /// The accepted operations the update adds: every one in a snapshot, and
-    /// in a patch those after the frontier its client held.
+    /// A shallow snapshot for bootstrap or resync, or the operations after a known frontier.
     pub update_base64: String,
     /// The accepted state's etag.
     pub etag: String,

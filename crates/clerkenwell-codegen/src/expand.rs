@@ -49,7 +49,7 @@ const AUTHORING_STATE_SCHEMA: &str = r##"{
     },
     "update_base64": {
       "type": "string",
-      "description": "The accepted operations this delivery adds: every one in a snapshot, and in a patch those after the frontier its client held."
+      "description": "A shallow snapshot for bootstrap or resync, or the operations after a known frontier."
     },
     "etag": {
       "type": "string",

@@ -235,16 +235,12 @@ pub struct CollaborationAuthoringState {
     /// The version the update brings the peer to.
     pub version: CollaborationVersion,
     pub accepted_frontier_base64: String,
-    /// The accepted operations the peer lacks: those after the frontier or
-    /// version it holds, or every one when it holds none this document can
-    /// place.
+    /// Operations after a known base, a shallow authoring snapshot, or the
+    /// complete update requested by `checkpoint`.
     pub update_base64: String,
     /// Hashes the whole stored checkpoint, whatever the update carries.
     pub etag: String,
-    /// Whether the update is every accepted operation because the frontier
-    /// or version the peer named is not of this document's history: the peer
-    /// replaces what it holds with the update rather than adding the update
-    /// to it.
+    /// Whether the peer named a base outside the accepted history.
     pub replaces_held: bool,
 }
 
@@ -1441,6 +1437,15 @@ impl CollaborationService {
         }))
     }
 
+    /// Reads the complete accepted operations, version and etag together for store replication.
+    pub fn checkpoint(
+        &self,
+        plan: &'static GeneratedCollaborationEntitySpec,
+        document: &CollaborationDocumentId,
+    ) -> StoreResult<CollaborationAuthoringState> {
+        self.read_authoring_state(plan, document, None, true)
+    }
+
     /// The accepted state for a peer that holds what `held` names, or
     /// nothing when it is `None`.
     pub fn authoring_state(
@@ -1449,20 +1454,36 @@ impl CollaborationService {
         document: &CollaborationDocumentId,
         held: Option<CollaborationHeld<'_>>,
     ) -> StoreResult<CollaborationAuthoringState> {
+        self.read_authoring_state(plan, document, held, false)
+    }
+
+    fn read_authoring_state(
+        &self,
+        plan: &'static GeneratedCollaborationEntitySpec,
+        document: &CollaborationDocumentId,
+        held: Option<CollaborationHeld<'_>>,
+        checkpoint: bool,
+    ) -> StoreResult<CollaborationAuthoringState> {
         let resident = self
             .read_envelope(document)?
             .ok_or_else(|| not_stored(document))?;
-        // Building the replica checks the checkpoint the whole update is.
         let authoring = Self::replica(plan, document, &resident)?;
         let envelope = &resident.envelope;
-        let everything = || (envelope.checkpoint_update_base64.clone(), true);
+        let snapshot = |base| authoring.export_shallow_snapshot_base64(base);
+        let fresh = || snapshot(None).map_err(|error| replica_error(document, error));
         let (lacking, replaces_held) = match held {
-            None => (envelope.checkpoint_update_base64.clone(), false),
+            None if checkpoint => (envelope.checkpoint_update_base64.clone(), false),
+            None => (fresh()?, false),
+            Some(CollaborationHeld::SnapshotFrom(base)) => match snapshot(Some(base)) {
+                Ok(snapshot) => (snapshot, false),
+                Err(CollaborationReplicaError::UnknownFrontier) => (fresh()?, true),
+                Err(error) => return Err(replica_error(document, error)),
+            },
             Some(CollaborationHeld::Frontier(held)) => {
                 match authoring.export_incremental_update_base64(held) {
                     Ok(lacking) => (lacking, false),
                     // A frontier from another history places nothing the peer holds.
-                    Err(CollaborationReplicaError::UnknownFrontier) => everything(),
+                    Err(CollaborationReplicaError::UnknownFrontier) => (fresh()?, true),
                     Err(error) => return Err(replica_error(document, error)),
                 }
             }
@@ -1470,7 +1491,7 @@ impl CollaborationService {
             Some(CollaborationHeld::Version(held))
                 if held.incarnation != resident.accepted.incarnation =>
             {
-                everything()
+                (fresh()?, true)
             }
             Some(CollaborationHeld::Version(held)) => (
                 authoring
@@ -1820,6 +1841,8 @@ impl CollaborationService {
                         )
                         .into());
                     }
+                    CollaborationReplica::require_untrimmed_update(&imported_update)
+                        .map_err(|error| replica_error(&request.document, error))?;
                     let authoring = CollaborationReplica::from_versioned_update_base64(
                         plan,
                         request.schema_version,
@@ -1936,6 +1959,10 @@ impl CollaborationService {
                 Some(_) => authoring.peers_with_new_operations(&request.update_base64),
             }
             .map_err(|error| replica_error(&request.document, error))?;
+            if !new_peers.is_empty() {
+                CollaborationReplica::require_untrimmed_update(&imported_update)
+                    .map_err(|error| replica_error(&request.document, error))?;
+            }
             if accepter.is_some() {
                 let branch = &current.proposals[&request.operation_id];
                 if new_peers.iter().any(|peer| *peer != branch.peer) {
@@ -2511,7 +2538,9 @@ impl CollaborationService {
                 "the envelope JSON cannot be repaired automatically",
             )
         })?;
-        let _ = envelope.checkpoint_update(document)?;
+        let checkpoint = envelope.checkpoint_update(document)?;
+        CollaborationReplica::require_untrimmed_update(&checkpoint)
+            .map_err(|error| corrupt_state(document, error.to_string()))?;
         let evidence = self
             .storage
             .preserve(document, &evidence_label(reason), &stored.bytes)?;
@@ -2708,6 +2737,8 @@ impl CollaborationService {
         let accepted_update = BASE64
             .decode(update_base64)
             .map_err(|error| StoreError::invalid_request(error.to_string()))?;
+        CollaborationReplica::require_untrimmed_update(&accepted_update)
+            .map_err(|error| replica_error(document, error))?;
         let etag = collaboration_etag(&accepted_update);
         let materialized = authoring
             .materialized_document(&etag)
@@ -2740,6 +2771,8 @@ impl CollaborationService {
         let accepted_update = BASE64
             .decode(migrated_update_base64)
             .map_err(|error| StoreError::internal(error.to_string()))?;
+        CollaborationReplica::require_untrimmed_update(&accepted_update)
+            .map_err(|error| replica_error(document, error))?;
         let materialized = migrated
             .materialized_document(&collaboration_etag(&accepted_update))
             .map_err(|error| replica_error(document, error))?;
@@ -3158,7 +3191,9 @@ fn validate_checkpoint(
     if envelope.incarnation.trim().is_empty() {
         return Err(corrupt_state(document, "the envelope names no incarnation"));
     }
-    let _ = envelope.checkpoint_update(document)?;
+    let checkpoint = envelope.checkpoint_update(document)?;
+    CollaborationReplica::require_untrimmed_update(&checkpoint)
+        .map_err(|error| corrupt_state(document, error.to_string()))?;
     let accepted = CollaborationReplica::version_of_update(&envelope.checkpoint_update_base64)
         .map_err(|error| corrupt_state(document, error.to_string()))?;
     let unbound: Vec<String> = accepted

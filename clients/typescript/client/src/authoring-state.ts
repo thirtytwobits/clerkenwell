@@ -28,10 +28,7 @@ export type AuthoringState = {
   schema_version: number;
   /** The frontier of the accepted state the update leaves its client holding. */
   accepted_frontier_base64: string;
-  /**
-   * The accepted operations the update adds: every one in a snapshot, and in
-   * a patch those after the frontier its client held.
-   */
+  /** A shallow snapshot for bootstrap or resync, or the operations after a known frontier. */
   update_base64: string;
   /** The accepted state's etag. */
   etag: string;

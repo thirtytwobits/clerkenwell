@@ -949,7 +949,7 @@ fn a_resynchronised_subscription_takes_the_whole_accepted_state() {
     let library = Library::new(&[]);
     library.create(WORKSPACE, NOTE, "note-1");
     let connection = subscriptions_of_a_client();
-    let (accepted, _) = subscribe(
+    let (accepted, events) = subscribe(
         &library,
         &connection,
         "notes.authoringState",
@@ -957,7 +957,14 @@ fn a_resynchronised_subscription_takes_the_whole_accepted_state() {
         None,
     )
     .expect("subscribe");
-    library.commit(WORKSPACE, NOTE, "note-1", "Second.");
+    let (start, _) = snapshot_state(&events[0]);
+    let mut writer = replica(NOTE, &start);
+    let mut edited = writer.materialized_document("local").unwrap();
+    edited["body"] = json!("Offline First.");
+    writer.replace_document(&edited).unwrap();
+    for body in ["First. Second.", "First. Second. Third."] {
+        library.commit(WORKSPACE, NOTE, "note-1", body);
+    }
 
     let reply = block_on(serve(
         &library,
@@ -969,7 +976,11 @@ fn a_resynchronised_subscription_takes_the_whole_accepted_state() {
     .expect("resync");
 
     let (state, _) = snapshot_state(&reply.events[0]);
-    assert_eq!(body(&replica(NOTE, &state)), "Second.");
+    assert_eq!(body(&replica(NOTE, &state)), "First. Second. Third.");
+    writer
+        .adopt_versioned_update_base64(state.schema_version, &state.update_base64)
+        .unwrap();
+    assert_eq!(body(&writer), "Offline First. Second. Third.");
 }
 
 #[test]
