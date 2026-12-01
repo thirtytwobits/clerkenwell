@@ -700,3 +700,111 @@ fn blame_addresses_keyed_items_by_identity_and_positional_items_by_index() {
         StoreErrorKind::InvalidRequest
     );
 }
+
+#[test]
+fn reset_removes_an_invalid_journal_head_and_announces_no_resume_cursor() {
+    use clerkenwell_store::CollaborationStoragePort;
+
+    let storage = MemoryStorage::default();
+    let service = CollaborationService::new(storage.clone(), PLANS, POLICY, key(), "notes");
+    let doc = note("note-1");
+    let source = storage.source(&doc);
+    bootstrap(&service);
+    let original = storage.read(&source).unwrap().unwrap();
+    let envelope: Value = serde_json::from_slice(&original.bytes).unwrap();
+    let mut expected_version = Some(original.version);
+    let notifications = Arc::new(Mutex::new(Vec::new()));
+    let heard = notifications.clone();
+    service
+        .changes()
+        .listen(move |event| heard.lock().unwrap().push(event.clone()));
+
+    for complete in [true, false] {
+        for (path, value) in [
+            ("/history/event/data/sequence", json!(0)),
+            ("/history/event/data/incarnation", json!("")),
+            (
+                "/history/event/data/incarnation",
+                json!("unrelated-incarnation"),
+            ),
+            ("/history/event/generation", Value::Null),
+            ("/history/event/source", json!("another store")),
+            ("/history/event/data/resource_id", json!("another note")),
+            ("/history/event/type", json!(ChangeKind::Deleted)),
+            ("/history/first_generation", json!(u64::MAX)),
+            ("/history/event/data/sequence", json!(2)),
+            ("/history/event/data/sequence", json!(u64::MAX)),
+            ("/history/event/generation", json!(u64::MAX)),
+        ] {
+            let mut damaged = envelope.clone();
+            *damaged.pointer_mut(path).unwrap() = value;
+            if !complete {
+                damaged
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("checkpoint_update_base64");
+            }
+            storage
+                .compare_and_swap(
+                    &doc,
+                    expected_version.take().as_deref(),
+                    &serde_json::to_vec(&damaged).unwrap(),
+                )
+                .unwrap()
+                .unwrap();
+
+            assert!(service.summary(&doc).is_err(), "{path}");
+            assert!(!service.verify(&doc).valid, "{path}");
+            service
+                .reset(&operator(), &doc)
+                .unwrap_or_else(|e| panic!("{path}, complete={complete}: {e}"));
+            assert!(storage.read(&source).unwrap().is_none(), "{path}");
+            service.reset(&operator(), &doc).unwrap();
+            let events = std::mem::take(&mut *notifications.lock().unwrap());
+            let [deleted] = events.as_slice() else {
+                panic!("expected one deletion for {path}")
+            };
+            assert_eq!(deleted.kind, ChangeKind::Deleted);
+            assert_eq!(deleted.actorid, operator().id);
+            assert!(deleted.cursor().is_none());
+        }
+    }
+    bootstrap(&service);
+    let new = service.watch(&doc, None).unwrap().cursor().clone();
+    assert_ne!(new.incarnation, envelope["incarnation"]);
+}
+
+#[test]
+fn reset_preserves_a_readable_history_when_the_tombstone_write_fails() {
+    use clerkenwell_store::CollaborationStoragePort;
+
+    let storage = MemoryStorage::default();
+    let service = CollaborationService::new(storage.clone(), PLANS, POLICY, key(), "notes");
+    let doc = note("note-1");
+    bootstrap(&service);
+    let cursor = service.watch(&doc, None).unwrap().cursor().clone();
+    let source = storage.source(&doc);
+    let original = storage.read(&source).unwrap().unwrap();
+    let notifications = Arc::new(Mutex::new(Vec::new()));
+    let heard = notifications.clone();
+    service
+        .changes()
+        .listen(move |event| heard.lock().unwrap().push(event.clone()));
+
+    storage.fail_swaps(true);
+    assert!(service.reset(&operator(), &doc).is_err());
+    assert_eq!(
+        storage.read(&source).unwrap().unwrap().bytes,
+        original.bytes
+    );
+    assert!(notifications.lock().unwrap().is_empty());
+    storage.fail_swaps(false);
+    service.reset(&operator(), &doc).unwrap();
+    let page = service
+        .history(&doc, Some(&cursor), None, std::num::NonZeroUsize::MAX)
+        .unwrap();
+    assert_eq!(page.records.len(), 1);
+    assert_eq!(page.records[0].kind, ChangeKind::Deleted);
+    assert_eq!(page.through.incarnation, cursor.incarnation);
+    assert_eq!(*notifications.lock().unwrap(), page.records);
+}

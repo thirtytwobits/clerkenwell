@@ -18,6 +18,18 @@ pub(crate) struct HistoryNode {
     skip: Option<[u8; 32]>,
 }
 
+impl HistoryNode {
+    pub(super) fn first(mut event: ChangeEvent) -> Self {
+        event.data.sequence = 1;
+        Self {
+            first_generation: event.generation,
+            event,
+            previous: None,
+            skip: None,
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Tombstone {
@@ -117,24 +129,41 @@ impl CollaborationService {
             .storage
             .read(&source)?
             .ok_or_else(|| missing_state(doc))?;
-        let node = if let Some(head) = self.deleted_head(&source, &stored.bytes)? {
-            head
-        } else {
-            let envelope = parse_envelope(Some(doc), &source, &stored.bytes)?;
-            let node = envelope.history.ok_or_else(|| unavailable(None))?;
-            if node.event.generation != Some(envelope.generation)
-                || node.event.data.incarnation != envelope.incarnation
-                || node.event.kind == ChangeKind::Deleted
-            {
-                return Err(corrupt_state(
-                    doc,
-                    "journal head disagrees with the accepted document",
-                ));
-            }
-            node
-        };
-        self.validate_node(doc, &node)?;
+        if let Some(head) = self.deleted_head(&source, &stored.bytes)? {
+            self.validate_node(doc, &head)?;
+            return Ok(head);
+        }
+        let envelope = parse_envelope(Some(doc), &source, &stored.bytes)?;
+        let node = envelope.history.ok_or_else(|| unavailable(None))?;
+        self.validate_live_head(
+            doc,
+            &node,
+            Some((&envelope.incarnation, envelope.generation)),
+        )?;
         Ok(node)
+    }
+
+    /// Checks the event recovered from a live document, including its agreement
+    /// with the enclosing state when the envelope can be decoded.
+    pub(super) fn validate_live_head(
+        &self,
+        doc: &CollaborationDocumentId,
+        node: &HistoryNode,
+        accepted: Option<(&str, u64)>,
+    ) -> StoreResult<()> {
+        self.validate_node(doc, node)?;
+        let event = &node.event;
+        if event.kind == ChangeKind::Deleted
+            || accepted.is_some_and(|(incarnation, generation)| {
+                event.data.incarnation != incarnation || event.generation != Some(generation)
+            })
+        {
+            return Err(corrupt_state(
+                doc,
+                "journal head disagrees with the accepted document",
+            ));
+        }
+        Ok(())
     }
 
     fn validate_node(&self, doc: &CollaborationDocumentId, node: &HistoryNode) -> StoreResult<()> {
@@ -142,9 +171,16 @@ impl CollaborationService {
         if event.source != self.source.as_ref()
             || event.data.entity != doc.entity
             || event.data.resource_id != doc.resource_id
-            || event.data.incarnation.is_empty()
+            || event.data.incarnation.trim().is_empty()
             || event.generation.is_none()
             || event.data.sequence == 0
+            || (event.data.sequence > 1) != node.previous.is_some()
+            || node.first_generation.is_some_and(|first| {
+                event
+                    .generation
+                    .and_then(|g| g.checked_sub(first))
+                    .is_none_or(|offset| offset >= event.data.sequence)
+            })
         {
             return Err(corrupt_state(
                 doc,
@@ -266,38 +302,35 @@ impl CollaborationService {
         previous: Option<&HistoryNode>,
         mut event: ChangeEvent,
     ) -> StoreResult<HistoryNode> {
-        let mut link = None;
+        let Some(node) = previous else {
+            return Ok(HistoryNode::first(event));
+        };
         let mut skip = None;
         let mut first = event.generation;
-        if let Some(node) = previous {
-            self.validate_node(doc, node)?;
-            event.data.sequence = node
-                .event
-                .data
-                .sequence
-                .checked_add(1)
-                .ok_or_else(|| corrupt_state(doc, "history sequence exhausted"))?;
-            if event.data.incarnation == node.event.data.incarnation {
-                if node.event.generation.and_then(|g| g.checked_add(1)) != event.generation {
-                    return Err(corrupt_state(doc, "discontinuous journal generation"));
-                }
-                first = Some(self.first_generation(doc, node)?);
+        self.validate_node(doc, node)?;
+        event.data.sequence = node
+            .event
+            .data
+            .sequence
+            .checked_add(1)
+            .ok_or_else(|| corrupt_state(doc, "history sequence exhausted"))?;
+        if event.data.incarnation == node.event.data.incarnation {
+            if node.event.generation.and_then(|g| g.checked_add(1)) != event.generation {
+                return Err(corrupt_state(doc, "discontinuous journal generation"));
             }
-            let sequence = event.data.sequence;
-            let skip_to = sequence & (sequence - 1);
-            if skip_to > 0 && skip_to < sequence - 1 {
-                skip = Some(self.ancestor_link(doc, node, skip_to)?);
-            }
-            let bytes = serde_json::to_vec(node).map_err(encoding)?;
-            let digest = Sha256::digest(&bytes).into();
-            self.storage.stage_history(doc, digest, &bytes)?;
-            link = Some(digest);
-        } else {
-            event.data.sequence = 1;
+            first = Some(self.first_generation(doc, node)?);
         }
+        let sequence = event.data.sequence;
+        let skip_to = sequence & (sequence - 1);
+        if skip_to > 0 && skip_to < sequence - 1 {
+            skip = Some(self.ancestor_link(doc, node, skip_to)?);
+        }
+        let bytes = serde_json::to_vec(node).map_err(encoding)?;
+        let digest = Sha256::digest(&bytes).into();
+        self.storage.stage_history(doc, digest, &bytes)?;
         Ok(HistoryNode {
             event,
-            previous: link,
+            previous: Some(digest),
             first_generation: first,
             skip,
         })

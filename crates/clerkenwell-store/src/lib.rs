@@ -906,7 +906,14 @@ impl CollaborationService {
         envelope: &DurableCollaborationEnvelope,
     ) -> StoreResult<history::HistoryNode> {
         match &envelope.history {
-            Some(node) => Ok(node.clone()),
+            Some(node) => {
+                self.validate_live_head(
+                    doc,
+                    node,
+                    Some((&envelope.incarnation, envelope.generation)),
+                )?;
+                Ok(node.clone())
+            }
             None => self.append_node(doc, None, self.baseline(doc, envelope)?),
         }
     }
@@ -1089,8 +1096,8 @@ impl CollaborationService {
         }
         let envelope = parse_envelope(document, source, &stored.bytes)?;
         let peers = match document {
-            Some(document) => validate_envelope(document, &envelope)?,
-            None => validate_envelope(
+            Some(document) => self.validate_envelope(document, &envelope)?,
+            None => self.validate_envelope(
                 &CollaborationDocumentId::new(
                     envelope.entity.clone(),
                     envelope.resource_id.clone(),
@@ -1101,6 +1108,21 @@ impl CollaborationService {
         let resident = Arc::new(Resident::new(stored.version, stamp, envelope, peers));
         self.residency.hold(source, resident.clone());
         Ok(Some(resident))
+    }
+
+    fn validate_envelope(
+        &self,
+        document: &CollaborationDocumentId,
+        envelope: &DurableCollaborationEnvelope,
+    ) -> StoreResult<BTreeMap<u64, u64>> {
+        if let Some(node) = &envelope.history {
+            self.validate_live_head(
+                document,
+                node,
+                Some((&envelope.incarnation, envelope.generation)),
+            )?;
+        }
+        validate_checkpoint(document, envelope)
     }
 
     /// The replica of the document `resident` holds, built once.
@@ -1135,7 +1157,7 @@ impl CollaborationService {
         expected: Option<&str>,
         envelope: &DurableCollaborationEnvelope,
     ) -> StoreResult<Option<Arc<Resident>>> {
-        let peers = validate_envelope(document, envelope)?;
+        let peers = self.validate_envelope(document, envelope)?;
         let bytes = serde_json::to_vec_pretty(envelope)
             .map_err(|error| StoreError::internal(error.to_string()))?;
         let Some(version) = self.storage.compare_and_swap(document, expected, &bytes)? else {
@@ -2094,15 +2116,61 @@ impl CollaborationService {
             if matches!(self.deleted_head(&source, &stored.bytes), Ok(Some(_))) {
                 return Ok(None);
             }
-            let (prior, removed) = match parse_envelope(Some(document), &source, &stored.bytes) {
-                Ok(envelope) => {
-                    let removed = validate_envelope(document, &envelope).ok().map(|peers| {
-                        CollaborationVersion {
-                            incarnation: envelope.incarnation.clone(),
-                            peers,
-                        }
-                    });
-                    let prior = if removed.is_none() && envelope.history.is_none() {
+            let (prior, removed) = self.deletion_predecessor(document, &stored.bytes);
+            if let Some(prior) = prior {
+                let node = self.append_node(
+                    document,
+                    Some(&prior),
+                    self.terminal(document, &prior, actor)?,
+                )?;
+                if self.write_tombstone(document, &stored.version, node)? {
+                    return Ok(removed);
+                }
+            } else if self.remove(document, &stored.version)? {
+                let deleted = self.event(ChangeKind::Deleted, document, "", actor, None);
+                self.publish_change(&deleted);
+                return Ok(removed);
+            }
+        }
+        Ok(None)
+    }
+
+    /// The journal head that can accept a terminal event, and the version of
+    /// the checkpoint being removed. Recovery can read either independently.
+    fn deletion_predecessor(
+        &self,
+        document: &CollaborationDocumentId,
+        bytes: &[u8],
+    ) -> (Option<history::HistoryNode>, Option<CollaborationVersion>) {
+        #[derive(Deserialize)]
+        struct Journal {
+            history: history::HistoryNode,
+            #[serde(default)]
+            incarnation: Value,
+            #[serde(default)]
+            generation: Value,
+        }
+
+        let (head, removed) = match decode_envelope(bytes) {
+            Ok(mut envelope) => {
+                if envelope.entity != document.entity
+                    || envelope.resource_id != document.resource_id
+                {
+                    return (None, None);
+                }
+                let removed = validate_checkpoint(document, &envelope).ok().map(|peers| {
+                    CollaborationVersion {
+                        incarnation: envelope.incarnation.clone(),
+                        peers,
+                    }
+                });
+                let head = match envelope.history.take() {
+                    Some(node) => Some(node),
+                    None if removed.is_some() => self
+                        .baseline(document, &envelope)
+                        .ok()
+                        .map(history::HistoryNode::first),
+                    None => {
                         let mut anchor = self.event(
                             ChangeKind::Baseline,
                             document,
@@ -2111,42 +2179,43 @@ impl CollaborationService {
                             Some(envelope.generation),
                         );
                         anchor.data.etag_after = Some(envelope.etag());
-                        self.append_node(document, None, anchor)?
-                    } else {
-                        self.prior_head(document, &envelope)?
-                    };
-                    (prior, removed)
-                }
-                Err(_) => {
-                    #[derive(Deserialize)]
-                    struct Journal {
-                        history: history::HistoryNode,
+                        Some(history::HistoryNode::first(anchor))
                     }
-                    match serde_json::from_slice::<Journal>(&stored.bytes) {
-                        Ok(journal) => (journal.history, None),
-                        Err(_) => {
-                            // No readable history identifies the predecessor of this recovery.
-                            if self.remove(document, &stored.version)? {
-                                let deleted =
-                                    self.event(ChangeKind::Deleted, document, "", actor, None);
-                                self.publish_change(&deleted);
-                                return Ok(None);
-                            }
-                            continue;
-                        }
-                    }
-                }
-            };
-            let node = self.append_node(
-                document,
-                Some(&prior),
-                self.terminal(document, &prior, actor)?,
-            )?;
-            if self.write_tombstone(document, &stored.version, node)? {
-                return Ok(removed);
+                };
+                (
+                    head.filter(|node| {
+                        self.validate_live_head(
+                            document,
+                            node,
+                            Some((&envelope.incarnation, envelope.generation)),
+                        )
+                        .is_ok()
+                    }),
+                    removed,
+                )
             }
-        }
-        Ok(None)
+            Err(_) => {
+                let head = serde_json::from_slice::<Journal>(bytes)
+                    .ok()
+                    .and_then(|journal| {
+                        let accepted = journal
+                            .incarnation
+                            .as_str()
+                            .zip(journal.generation.as_u64());
+                        self.validate_live_head(document, &journal.history, accepted)
+                            .ok()?;
+                        Some(journal.history)
+                    });
+                (head, None)
+            }
+        };
+        // A fully consumed sequence or generation has no position for a deletion.
+        (
+            head.filter(|node| {
+                node.event.generation != Some(u64::MAX) && node.event.data.sequence < u64::MAX
+            }),
+            removed,
+        )
     }
 
     /// Redacted metadata for the stored documents, in entity and resource
@@ -2250,7 +2319,8 @@ impl CollaborationService {
             };
         let document =
             CollaborationDocumentId::new(envelope.entity.clone(), envelope.resource_id.clone());
-        let failure_code = validate_envelope(&document, &envelope)
+        let failure_code = self
+            .validate_envelope(&document, &envelope)
             .err()
             .map(|_| "collaboration_state_corrupt");
         inspection_from_envelope(
@@ -2991,7 +3061,7 @@ fn parse_envelope(
 
 /// Checks `envelope` is `document`'s and whole, and returns, for each peer
 /// its checkpoint holds operations of, the counter after its last one.
-fn validate_envelope(
+fn validate_checkpoint(
     document: &CollaborationDocumentId,
     envelope: &DurableCollaborationEnvelope,
 ) -> StoreResult<BTreeMap<u64, u64>> {
