@@ -14,11 +14,11 @@
 | `clerkenwell-notebook` | the example definition the tests share, and its generated bindings |
 | `clerkenwell-conformance` | cross-language conformance: Rust and TypeScript replicas of one definition's entities exchange the generated fixture operations, concurrent edits and text consumption, and must converge on the wire document a replica holds of what was written; the TypeScript compiler checks each document TypeScript materialises against its entity's generated `CollaborationDocument`; TypeScript clients sync a note through the Rust notes server. An application runs it in its npm project, against the `@clerkenwell/client` installed there |
 | `clerkenwell-ops` | Clerkenwell's operations for Clapham: history, watch, blame, reading and editing an application's collaborative documents and recovering its stores' documents, and one operation per projection, mutation and command of its definition, run by its server; each runs under the caller's verified OAuth grant, as the principal the application maps it to, and each document operation names the resource policy the application registers for it |
-| `walthamstow-kernel` | file-backed collaboration storage, fenced file publication, local records, leases and daemon lifecycle |
-| `walthamstow-workspace` | typed workspace documents, mounts, schema guidance and pending publications |
-| `walthamstow-logs` | ordered log documents, blobs, their storage ports and adapter conformance suites |
-| `walthamstow-upgrades` | journalled workspace upgrades and recovery |
-| `walthamstow-ops` | workspace, upgrade, journal and recovery operations contributed to Clapham |
+| `clerkenwell-fs-kernel` | file-backed collaboration storage, fenced file publication, local records, leases and daemon lifecycle |
+| `clerkenwell-fs-workspace` | typed workspace documents, mounts, schema guidance and pending publications |
+| `clerkenwell-fs-logs` | ordered log documents, blobs, their storage ports and adapter conformance suites |
+| `clerkenwell-fs-upgrades` | journalled workspace upgrades and recovery |
+| `clerkenwell-fs-ops` | workspace, upgrade, journal and recovery operations contributed to Clapham |
 
 The filesystem crates implement the [filesystem contract](filesystem-contract.md).
 

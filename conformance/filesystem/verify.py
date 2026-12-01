@@ -1,4 +1,4 @@
-"""Check a tagged or local consumer against files written by both releases."""
+"""Check a tagged or local consumer against a released workspace and a fresh workspace."""
 
 import argparse
 import json
@@ -6,24 +6,24 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import tarfile
 import tempfile
 import tomllib
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 CLERKENWELL = "https://github.com/thirtytwobits/clerkenwell"
-WALTHAMSTOW = "https://github.com/thirtytwobits/walthamstow"
 PACKAGES = {
     "clerkenwell-example-notes": "examples/notes",
     "clerkenwell-store": "crates/clerkenwell-store",
-    "walthamstow-kernel": "crates/walthamstow-kernel",
-    "walthamstow-logs": "crates/walthamstow-logs",
-    "walthamstow-ops": "crates/walthamstow-ops",
-    "walthamstow-upgrades": "crates/walthamstow-upgrades",
+    "clerkenwell-fs-kernel": "crates/clerkenwell-fs-kernel",
+    "clerkenwell-fs-logs": "crates/clerkenwell-fs-logs",
+    "clerkenwell-fs-ops": "crates/clerkenwell-fs-ops",
+    "clerkenwell-fs-upgrades": "crates/clerkenwell-fs-upgrades",
 }
 
 
-def build(directory, target, *, baseline=False, tag=None):
+def build(directory, target, *, tag=None):
     directory.mkdir()
     (directory / "src").mkdir()
     shutil.copy(HERE / "main.rs", directory / "src")
@@ -31,11 +31,7 @@ def build(directory, target, *, baseline=False, tag=None):
                 'edition = "2021"', 'rust-version = "1.95"', '[workspace]', 'resolver = "2"',
                 '[dependencies]', 'serde_json = "1"']
     for name, path in PACKAGES.items():
-        if baseline:
-            repo, version = ((WALTHAMSTOW, "v0.15.0") if name.startswith("walthamstow-")
-                             else (CLERKENWELL, "v0.18.0"))
-            source = f'git = "{repo}", tag = "{version}"'
-        elif tag:
+        if tag:
             source = f'git = "{CLERKENWELL}", tag = {json.dumps(tag)}'
         else:
             source = f'path = {json.dumps(str(ROOT / path))}'
@@ -47,7 +43,7 @@ def build(directory, target, *, baseline=False, tag=None):
     if tag:
         lock = tomllib.loads((directory / "Cargo.lock").read_text(encoding="utf-8"))
         sources = {p.get("source", "") for p in lock["package"]
-                   if p["name"].startswith(("clerkenwell-", "walthamstow-"))}
+                   if p["name"].startswith("clerkenwell-")}
         if len(sources) != 1 or not sources.pop().startswith(f"git+{CLERKENWELL}?tag={tag}#"):
             raise ValueError(f"The consumer must resolve all workspace crates from {tag}.")
     return target / "debug" / ("filesystem-consumer.exe" if os.name == "nt" else "filesystem-consumer")
@@ -60,11 +56,12 @@ def main():
     with tempfile.TemporaryDirectory() as temporary:
         work = Path(temporary)
         target = Path(os.environ.get("CARGO_TARGET_DIR", work / "target")).resolve()
-        old = build(work / "previous", target, baseline=True)
-        subprocess.run([old, "seed", work / "legacy"], check=True)
-        current = build(work / "combined", target, tag=tag)
+        # Seeded by main.rs with the released storage (50aaf93c) and store (731ca332).
+        with tarfile.open(HERE / "workspace-v0.15.0.tar.gz") as fixture:
+            fixture.extractall(work / "previous", filter="data")
+        current = build(work / "consumer", target, tag=tag)
         subprocess.run([current, "seed", work / "fresh"], check=True)
-        for workspace in (work / "legacy", work / "fresh"):
+        for workspace in (work / "previous", work / "fresh"):
             for stage in ("recover", "verify"):
                 subprocess.run([current, stage, workspace], check=True)
 

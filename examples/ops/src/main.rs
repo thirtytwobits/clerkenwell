@@ -1,6 +1,6 @@
 //! Copyright (c) Scott A Dixon
 //!
-//! The executable Clapham's conformance harness drives: a daemon serving Walthamstow's
+//! The executable Clapham's conformance harness drives: a daemon serving Clerkenwell's
 //! operations over MCP stdio or Streamable HTTP, and the CLI assembled from them, which calls
 //! the daemon over MCP. Over Streamable HTTP, the daemon publishes its endpoint record and the
 //! CLI, naming no endpoint, finds it there. Authority is the harness's scripted grant.
@@ -9,17 +9,17 @@ use clapham::{Bounds, OAuthContext};
 use clapham_cli::{Cli, McpBackend};
 use clapham_conformance::scripted_access;
 use clapham_mcp_server::{Credential, HttpServer, Server};
+use clerkenwell_fs_kernel::local_store::MemoryLocalStore;
+use clerkenwell_fs_ops::EndpointRecord;
 use serde_json::{json, Value};
 use std::error::Error;
 use std::io::Write;
 use std::process::{ExitCode, Stdio};
 use tokio::io::AsyncReadExt;
-use walthamstow_kernel::local_store::MemoryLocalStore;
-use walthamstow_ops::EndpointRecord;
 
 type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
-const NAME: &str = "walthamstow";
+const NAME: &str = "clerkenwell";
 
 fn main() -> ExitCode {
     let runtime = tokio::runtime::Builder::new_current_thread()

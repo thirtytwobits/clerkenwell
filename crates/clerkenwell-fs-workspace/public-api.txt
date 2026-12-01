@@ -1,0 +1,100 @@
+# The public API of clerkenwell_fs_workspace. Written by `cargo run -p clerkenwell-public-api`.
+# Types named from: anyhow, cap_std, clerkenwell_doc, clerkenwell_events, clerkenwell_fs_kernel, clerkenwell_schema, clerkenwell_store, jsonschema, serde, serde_json
+
+struct clerkenwell_fs_workspace::collaboration::AcceptedCollaborationDocument
+derive clerkenwell_fs_workspace::collaboration::AcceptedCollaborationDocument: Debug
+field clerkenwell_fs_workspace::collaboration::AcceptedCollaborationDocument::entity: String
+field clerkenwell_fs_workspace::collaboration::AcceptedCollaborationDocument::resource_id: String
+field clerkenwell_fs_workspace::collaboration::AcceptedCollaborationDocument::uninspected_reason: Option<String>
+field clerkenwell_fs_workspace::collaboration::AcceptedCollaborationDocument::value: Option<Value>
+struct clerkenwell_fs_workspace::collaboration::AcceptedRead
+field clerkenwell_fs_workspace::collaboration::AcceptedRead::value: Value
+field clerkenwell_fs_workspace::collaboration::AcceptedRead::version: CollaborationVersion
+struct clerkenwell_fs_workspace::collaboration::CollaborationUpdate
+derive clerkenwell_fs_workspace::collaboration::CollaborationUpdate: Clone, Debug
+field clerkenwell_fs_workspace::collaboration::CollaborationUpdate::base_frontier_base64: String
+field clerkenwell_fs_workspace::collaboration::CollaborationUpdate::exchange_mode: CollaborationExchangeMode
+field clerkenwell_fs_workspace::collaboration::CollaborationUpdate::fence: ImportFence
+field clerkenwell_fs_workspace::collaboration::CollaborationUpdate::intent: Option<String>
+field clerkenwell_fs_workspace::collaboration::CollaborationUpdate::operation_id: String
+field clerkenwell_fs_workspace::collaboration::CollaborationUpdate::peer_nonces: Vec<String>
+field clerkenwell_fs_workspace::collaboration::CollaborationUpdate::schema_version: u32
+field clerkenwell_fs_workspace::collaboration::CollaborationUpdate::update_base64: String
+struct clerkenwell_fs_workspace::collaboration::CollaborativeDocuments { .. }
+derive clerkenwell_fs_workspace::collaboration::CollaborativeDocuments: Clone, Debug
+fn clerkenwell_fs_workspace::collaboration::CollaborativeDocuments::accepted(&self) -> KernelResult<Vec<AcceptedCollaborationDocument>>
+fn clerkenwell_fs_workspace::collaboration::CollaborativeDocuments::accepted_read(&self, resource_id: &str) -> KernelResult<Option<AcceptedRead>>
+fn clerkenwell_fs_workspace::collaboration::CollaborativeDocuments::authoring_state(&self, resource_id: &str, held: Option<CollaborationHeld<'_>>, actor: &Principal) -> KernelResult<AuthoringState>
+fn clerkenwell_fs_workspace::collaboration::CollaborativeDocuments::bootstrap(&self, resource_id: &str, seed: &Value, check: impl Fn(&Value) -> KernelResult<()>) -> KernelResult<()>
+fn clerkenwell_fs_workspace::collaboration::CollaborativeDocuments::bootstrap_from_file(&self, resource_id: &str, seed: &Value, check: impl Fn(&Value) -> KernelResult<()>) -> KernelResult<()>
+fn clerkenwell_fs_workspace::collaboration::CollaborativeDocuments::bootstrap_update(&self, resource_id: &str, schema_version: u32, update_base64: &str, incarnation: Option<&str>, check: impl Fn(&Value) -> KernelResult<()>) -> KernelResult<()>
+fn clerkenwell_fs_workspace::collaboration::CollaborativeDocuments::document(&self, resource_id: &str) -> KernelResult<Option<Value>>
+fn clerkenwell_fs_workspace::collaboration::CollaborativeDocuments::import(&self, resource_id: &str, actor: &Principal, update: CollaborationUpdate, check: impl Fn(&Value) -> KernelResult<()>) -> KernelResult<CollaborationImportResult>
+fn clerkenwell_fs_workspace::collaboration::CollaborativeDocuments::new(service: CollaborationService, resource: &'static CollaborativeResource, publications: Option<PublicationJournal>) -> Self
+fn clerkenwell_fs_workspace::collaboration::CollaborativeDocuments::publication_pending(&self, resource_id: &str) -> bool
+fn clerkenwell_fs_workspace::collaboration::CollaborativeDocuments::published(&self, resource_id: &str, version: Option<&CollaborationVersion>) -> KernelResult<()>
+fn clerkenwell_fs_workspace::collaboration::CollaborativeDocuments::remove(&self, resource_id: &str, actor: &Principal) -> KernelResult<Option<CollaborationVersion>>
+fn clerkenwell_fs_workspace::collaboration::CollaborativeDocuments::require_document(&self, resource_id: &str) -> KernelResult<Value>
+fn clerkenwell_fs_workspace::collaboration::CollaborativeDocuments::rewrite_as(&self, actor: &Principal, resource_id: &str, operation_id: &str, intent: &str, edit: impl FnOnce(&mut Value) -> bool) -> KernelResult<Option<CollaborationImportResult>>
+fn clerkenwell_fs_workspace::collaboration::CollaborativeDocuments::summary(&self, resource_id: &str) -> KernelResult<Option<CollaborationDocumentSummary>>
+fn clerkenwell_fs_workspace::collaboration::CollaborativeDocuments::validate_accepted(&self, summary: &CollaborationDocumentSummary) -> KernelResult<()>
+fn clerkenwell_fs_workspace::collaboration::CollaborativeDocuments::writer(&self, actor: &Principal, resource_id: &str) -> KernelResult<Writer>
+struct clerkenwell_fs_workspace::collaboration::CollaborativeResource { .. }
+derive clerkenwell_fs_workspace::collaboration::CollaborativeResource: Debug
+const fn clerkenwell_fs_workspace::collaboration::CollaborativeResource::new(spec: &'static GeneratedCollaborationEntitySpec, validate: fn(&str, &Value) -> KernelResult<()>) -> Self
+field clerkenwell_fs_workspace::collaboration::CollaborativeResource::spec: &'static GeneratedCollaborationEntitySpec
+struct clerkenwell_fs_workspace::collaboration::Writer
+field clerkenwell_fs_workspace::collaboration::Writer::accepted: CollaborationAuthoringState
+fn clerkenwell_fs_workspace::collaboration::Writer::incremental_update_base64(&self) -> KernelResult<String>
+fn clerkenwell_fs_workspace::collaboration::Writer::peer_nonces(&self) -> Vec<String>
+field clerkenwell_fs_workspace::collaboration::Writer::peers: PeerBlock
+field clerkenwell_fs_workspace::collaboration::Writer::replica: CollaborationReplica
+fn clerkenwell_fs_workspace::collaboration::delivered_peer(block: &AuthoringPeerBlock) -> KernelResult<u64>
+struct clerkenwell_fs_workspace::documents::WorkspaceWarning
+derive clerkenwell_fs_workspace::documents::WorkspaceWarning: Clone, Debug, Eq, PartialEq
+impl std::fmt::Display for clerkenwell_fs_workspace::documents::WorkspaceWarning
+field clerkenwell_fs_workspace::documents::WorkspaceWarning::code: &'static str
+field clerkenwell_fs_workspace::documents::WorkspaceWarning::message: String
+field clerkenwell_fs_workspace::documents::WorkspaceWarning::path: Option<String>
+fn clerkenwell_fs_workspace::documents::hash_text(value: &str) -> String
+fn clerkenwell_fs_workspace::documents::list_documents(directory: &Dir) -> anyhow::Result<Vec<PathBuf>>
+fn clerkenwell_fs_workspace::documents::parse_document<T>(path: &Path, text: &str) -> anyhow::Result<T> where T: for<'de> Deserialize<'de>,
+fn clerkenwell_fs_workspace::documents::relative_path(root: &Path, file: &Path) -> anyhow::Result<String>
+fn clerkenwell_fs_workspace::documents::supported_document(path: &Path) -> bool
+fn clerkenwell_fs_workspace::mounts::infer_mime_type(path: &str) -> Option<String>
+fn clerkenwell_fs_workspace::mounts::join_mount_path(parent: &str, child: &str) -> String
+fn clerkenwell_fs_workspace::mounts::normalize_mount_relative_path(path: &str) -> String
+fn clerkenwell_fs_workspace::mounts::open_mount(root: &Path) -> KernelResult<Dir>
+fn clerkenwell_fs_workspace::mounts::resolve_mount_path(mount: &Dir, requested_path: &str) -> KernelResult<PathBuf>
+struct clerkenwell_fs_workspace::paths::ConfiguredDirectory
+derive clerkenwell_fs_workspace::paths::ConfiguredDirectory: Debug
+field clerkenwell_fs_workspace::paths::ConfiguredDirectory::dir: Dir
+field clerkenwell_fs_workspace::paths::ConfiguredDirectory::relative: String
+fn clerkenwell_fs_workspace::paths::resolve_directories<const N: usize>(durability: WriteDurability, root: &Dir, configured: [(&str, &str); N]) -> Result<[ConfiguredDirectory; N]>
+const clerkenwell_fs_workspace::publications::JOURNAL: Journal
+struct clerkenwell_fs_workspace::publications::PendingCommit { .. }
+derive clerkenwell_fs_workspace::publications::PendingCommit: Debug
+impl Drop for clerkenwell_fs_workspace::publications::PendingCommit
+struct clerkenwell_fs_workspace::publications::PublicationJournal { .. }
+derive clerkenwell_fs_workspace::publications::PublicationJournal: Clone, Debug
+fn clerkenwell_fs_workspace::publications::PublicationJournal::clear(&self, document: &CollaborationDocumentId, published: impl FnOnce() -> KernelResult<bool>) -> KernelResult<()>
+async fn clerkenwell_fs_workspace::publications::PublicationJournal::commit_finished(&self)
+fn clerkenwell_fs_workspace::publications::PublicationJournal::count(&self) -> usize
+fn clerkenwell_fs_workspace::publications::PublicationJournal::is_marked(&self, document: &CollaborationDocumentId) -> bool
+fn clerkenwell_fs_workspace::publications::PublicationJournal::mark(&self, document: &CollaborationDocumentId) -> KernelResult<PendingCommit>
+fn clerkenwell_fs_workspace::publications::PublicationJournal::marked(&self) -> Vec<CollaborationDocumentId>
+fn clerkenwell_fs_workspace::publications::PublicationJournal::open(store: Arc<dyn LocalStore>) -> KernelResult<Self>
+const clerkenwell_fs_workspace::reason_codes::COLLABORATION_DOCUMENT_NOT_FOUND: &str
+struct clerkenwell_fs_workspace::schema_describe::WalkerField
+field clerkenwell_fs_workspace::schema_describe::WalkerField::allowed_values: Vec<String>
+field clerkenwell_fs_workspace::schema_describe::WalkerField::description: String
+field clerkenwell_fs_workspace::schema_describe::WalkerField::field_type: String
+field clerkenwell_fs_workspace::schema_describe::WalkerField::path: String
+field clerkenwell_fs_workspace::schema_describe::WalkerField::required: bool
+fn clerkenwell_fs_workspace::schema_describe::schema_summary(schema: &Value) -> String
+fn clerkenwell_fs_workspace::schema_describe::walk_describe_schema<F: FnMut(WalkerField)>(schema: &Value, mut emit: F)
+fn clerkenwell_fs_workspace::schemas::collect_validation_messages(validator: &Validator, value: &Value, file_label: &str) -> Vec<String>
+fn clerkenwell_fs_workspace::schemas::compile_schema_document(schema: &Value, path: &Path) -> Result<Validator>
+fn clerkenwell_fs_workspace::schemas::load_schema_document(path: &Path) -> Result<Value>
+fn clerkenwell_fs_workspace::schemas::normalize_schema_document(schema: &mut Value)
+fn clerkenwell_fs_workspace::schemas::validate_document_value(validator: &Validator, value: &Value, file_label: &str) -> Result<()>

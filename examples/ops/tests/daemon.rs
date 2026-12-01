@@ -6,15 +6,15 @@
 use clapham::{Bounds, Cancellation, RecordSink};
 use clapham_cli::{Cli, CliError, McpBackend};
 use clapham_mcp_server::{Credential, HttpServer};
+use clerkenwell_fs_kernel::local_store::MemoryLocalStore;
+use clerkenwell_fs_ops::{codes, EndpointRecord, Lease, MemoryLock};
 use ops_example::operator;
 use serde_json::json;
-use walthamstow_kernel::local_store::MemoryLocalStore;
-use walthamstow_ops::{codes, EndpointRecord, Lease, MemoryLock};
 
 const TOKEN: &str = "Bearer local-credential";
 
 fn status_args() -> [&'static str; 4] {
-    ["walthamstow", "walthamstow", "workspace", "status"]
+    ["clerkenwell", "filesystem", "workspace", "status"]
 }
 
 #[tokio::test]
@@ -42,7 +42,7 @@ async fn a_cli_naming_no_endpoint_finds_the_daemon_through_its_record() {
 
     let found = EndpointRecord::resolve(None, &store).unwrap().unwrap();
     let backend = McpBackend::http(found.endpoint, found.token).await.unwrap();
-    let cli = Cli::connect("walthamstow", backend, Bounds::default())
+    let cli = Cli::connect("clerkenwell", backend, Bounds::default())
         .await
         .unwrap();
     let outcome = cli
@@ -59,7 +59,7 @@ async fn a_cli_naming_no_endpoint_finds_the_daemon_through_its_record() {
         .call(
             &in_process.all(),
             operator(),
-            "walthamstow.workspace.status",
+            "filesystem.workspace.status",
             json!({}),
             RecordSink::default(),
             Cancellation::new(),
@@ -84,7 +84,7 @@ async fn a_cli_running_in_process_is_refused_while_a_daemon_holds_the_workspace(
         Bounds::default(),
     )
     .unwrap();
-    let cli = Cli::new("walthamstow", set, operator()).unwrap();
+    let cli = Cli::new("clerkenwell", set, operator()).unwrap();
     let run = || {
         cli.run_from(
             status_args(),
