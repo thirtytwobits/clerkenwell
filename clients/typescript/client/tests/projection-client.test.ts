@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { ProjectionClient, RpcError, watchProjection } from "@clerkenwell/client";
+import { ProjectionClient, RpcError, watchProjection, type DocumentChange } from "@clerkenwell/client";
 
 import { fakeSocket, settle } from "./support/fake-socket.js";
 import { TEST_COMPOSITION_PLANS, type TestProjectionModel } from "./support/projections.js";
@@ -173,4 +173,30 @@ test("a document watch resumes from the supplied incarnation and generation", as
   assert.deepEqual(latest().request(0).params, request);
   latest().answer(0, { subscription_id: 3, cursor: after });
   assert.deepEqual(await watching, { subscription_id: 3, cursor: after });
+});
+
+test("a document watch delivers the proposer and accepting principal", async () => {
+  const { client, latest } = projectionClient();
+  const connected = client.socket.connect();
+  latest().accept();
+  await connected;
+  const event: DocumentChange = {
+    specversion: "1.0", id: "event", source: "notes", type: "clerkenwell.document.committed",
+    subject: "Note/n1", time: "2026-11-30T00:00:00Z", datacontenttype: "application/json",
+    generation: 2, actorid: "editor", actorkind: "agent", proposalstate: "accepted",
+    data: {
+      entity: "Note", resource_id: "n1", incarnation: "incarnation", sequence: 2, diff: [],
+      operation_id: "suggestion", etag_before: null, etag_after: null,
+      frontier_before: null, frontier_after: null, accepted_by: { id: "reviewer", kind: "human" }
+    }
+  };
+  const received: unknown[] = [];
+  const remove = client.addDocumentWatchListener((update) => {
+    if (update.kind === "record") received.push([update.event.actorid, update.event.data.accepted_by]);
+  });
+  latest().push({ jsonrpc: "2.0", method: "document.change", params: { kind: "record", subscription_id: 1, event } });
+  await settle();
+  assert.deepEqual(received, [["editor", { id: "reviewer", kind: "human" }]]);
+  remove();
+  await client.socket.disconnect();
 });

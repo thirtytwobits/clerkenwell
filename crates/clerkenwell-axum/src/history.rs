@@ -16,7 +16,7 @@ pub(super) struct Watches {
 }
 
 impl Watches {
-    pub(super) fn handles(method: &str) -> bool {
+    fn handles(method: &str) -> bool {
         matches!(
             method,
             history::WATCH

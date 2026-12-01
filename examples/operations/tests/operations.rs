@@ -828,6 +828,21 @@ async fn a_session_reviewer_observes_and_accepts_a_clapham_agents_proposal() {
     call(&set,agent(),"clerkenwell.document.edit",json!({"entity":"Task","id":"task-1","operation_id":"direct-after","etag":read["etag"],"document":edited})).await.unwrap();
 }
 
+async fn frame_request(
+    tx: &mut futures_channel::mpsc::Sender<String>,
+    rx: &mut futures_channel::mpsc::Receiver<String>,
+    method: &str,
+    params: Value,
+) -> Value {
+    tx.send(json!({"jsonrpc":"2.0","id":1,"method":method,"params":params}).to_string())
+        .await
+        .unwrap();
+    let reply: Value = serde_json::from_str(&rx.next().await.unwrap()).unwrap();
+    assert_eq!(reply["id"], 1, "{reply}");
+    assert!(reply["error"].is_null(), "{reply}");
+    reply["result"].clone()
+}
+
 #[tokio::test]
 async fn session_proposals_can_be_read_rejected_and_withdrawn() {
     let server = server();
@@ -847,48 +862,101 @@ async fn session_proposals_can_be_read_rejected_and_withdrawn() {
             )
             .unwrap(),
     );
-    async fn request(
-        tx: &mut futures_channel::mpsc::Sender<String>,
-        rx: &mut futures_channel::mpsc::Receiver<String>,
-        method: &str,
-        params: Value,
-    ) -> Value {
-        tx.send(json!({"jsonrpc":"2.0","id":1,"method":method,"params":params}).to_string())
-            .await
-            .unwrap();
-        let reply: Value = serde_json::from_str(&rx.next().await.unwrap()).unwrap();
-        assert!(reply["error"].is_null(), "{reply}");
-        reply["result"].clone()
-    }
     for decision in ["withdraw", "reject"] {
-        let open = request(&mut tx, &mut rx, "document.propose", propose.clone()).await;
+        let open = frame_request(&mut tx, &mut rx, "document.propose", propose.clone()).await;
         let mut input = task("task-1");
         input["proposal_id"] = open["id"].clone();
         assert_eq!(
-            request(&mut tx, &mut rx, "document.proposal", input.clone()).await,
+            frame_request(&mut tx, &mut rx, "document.proposal", input.clone()).await,
             open
         );
         if decision == "withdraw" {
             assert_eq!(
-                request(&mut tx, &mut rx, "document.withdraw", input).await["status"]["state"],
+                frame_request(&mut tx, &mut rx, "document.withdraw", input).await["status"]
+                    ["state"],
                 "withdrawn"
             );
         } else {
             input["reason"] = json!("Duplicate suggestion");
             assert_eq!(
-                request(&mut tx, &mut rx, "document.reject", input).await["status"]["reason"],
+                frame_request(&mut tx, &mut rx, "document.reject", input).await["status"]["reason"],
                 "Duplicate suggestion"
             );
         }
     }
     assert_eq!(
-        request(&mut tx, &mut rx, "document.proposals", task("task-1"))
+        frame_request(&mut tx, &mut rx, "document.proposals", task("task-1"))
             .await
             .as_array()
             .unwrap()
             .len(),
         2
     );
+    tx.send(json!({"jsonrpc":"2.0","method":"document.propose","params":propose}).to_string())
+        .await
+        .unwrap();
+    let proposals = frame_request(&mut tx, &mut rx, "document.proposals", task("task-1")).await;
+    let open = proposals
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["status"]["state"] == "open")
+        .expect("the notification opened a proposal");
+    let input = json!({"entity":"Task","id":"task-1","proposal_id":open["id"]});
+    tx.send(json!({"jsonrpc":"2.0","method":"document.withdraw","params":input}).to_string())
+        .await
+        .unwrap();
+    assert_eq!(
+        frame_request(&mut tx, &mut rx, "document.proposal", input).await["status"]["state"],
+        "withdrawn"
+    );
     drop(tx);
     driver.await.unwrap();
+}
+
+#[tokio::test]
+async fn authoring_presence_ends_on_unsubscribe_and_disconnect() {
+    let server = server();
+    let set = composed(server.clone());
+    let (mut tx, incoming) = futures_channel::mpsc::channel(4);
+    let (out, mut rx) = futures_channel::mpsc::channel(4);
+    let driver = tokio::spawn(
+        server
+            .try_serve_frames(
+                incoming.map(Ok::<_, std::convert::Infallible>),
+                out,
+                Principal::new("subscriber", ActorKind::Human),
+            )
+            .unwrap(),
+    );
+    async fn agent_edit(set: &ComposedSet, title: &str) -> Result<Outcome, Refusal> {
+        let read = result(set, "clerkenwell.document.get", task("task-1")).await;
+        let mut edited = read["document"].clone();
+        edited["title"] = json!(title);
+        call(set, grant("editor",EVERY_SCOPE).with_claim(ACTOR_KIND,json!("agent")), "clerkenwell.document.edit", json!({"entity":"Task","id":"task-1","document":edited,"etag":read["etag"],"operation_id":title})).await
+    }
+    let subscribe = json!({"projection":"tasks.authoringState","params":{"task_id":"task-1"}});
+    for unsubscribe in [true, false] {
+        let sub = frame_request(&mut tx, &mut rx, "projection.subscribe", subscribe.clone()).await;
+        let snapshot: Value = serde_json::from_str(&rx.next().await.unwrap()).unwrap();
+        assert_eq!(snapshot["params"]["kind"], "snapshot");
+        assert_eq!(
+            agent_edit(&set, "Present").await.unwrap_err().code,
+            "proposal_required"
+        );
+        if unsubscribe {
+            let answer = frame_request(
+                &mut tx,
+                &mut rx,
+                "projection.unsubscribe",
+                json!({"subscription_id":sub["subscription_id"]}),
+            )
+            .await;
+            assert_eq!(answer["removed"], true);
+            agent_edit(&set, "Unsubscribed").await.unwrap();
+        }
+    }
+    drop(tx);
+    driver.await.unwrap();
+    agent_edit(&set, "Disconnected").await.unwrap();
 }

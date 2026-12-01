@@ -944,7 +944,14 @@ where
                 )),
             )]);
         }
-        if history::Watches::handles(&request.method) && id.is_none() {
+        if id.is_none()
+            && matches!(
+                request.method.as_str(),
+                clerkenwell_session::history::WATCH
+                    | clerkenwell_session::history::UNWATCH
+                    | clerkenwell_session::proposals::WATCH
+            )
+        {
             return Received::Answered(Vec::new());
         }
         if let Some(result) = watches
