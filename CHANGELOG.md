@@ -10,6 +10,8 @@
 - Generated import mutations require the writer’s collaboration schema version and a frontier
   or etag fence. Results report the accepted operation ID, duplicate status and schema version.
 - Creating a document through a bootstrap import requires a frontier fence.
+- `useWatchedProjection` accepts optional `timers` and `initialSnapshotTimeoutMs`.
+  Changing either starts a fresh watch.
 
 ## 0.20.0
 

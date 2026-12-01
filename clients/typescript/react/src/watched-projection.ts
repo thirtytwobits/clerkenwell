@@ -6,7 +6,8 @@ import {
   type ProjectionName,
   type ProjectionParams,
   type ProjectionSnapshot,
-  type ProjectionTransport
+  type ProjectionTransport,
+  type Timers
 } from "@clerkenwell/client";
 import { useEffect, useMemo } from "react";
 
@@ -33,25 +34,30 @@ function paramsKey(params: unknown): string {
   }));
 }
 
-/** Watches a projection while mounted. A null client or null params disables the watch. */
+/**
+ * Watches a projection while mounted. A null client or null params disables the watch.
+ * Changing the timer provider or first-snapshot timeout starts a fresh watch.
+ */
 export function useWatchedProjection<M extends ProjectionModel, P extends ProjectionName<M>>({
-  client, plans, projection, params
+  client, plans, projection, params, timers, initialSnapshotTimeoutMs
 }: {
   readonly client: ProjectionTransport<M> | null;
   readonly plans: ProjectionCompositionPlans<ProjectionName<M>>;
   readonly projection: P;
   readonly params: ProjectionParams<M, P> | null;
+  readonly timers?: Timers;
+  readonly initialSnapshotTimeoutMs?: number;
 }): WatchedProjection<ProjectionSnapshot<M, P>> {
   type State = WatchedProjection<ProjectionSnapshot<M, P>>;
   const key = client === null || params === null ? null : paramsKey(params);
   const watch = useMemo(() => {
     if (client === null || key === null) return null;
     return {
-      client, plans, projection,
+      client, plans, projection, timers, initialSnapshotTimeoutMs,
       params: JSON.parse(key) as ProjectionParams<M, P>,
       store: new ProjectionExternalStore<State>(loading)
     };
-  }, [client, plans, projection, key]);
+  }, [client, plans, projection, key, timers, initialSnapshotTimeoutMs]);
 
   useEffect(() => {
     if (watch === null) return;
@@ -69,6 +75,8 @@ export function useWatchedProjection<M extends ProjectionModel, P extends Projec
       plans: watch.plans,
       projection: watch.projection,
       params: watch.params,
+      timers: watch.timers,
+      initialSnapshotTimeoutMs: watch.initialSnapshotTimeoutMs,
       signal,
       onValue(value) {
         if (!signal.aborted) watch.store.setSnapshot({ status: "ready", value });
