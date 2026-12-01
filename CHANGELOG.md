@@ -4,6 +4,9 @@
 
 ### Breaking
 
+- Field conflict policies have four variants. Rust writer overrides use `GeneratedWriterPolicy`
+  and TypeScript overrides use `CollaborationWriterPolicy`. For a `Propose` override,
+  `conflict_for` returns the field’s conflict policy and `writer_conflict` returns the override.
 - Generated import mutations require the writer’s collaboration schema version and a frontier
   or etag fence. Results report the accepted operation ID, duplicate status and schema version.
 - Creating a document through a bootstrap import requires a frontier fence.

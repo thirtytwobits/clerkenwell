@@ -34,8 +34,10 @@ export type CollaborationConflictPolicy =
   | "immutable"
   | "explicit"
   | "merge"
-  | "lastWriterWins"
-  | "propose";
+  | "lastWriterWins";
+
+/** A writer override can require approval under the field's own conflict policy. */
+export type CollaborationWriterPolicy = CollaborationConflictPolicy | "propose";
 
 /** The kind of principal a change is made by. */
 export type CollaborationWriterKind = "human" | "agent" | "service" | "system";
@@ -73,15 +75,7 @@ export interface CollaborationFieldPlan {
   readonly requiredInParent: boolean;
   readonly conflict: CollaborationConflictPolicy;
   /** The kinds of writer whose changes are judged by another policy than `conflict`. */
-  readonly writers?: Readonly<Partial<Record<CollaborationWriterKind, CollaborationConflictPolicy>>>;
-}
-
-/** The policy a change `kind` makes to `field` is judged by. */
-export function collaborationConflictFor(
-  field: CollaborationFieldPlan,
-  kind: CollaborationWriterKind
-): CollaborationConflictPolicy {
-  return field.writers?.[kind] ?? field.conflict;
+  readonly writers?: Readonly<Partial<Record<CollaborationWriterKind, CollaborationWriterPolicy>>>;
 }
 
 export interface CollaborationEntityPlan<

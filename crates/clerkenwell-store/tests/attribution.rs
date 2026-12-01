@@ -10,6 +10,7 @@ use clerkenwell_events::{ActorKind, Principal};
 use clerkenwell_schema::{
     CollaborationExchangeMode, GeneratedCollaborationConflict, GeneratedCollaborationEntitySpec,
     GeneratedCollaborationFieldSpec, GeneratedCollaborationStorageKind, GeneratedWriterConflict,
+    GeneratedWriterPolicy,
 };
 use clerkenwell_store::testing::MemoryStorage;
 use clerkenwell_store::{
@@ -31,7 +32,7 @@ static TASK_FIELDS: &[GeneratedCollaborationFieldSpec] = &[
     GeneratedCollaborationFieldSpec {
         writers: &[GeneratedWriterConflict {
             kind: ActorKind::Agent,
-            conflict: GeneratedCollaborationConflict::Immutable,
+            conflict: GeneratedWriterPolicy::Conflict(GeneratedCollaborationConflict::Immutable),
         }],
         ..field(
             "status",

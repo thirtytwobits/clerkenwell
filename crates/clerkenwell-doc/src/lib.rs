@@ -523,10 +523,10 @@ impl CollaborationReplica {
         let current = self.materialized_document("replica:policy")?;
         Ok(policy::judged_field_paths(
             self.plan,
-            &base,
+            Some(&base),
             &client,
             &current,
-            |field| Some(field.conflict_for(kind)),
+            kind,
         ))
     }
 
@@ -547,10 +547,10 @@ impl CollaborationReplica {
         let created = self.materialized_document("replica:policy")?;
         Ok(policy::judged_field_paths(
             self.plan,
-            &Value::Null,
+            None,
             &created,
             &Value::Null,
-            |field| field.writer_conflict(kind),
+            kind,
         ))
     }
 

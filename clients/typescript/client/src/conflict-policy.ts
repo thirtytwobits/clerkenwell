@@ -10,12 +10,11 @@
  */
 import { areJsonValuesEqual } from "./json-value-equality.js";
 import { ownMember } from "./members.js";
-import {
-  collaborationConflictFor,
-  type CollaborationConflictPolicy,
-  type CollaborationEntityPlan,
-  type CollaborationFieldPlan,
-  type CollaborationWriterKind
+import type {
+  CollaborationEntityPlan,
+  CollaborationFieldPlan,
+  CollaborationWriterKind,
+  CollaborationWriterPolicy
 } from "./plans.js";
 
 /**
@@ -31,7 +30,7 @@ export function conflictingFieldPaths(
   current: unknown,
   kind: CollaborationWriterKind
 ): string[] {
-  return judgedFieldPaths(plan, base, client, current, (field) => collaborationConflictFor(field, kind));
+  return judgedFieldPaths(plan, base, client, current, (field) => field.writers?.[kind] ?? field.conflict);
 }
 
 /**
@@ -52,7 +51,7 @@ function judgedFieldPaths(
   base: unknown,
   client: unknown,
   current: unknown,
-  policy: (field: CollaborationFieldPlan) => CollaborationConflictPolicy | undefined
+  policy: (field: CollaborationFieldPlan) => CollaborationWriterPolicy | undefined
 ): string[] {
   const conflicts = new Set<string>();
   for (const field of Object.values(plan.fields)) {

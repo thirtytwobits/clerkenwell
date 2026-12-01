@@ -181,7 +181,14 @@ pub enum GeneratedCollaborationConflict {
     Explicit,
     Merge,
     LastWriterWins,
-    /// A writer override requiring approval under the field's conflict policy.
+}
+
+/// The policy a field declares for a particular kind of writer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GeneratedWriterPolicy {
+    /// Judge the change under this conflict policy.
+    Conflict(GeneratedCollaborationConflict),
+    /// Require approval and judge the change under the field's own conflict policy.
     Propose,
 }
 
@@ -190,7 +197,7 @@ pub enum GeneratedCollaborationConflict {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GeneratedWriterConflict {
     pub kind: ActorKind,
-    pub conflict: GeneratedCollaborationConflict,
+    pub conflict: GeneratedWriterPolicy,
 }
 
 /// One declared field of a collaborative document and where it lives.
@@ -224,11 +231,14 @@ pub struct GeneratedCollaborationFieldSpec {
 impl GeneratedCollaborationFieldSpec {
     /// The policy a change `kind` makes to the field is judged by.
     pub fn conflict_for(&self, kind: ActorKind) -> GeneratedCollaborationConflict {
-        self.writer_conflict(kind).unwrap_or(self.conflict)
+        match self.writer_conflict(kind) {
+            Some(GeneratedWriterPolicy::Conflict(conflict)) => conflict,
+            Some(GeneratedWriterPolicy::Propose) | None => self.conflict,
+        }
     }
 
-    /// The policy that replaces the field's own for `kind`, when one does.
-    pub fn writer_conflict(&self, kind: ActorKind) -> Option<GeneratedCollaborationConflict> {
+    /// The override declared for `kind`, including any approval requirement.
+    pub fn writer_conflict(&self, kind: ActorKind) -> Option<GeneratedWriterPolicy> {
         self.writers
             .iter()
             .find(|writer| writer.kind == kind)

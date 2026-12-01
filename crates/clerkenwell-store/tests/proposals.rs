@@ -209,7 +209,7 @@ fn agent_edits_follow_document_policy_and_live_human_subscriptions() {
 fn a_writer_override_requires_review_and_acceptance_preserves_the_field_conflict_policy() {
     use clerkenwell_schema::{
         GeneratedCollaborationConflict as Conflict, GeneratedCollaborationEntitySpec,
-        GeneratedCollaborationFieldSpec, GeneratedWriterConflict,
+        GeneratedCollaborationFieldSpec, GeneratedWriterConflict, GeneratedWriterPolicy,
     };
     static FIELDS: &[GeneratedCollaborationFieldSpec] = &[
         NOTE_PLAN.fields[0],
@@ -217,7 +217,7 @@ fn a_writer_override_requires_review_and_acceptance_preserves_the_field_conflict
             conflict: Conflict::Explicit,
             writers: &[GeneratedWriterConflict {
                 kind: ActorKind::Agent,
-                conflict: Conflict::Propose,
+                conflict: GeneratedWriterPolicy::Propose,
             }],
             ..NOTE_PLAN.fields[1]
         },

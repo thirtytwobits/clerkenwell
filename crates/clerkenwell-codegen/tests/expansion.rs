@@ -433,4 +433,9 @@ fn a_schema_field_can_require_proposals_from_a_writer_kind() {
             .and_then(Json::as_str),
         Some("propose"),
     );
+    let generated =
+        clerkenwell_codegen::build_outputs(&definition, &common::notebook_config()).unwrap();
+    assert!(generated
+        .rust_model
+        .contains("conflict: GeneratedWriterPolicy::Propose"));
 }

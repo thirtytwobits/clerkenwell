@@ -29,6 +29,7 @@
     "CollaborationStorageKind",
     "CollaborationValueCodec",
     "CollaborationWriterKind",
+    "CollaborationWriterPolicy",
     "CommandContract",
     "CommandName",
     "CommandParams",
