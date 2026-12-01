@@ -378,3 +378,30 @@ fn an_open_proposal_remains_reviewable_after_the_authority_rotates_its_peer_key(
         "Survived restart"
     );
 }
+
+#[test]
+fn an_unrelated_edit_cannot_claim_the_operation_id_of_an_open_proposal() {
+    let (_, s, doc) = seeded();
+    let proposed = s
+        .propose(&doc, &agent(), draft(&s, &doc, "Suggestion"), accept)
+        .unwrap();
+    let read = s.read_document(&NOTE_PLAN, &doc).unwrap().unwrap();
+    let edit = CollaborationDocumentEdit {
+        document: doc.clone(),
+        operation_id: proposed.id.clone(),
+        edited: draft(&s, &doc, "Unrelated").edited,
+        etag: read.summary.etag,
+        actor: operator(),
+        intent: None,
+    };
+    assert_eq!(
+        s.edit(&NOTE_PLAN, edit, accept).unwrap_err().data.unwrap()["code"],
+        "collaboration_operation_id_collision"
+    );
+    s.accept_proposal(&doc, &proposed.id, &operator(), accept)
+        .unwrap();
+    assert_eq!(
+        s.read_document(&NOTE_PLAN, &doc).unwrap().unwrap().document["body"],
+        "Suggestion"
+    );
+}

@@ -1865,6 +1865,10 @@ impl CollaborationService {
             };
             if let Some(accepter) = accepter {
                 proposals::require_acceptance(&current, &request.operation_id, accepter)?;
+            } else if current.proposals.contains_key(&request.operation_id) {
+                return Err(
+                    operation_id_collision(&request.document, &request.operation_id).into(),
+                );
             }
             // A retry is answered with what its operation left, before
             // anything is judged of it again.

@@ -257,18 +257,19 @@ impl CollaborationService {
         let resident = self.proposal_resident(doc)?;
         let base = Self::replica(plan, doc, &resident)?;
         let block = self.allocate_peers(proposer, doc);
-        let (update_base64, candidate, frontier) = (|| {
+        let (update_base64, candidate, changed) = (|| {
             let mut branch = base.branch(&draft.base_frontier_base64, block.base)?;
+            let before = branch.accepted_frontier_base64();
             branch.replace_document(&draft.edited)?;
             Ok((
                 branch.export_incremental_update_base64(&draft.base_frontier_base64)?,
                 branch.materialized_document(&resident.envelope.etag())?,
-                branch.accepted_frontier_base64(),
+                branch.accepted_frontier_base64() != before,
             ))
         })()
         .map_err(|e| replica_error(doc, e))?;
         validate(&candidate)?;
-        if frontier == draft.base_frontier_base64 {
+        if !changed {
             return Err(StoreError::invalid_request("The proposal contains no edit.").into());
         }
         let record = Proposal {
