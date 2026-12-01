@@ -85,7 +85,6 @@ impl Object {
     }
 
     /// Removes `key`, keeping the order of the rest.
-    #[cfg(feature = "testing")]
     pub fn remove(&mut self, key: &str) -> Option<Json> {
         self.entries.shift_remove(key)
     }

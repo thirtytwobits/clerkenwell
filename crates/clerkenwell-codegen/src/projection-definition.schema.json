@@ -32,8 +32,7 @@
     },
     "mutations": {
       "type": "object",
-      "additionalProperties": { "$ref": "#/definitions/mutation" },
-      "minProperties": 1
+      "additionalProperties": { "$ref": "#/definitions/mutation" }
     },
     "commands": {
       "type": "object",
@@ -294,7 +293,9 @@
         "authoringState": { "$ref": "#/definitions/collaborationAuthoringState" },
         "rootContainer": { "type": "string", "minLength": 1 },
         "fields": {
-          "type": "object",
+          "type": ["object", "string"],
+          "if": { "type": "string" },
+          "then": { "const": "schema" },
           "additionalProperties": { "$ref": "#/definitions/collaborationField" },
           "minProperties": 1
         }
@@ -306,7 +307,22 @@
       "required": ["projection", "importMutation"],
       "properties": {
         "projection": { "type": "string", "minLength": 1 },
-        "importMutation": { "type": "string", "minLength": 1 },
+        "importMutation": {
+          "oneOf": [
+            { "type": "string", "minLength": 1 },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["name"],
+              "properties": {
+                "name": { "type": "string", "minLength": 1 },
+                "paramsType": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9]*$" },
+                "resultType": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9]*$" },
+                "description": { "$ref": "#/definitions/description" }
+              }
+            }
+          ]
+        },
         "document": { "type": "string", "minLength": 1 },
         "storeParams": {
           "type": "array",
@@ -325,13 +341,14 @@
         "required": { "type": "boolean" },
         "requiredInParent": { "type": "boolean" },
         "conflict": { "$ref": "#/definitions/collaborationConflict" },
-        "writers": {
-          "type": "object",
-          "minProperties": 1,
-          "propertyNames": { "enum": ["human", "agent", "service", "system"] },
-          "additionalProperties": { "$ref": "#/definitions/collaborationConflict" }
-        }
+        "writers": { "$ref": "#/definitions/writerPolicies" }
       }
+    },
+    "writerPolicies": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": { "enum": ["human", "agent", "service", "system"] },
+      "additionalProperties": { "$ref": "#/definitions/collaborationConflict" }
     },
     "collaborationConflict": {
       "enum": ["immutable", "explicit", "merge", "lastWriterWins"]
@@ -406,6 +423,24 @@
     },
     "schemaNode": {
       "type": "object",
+      "properties": {
+        "properties": {
+          "type": "object",
+          "additionalProperties": {
+            "properties": {
+              "x-clerkenwell": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "storage": { "enum": ["scalar", "text", "derivedIdentity", "derivedRevision"] },
+                  "conflict": { "$ref": "#/definitions/collaborationConflict" },
+                  "writers": { "$ref": "#/definitions/writerPolicies" }
+                }
+              }
+            }
+          }
+        }
+      },
       "additionalProperties": true
     }
   }

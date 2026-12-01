@@ -102,6 +102,7 @@ const AUTHORING_STATE_PATCH_SCHEMA: &str = r##"{
 /// `document` with every collaborative entity's authoring-state projection
 /// and parameters, and the snapshot and patch they share, declared.
 pub(crate) fn expand(mut document: Object) -> Result<Object> {
+    crate::shorthand::expand(&mut document)?;
     let collaborative: Vec<(String, Object)> = document
         .get("collaboration")
         .and_then(|collaboration| collaboration.get("entities"))

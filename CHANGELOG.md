@@ -4,6 +4,9 @@
 
 ### Breaking
 
+- The definition language accepts schema-derived collaboration fields and generated replica
+  import mutations. Existing definitions retain their generated contracts.
+
 - Document commits publish an incarnation-scoped change journal. Storage ports stage and read
   immutable history blocks. Deletions receive a terminal generation. Clapham contributes
   history, watch and blame, and authenticated sessions can follow document history.

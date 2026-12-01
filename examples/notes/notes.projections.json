@@ -29,18 +29,6 @@
       "touches": [
         "Note"
       ]
-    },
-    "note.importUpdate": {
-      "description": "Imports operations a replica of a note wrote, under the peers allocated to its writer.",
-      "params": {
-        "$ref": "#/$defs/ReplicaUpdateParams"
-      },
-      "result": {
-        "$ref": "#/$defs/ReplicaUpdateResult"
-      },
-      "touches": [
-        "Note"
-      ]
     }
   },
   "collaboration": {
@@ -50,69 +38,15 @@
         "schemaVersion": 1,
         "authoringState": {
           "projection": "notes.authoringState",
-          "importMutation": "note.importUpdate"
+          "importMutation": {
+            "name": "note.importUpdate",
+            "paramsType": "ReplicaUpdateParams",
+            "resultType": "ReplicaUpdateResult",
+            "description": "Imports operations a replica of a note wrote, under the peers allocated to its writer."
+          }
         },
         "rootContainer": "note",
-        "fields": {
-          "note_id": {
-            "storage": {
-              "kind": "derivedIdentity"
-            },
-            "value": {
-              "codec": "identity"
-            },
-            "required": true,
-            "conflict": "immutable"
-          },
-          "etag": {
-            "storage": {
-              "kind": "derivedRevision"
-            },
-            "value": {
-              "codec": "string"
-            },
-            "required": true,
-            "conflict": "immutable"
-          },
-          "title": {
-            "storage": {
-              "kind": "scalar",
-              "container": "note",
-              "key": "title"
-            },
-            "value": {
-              "codec": "string"
-            },
-            "required": true,
-            "conflict": "lastWriterWins"
-          },
-          "body": {
-            "storage": {
-              "kind": "text",
-              "container": "body"
-            },
-            "value": {
-              "codec": "string"
-            },
-            "required": true,
-            "conflict": "merge"
-          },
-          "status": {
-            "storage": {
-              "kind": "scalar",
-              "container": "note",
-              "key": "status"
-            },
-            "value": {
-              "codec": "string"
-            },
-            "required": true,
-            "conflict": "explicit",
-            "writers": {
-              "agent": "immutable"
-            }
-          }
-        }
+        "fields": "schema"
       }
     }
   },
@@ -132,14 +66,20 @@
           "type": "string"
         },
         "etag": {
-          "type": "string"
+          "type": "string",
+          "x-clerkenwell": {
+            "storage": "derivedRevision"
+          }
         },
         "title": {
           "type": "string",
           "minLength": 1
         },
         "body": {
-          "type": "string"
+          "type": "string",
+          "x-clerkenwell": {
+            "storage": "text"
+          }
         },
         "status": {
           "type": "string",
@@ -147,7 +87,13 @@
             "draft",
             "review",
             "published"
-          ]
+          ],
+          "x-clerkenwell": {
+            "conflict": "explicit",
+            "writers": {
+              "agent": "immutable"
+            }
+          }
         }
       }
     },
@@ -176,71 +122,6 @@
           "type": "string"
         },
         "etag": {
-          "type": "string"
-        }
-      }
-    },
-    "ReplicaUpdateParams": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "note_id",
-        "operation_id",
-        "exchange_mode",
-        "update_base64",
-        "peer_nonces"
-      ],
-      "properties": {
-        "note_id": {
-          "type": "string"
-        },
-        "operation_id": {
-          "type": "string",
-          "minLength": 1
-        },
-        "exchange_mode": {
-          "$ref": "#/$defs/CollaborationExchangeMode"
-        },
-        "base_frontier_base64": {
-          "type": "string"
-        },
-        "update_base64": {
-          "type": "string",
-          "minLength": 1
-        },
-        "peer_nonces": {
-          "type": "array",
-          "description": "The nonce of every peer block the update's operations are written under.",
-          "items": {
-            "type": "string"
-          }
-        },
-        "intent": {
-          "type": "string",
-          "description": "Why the writer made the change."
-        }
-      }
-    },
-    "ReplicaUpdateResult": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "note_id",
-        "etag",
-        "accepted_frontier_base64",
-        "missing_update_base64"
-      ],
-      "properties": {
-        "note_id": {
-          "type": "string"
-        },
-        "etag": {
-          "type": "string"
-        },
-        "accepted_frontier_base64": {
-          "type": "string"
-        },
-        "missing_update_base64": {
           "type": "string"
         }
       }
