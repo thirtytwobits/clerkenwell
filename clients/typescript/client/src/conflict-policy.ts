@@ -58,7 +58,7 @@ function judgedFieldPaths(
   for (const field of Object.values(plan.fields)) {
     const conflict = policy(field);
     if (
-      (conflict !== "explicit" && conflict !== "immutable")
+      (conflict !== "explicit" && conflict !== "immutable" && conflict !== "propose")
       || field.storage.kind === "derivedIdentity"
       || field.storage.kind === "derivedRevision"
     ) {
@@ -73,7 +73,7 @@ function judgedFieldPaths(
       const clientValue = clientValues.get(key) ?? null;
       const currentValue = currentValues.get(key) ?? null;
       const changed = !areJsonValuesEqual(clientValue, baseValue);
-      const refused = conflict === "immutable"
+      const refused = conflict === "immutable" || conflict === "propose"
         ? changed
         : changed
           && !areJsonValuesEqual(currentValue, baseValue)

@@ -21,6 +21,7 @@ mod generated;
 mod history;
 mod host;
 mod policies;
+mod proposals;
 mod recovery;
 mod refusals;
 
@@ -55,6 +56,10 @@ pub const RECOVERY_RESET: &str = "clerkenwell:recovery.reset";
 /// any, as query parameters.
 pub const DOCUMENT_RESOURCE: (&str, &str) =
     (documents::GET, "clerkenwell://{entity}/{id}{?store*}");
+
+/// A document's proposals as an MCP resource template.
+pub const PROPOSALS_RESOURCE: (&str, &str) =
+    (proposals::LIST, clerkenwell_session::proposals::RESOURCE);
 
 /// Why a definition entry cannot be an operation.
 #[derive(Debug, Clone, PartialEq, Eq)]

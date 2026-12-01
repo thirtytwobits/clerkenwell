@@ -58,8 +58,18 @@ where
     F: Fn(OAuthContext, DocumentScope) -> Fut + Send + Sync + 'static,
     Fut: Future<Output = Result<(), Forbidden>> + Send + 'static,
 {
+    use crate::proposals::{self as p, Target};
+    use clerkenwell_session::proposals::{
+        ProposalRequest, ProposalTarget, ProposeRequest, RejectRequest,
+    };
     let check = Arc::new(check);
     vec![
+        policy::<ProposalTarget, _, _>(p::LIST, check.clone(), Target::scope),
+        policy::<ProposalRequest, _, _>(p::GET, check.clone(), Target::scope),
+        policy::<ProposeRequest, _, _>(p::PROPOSE, check.clone(), Target::scope),
+        policy::<ProposalRequest, _, _>(p::ACCEPT, check.clone(), Target::scope),
+        policy::<RejectRequest, _, _>(p::REJECT, check.clone(), Target::scope),
+        policy::<ProposalRequest, _, _>(p::WITHDRAW, check.clone(), Target::scope),
         policy::<crate::history::History, _, _>(
             crate::history::HISTORY,
             check.clone(),

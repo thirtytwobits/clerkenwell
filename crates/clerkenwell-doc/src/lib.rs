@@ -10,7 +10,7 @@ mod policy;
 mod substrate;
 pub use changes::document_changes;
 
-pub use policy::{conflicting_field_paths, creation_conflicting_field_paths};
+pub use policy::{conflicting_field_paths, creation_conflicting_field_paths, FieldDecision};
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -428,6 +428,19 @@ impl CollaborationReplica {
         ))
     }
 
+    /// Fork the named frontier and write subsequent edits under the allocated peer.
+    pub fn branch(
+        &self,
+        frontier_base64: &str,
+        peer: u64,
+    ) -> Result<Self, CollaborationReplicaError> {
+        Ok(Self {
+            plan: self.plan,
+            doc: self.fork_at_frontier(frontier_base64, Some(peer))?,
+            baseline: None,
+        })
+    }
+
     /// A branch of the document at `frontier_base64`, writing under `peer`
     /// when it is given one.
     fn fork_at_frontier(
@@ -488,6 +501,19 @@ impl CollaborationReplica {
         update_base64: &str,
         kind: ActorKind,
     ) -> Result<Vec<String>, CollaborationReplicaError> {
+        Ok(self
+            .assess_update(base_frontier_base64, schema_version, update_base64, kind)?
+            .direct_conflicts())
+    }
+
+    /// Judge an update against both its approval requirements and the field merge policies.
+    pub fn assess_update(
+        &self,
+        base_frontier_base64: &str,
+        schema_version: u32,
+        update_base64: &str,
+        kind: ActorKind,
+    ) -> Result<FieldDecision, CollaborationReplicaError> {
         let (base, client) = self.materialized_documents_for_incremental_update(
             base_frontier_base64,
             schema_version,
@@ -495,8 +521,12 @@ impl CollaborationReplica {
             "replica:policy",
         )?;
         let current = self.materialized_document("replica:policy")?;
-        Ok(conflicting_field_paths(
-            self.plan, &base, &client, &current, kind,
+        Ok(policy::judged_field_paths(
+            self.plan,
+            &base,
+            &client,
+            &current,
+            |field| Some(field.conflict_for(kind)),
         ))
     }
 
@@ -506,8 +536,22 @@ impl CollaborationReplica {
         &self,
         kind: ActorKind,
     ) -> Result<Vec<String>, CollaborationReplicaError> {
+        Ok(self.assess_creation(kind)?.direct_conflicts())
+    }
+
+    /// Judge a creation under the declared writer overrides.
+    pub fn assess_creation(
+        &self,
+        kind: ActorKind,
+    ) -> Result<FieldDecision, CollaborationReplicaError> {
         let created = self.materialized_document("replica:policy")?;
-        Ok(creation_conflicting_field_paths(self.plan, &created, kind))
+        Ok(policy::judged_field_paths(
+            self.plan,
+            &Value::Null,
+            &created,
+            &Value::Null,
+            |field| field.writer_conflict(kind),
+        ))
     }
 
     pub fn debug(&self) -> CollaborationReplicaDebug {

@@ -164,6 +164,29 @@ pub trait ProjectionHost: Sync {
         None
     }
 
+    /// Route an authenticated proposal operation to its store after checking access to the target.
+    fn proposal_store(
+        &self,
+        _principal: &Principal,
+        _target: &crate::proposals::ProposalTarget,
+        _access: crate::proposals::ProposalAccess,
+    ) -> Option<clerkenwell_store::CollaborationService> {
+        None
+    }
+
+    /// Validate the candidate document before recording or accepting a proposal.
+    fn validate_proposal(
+        &self,
+        _entity: &str,
+        _candidate: &Value,
+    ) -> Result<(), ProjectionRefusal> {
+        Err(ProjectionRefusal::new(
+            ProjectionErrorCode::UnsupportedMutation,
+            "Proposal validation is unavailable.",
+            None,
+        ))
+    }
+
     /// The feed for changes published by the host or its stores.
     fn announcements(&self) -> Option<&AnnouncementFeed<Self::Announcement>> {
         None
@@ -853,10 +876,24 @@ where
         held.as_ref(),
     )
     .await?;
+    let presence = host.authoring_states().and_then(|states| {
+        let document = states.follow(&request.projection, &params)?.ok()?;
+        states
+            .stores()
+            .store(&document.store)?
+            .enter_document(&document.id, &principal)
+    });
     let projection = request.projection;
     let (accepted, events) = connection
         .with_subscriptions(move |subscriptions| {
-            subscriptions.accept_subscription(projection, params, held, snapshot, delivered)
+            let (accepted, events) =
+                subscriptions.accept_subscription(projection, params, held, snapshot, delivered);
+            if let Some(presence) = presence {
+                subscriptions
+                    .presence
+                    .insert(accepted.subscription_id, presence);
+            }
+            (accepted, events)
         })
         .await;
     Ok(ProjectionReply {

@@ -44,6 +44,7 @@ pub struct Seed {
     pub envelopes: BTreeMap<String, String>,
     blocks: Vec<([u8; 32], String)>,
     before_deletion: ChangeCursor,
+    proposal_ids: [String; 3],
 }
 
 impl Seed {
@@ -51,6 +52,31 @@ impl Seed {
     pub fn mint() -> Self {
         let tasks = Tasks::seeded(SEEDED);
         let seeder = Principal::new("seeder", ActorKind::System);
+        let document = task("task-2");
+        let service = tasks.service();
+        let base = service.read_document(TASK, &document).unwrap().unwrap();
+        let proposal_ids = ["accept", "reject", "withdraw"].map(|decision| {
+            let proposer = if decision == "withdraw" {
+                "person"
+            } else {
+                "author"
+            };
+            let mut edited = base.document.clone();
+            edited["notes"] = json!(decision);
+            service
+                .propose(
+                    &document,
+                    &Principal::new(proposer, ActorKind::Human),
+                    clerkenwell_store::ProposalDraft {
+                        base_frontier_base64: base.accepted_frontier_base64.clone(),
+                        edited,
+                        intent: None,
+                    },
+                    crate::validate,
+                )
+                .unwrap()
+                .id
+        });
         let mut envelopes: BTreeMap<String, String> = SEEDED
             .iter()
             .map(|(id, _)| {
@@ -78,6 +104,7 @@ impl Seed {
             envelopes,
             blocks,
             before_deletion,
+            proposal_ids,
         }
     }
 
@@ -173,6 +200,13 @@ pub fn fixture(seed: Seed) -> Fixture {
             "clerkenwell.document.list",
             json!({ "entity": "Task", "store": { "shard": "a" } }),
         ),
+        case("clerkenwell.document.proposals", document("task-2")),
+        case("clerkenwell.document.proposal", json!({"entity":"Task","id":"task-2","proposal_id":seed.proposal_ids[0]})),
+        case("clerkenwell.document.accept", json!({"entity":"Task","id":"task-2","proposal_id":seed.proposal_ids[0]})),
+        case("clerkenwell.document.reject", json!({"entity":"Task","id":"task-2","proposal_id":seed.proposal_ids[1],"reason":"Already covered"})),
+        case("clerkenwell.document.withdraw", json!({"entity":"Task","id":"task-2","proposal_id":seed.proposal_ids[2]})),
+        case("clerkenwell.document.propose", json!({"entity":"Task","id":"task-1","draft":{"edited":renamed,"base_frontier_base64":first.accepted_frontier_base64,"intent":"suggest title"}}))
+            .compare(|r| json!({"status":r["status"],"proposer":r["proposer"],"intent":r["intent"],"document":r["document"],"base":r["base_frontier_base64"]})),
         case("clerkenwell.document.get", document("task-1")),
         case("clerkenwell.document.history", document("task-1")),
         case("clerkenwell.document.history", document(PRIVATE_TASK)),

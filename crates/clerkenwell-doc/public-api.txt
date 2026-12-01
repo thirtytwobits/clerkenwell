@@ -5,6 +5,9 @@ struct clerkenwell_doc::CollaborationReplica { .. }
 derive clerkenwell_doc::CollaborationReplica: Debug
 fn clerkenwell_doc::CollaborationReplica::accepted_frontier_base64(&self) -> String
 fn clerkenwell_doc::CollaborationReplica::adopt_versioned_update_base64(&mut self, schema_version: u32, update_base64: &str) -> Result<(), CollaborationReplicaError>
+fn clerkenwell_doc::CollaborationReplica::assess_creation(&self, kind: ActorKind) -> Result<FieldDecision, CollaborationReplicaError>
+fn clerkenwell_doc::CollaborationReplica::assess_update(&self, base_frontier_base64: &str, schema_version: u32, update_base64: &str, kind: ActorKind) -> Result<FieldDecision, CollaborationReplicaError>
+fn clerkenwell_doc::CollaborationReplica::branch(&self, frontier_base64: &str, peer: u64) -> Result<Self, CollaborationReplicaError>
 fn clerkenwell_doc::CollaborationReplica::debug(&self) -> CollaborationReplicaDebug
 fn clerkenwell_doc::CollaborationReplica::export_incremental_update_base64(&self, accepted_frontier_base64: &str) -> Result<String, CollaborationReplicaError>
 fn clerkenwell_doc::CollaborationReplica::export_update_base64(&self) -> Result<String, CollaborationReplicaError>
@@ -44,6 +47,10 @@ variant clerkenwell_doc::CollaborationReplicaError::UnknownFrontier
 variant clerkenwell_doc::CollaborationReplicaError::UnrelatedHistory
 variant clerkenwell_doc::CollaborationReplicaError::UnsupportedSchemaVersion { entity: &'static str, actual: u32, expected: u32 }
 variant clerkenwell_doc::CollaborationReplicaError::Update(String)
+struct clerkenwell_doc::FieldDecision
+derive clerkenwell_doc::FieldDecision: Debug, Default
+field clerkenwell_doc::FieldDecision::conflicts: Vec<String>
+field clerkenwell_doc::FieldDecision::requires_proposal: Vec<String>
 fn clerkenwell_doc::conflicting_field_paths(plan: &GeneratedCollaborationEntitySpec, base: &Value, client: &Value, current: &Value, kind: ActorKind) -> Vec<String>
 fn clerkenwell_doc::creation_conflicting_field_paths(plan: &GeneratedCollaborationEntitySpec, created: &Value, kind: ActorKind) -> Vec<String>
 fn clerkenwell_doc::document_changes(plan: &GeneratedCollaborationEntitySpec, before: Option<&Value>, after: Option<&Value>) -> Result<Vec<ChangeDelta>, CollaborationReplicaError>

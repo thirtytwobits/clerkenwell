@@ -75,8 +75,10 @@ fn clerkenwell_session::ProjectionHost::history_store(&self, _principal: &Princi
 fn clerkenwell_session::ProjectionHost::modifications(&self) -> &ModificationCounter
 fn clerkenwell_session::ProjectionHost::mutate(&self, principal: &Principal, mutation: &str, params: Value) -> impl Future<Output = Result<Modified<Self::MutationResult>, Self::Failure>> + Send
 fn clerkenwell_session::ProjectionHost::mutation_patch(&self, mutation: &str, result: &Self::MutationResult, subscription: &ProjectionSubscription<Held<Self::Delivery>>) -> impl Future<Output = Option<Self::Patch>> + Send
+fn clerkenwell_session::ProjectionHost::proposal_store(&self, _principal: &Principal, _target: &crate::proposals::ProposalTarget, _access: crate::proposals::ProposalAccess) -> Option<clerkenwell_store::CollaborationService> { .. }
 fn clerkenwell_session::ProjectionHost::registry(&self) -> &ProjectionRegistry
 fn clerkenwell_session::ProjectionHost::snapshot(&self, projection: &str, params: &Value, held: Option<&Self::Delivery>) -> impl Future<Output = Result<NumberedSnapshot<Self::Snapshot>, Self::Failure>> + Send
+fn clerkenwell_session::ProjectionHost::validate_proposal(&self, _entity: &str, _candidate: &Value) -> Result<(), ProjectionRefusal> { .. }
 struct clerkenwell_session::ProjectionRefusal
 derive clerkenwell_session::ProjectionRefusal: Clone, Debug, PartialEq
 impl From<StoreError> for clerkenwell_session::ProjectionRefusal
@@ -193,6 +195,50 @@ derive clerkenwell_session::history::WatchUpdate: Debug, Deserialize, JsonSchema
 variant clerkenwell_session::history::WatchUpdate::End { subscription_id: u64 }
 variant clerkenwell_session::history::WatchUpdate::Error { subscription_id: u64, message: String, details: Option<serde_json::Value> }
 variant clerkenwell_session::history::WatchUpdate::Record { subscription_id: u64, event: Box<ChangeEvent> }
+const clerkenwell_session::proposals::ACCEPT: &str
+const clerkenwell_session::proposals::GET: &str
+const clerkenwell_session::proposals::LIST: &str
+const clerkenwell_session::proposals::PROPOSE: &str
+enum clerkenwell_session::proposals::ProposalAccess
+derive clerkenwell_session::proposals::ProposalAccess: Clone, Copy, Debug, Eq, PartialEq
+variant clerkenwell_session::proposals::ProposalAccess::Accept
+variant clerkenwell_session::proposals::ProposalAccess::Propose
+variant clerkenwell_session::proposals::ProposalAccess::Read
+variant clerkenwell_session::proposals::ProposalAccess::Reject
+variant clerkenwell_session::proposals::ProposalAccess::Withdraw
+struct clerkenwell_session::proposals::ProposalRequest
+derive clerkenwell_session::proposals::ProposalRequest: Debug, Deserialize, JsonSchema, Serialize
+field clerkenwell_session::proposals::ProposalRequest::proposal_id: String
+field clerkenwell_session::proposals::ProposalRequest::target: ProposalTarget
+struct clerkenwell_session::proposals::ProposalSnapshot
+derive clerkenwell_session::proposals::ProposalSnapshot: Debug, Deserialize, JsonSchema, Serialize
+field clerkenwell_session::proposals::ProposalSnapshot::proposals: Vec<Proposal>
+field clerkenwell_session::proposals::ProposalSnapshot::subscription_id: u64
+struct clerkenwell_session::proposals::ProposalTarget
+derive clerkenwell_session::proposals::ProposalTarget: Clone, Debug, Deserialize, JsonSchema, Serialize
+fn clerkenwell_session::proposals::ProposalTarget::document(&self) -> CollaborationDocumentId
+field clerkenwell_session::proposals::ProposalTarget::entity: String
+field clerkenwell_session::proposals::ProposalTarget::id: String
+field clerkenwell_session::proposals::ProposalTarget::store: BTreeMap<String, String>
+enum clerkenwell_session::proposals::ProposalUpdate
+derive clerkenwell_session::proposals::ProposalUpdate: Debug, Deserialize, JsonSchema, Serialize
+variant clerkenwell_session::proposals::ProposalUpdate::End { subscription_id: u64 }
+variant clerkenwell_session::proposals::ProposalUpdate::Error { subscription_id: u64, message: String, details: Option<serde_json::Value> }
+variant clerkenwell_session::proposals::ProposalUpdate::Snapshot(ProposalSnapshot)
+struct clerkenwell_session::proposals::ProposeRequest
+derive clerkenwell_session::proposals::ProposeRequest: Debug, Deserialize, JsonSchema, Serialize
+field clerkenwell_session::proposals::ProposeRequest::draft: ProposalDraft
+field clerkenwell_session::proposals::ProposeRequest::target: ProposalTarget
+const clerkenwell_session::proposals::REJECT: &str
+const clerkenwell_session::proposals::RESOURCE: &str
+struct clerkenwell_session::proposals::RejectRequest
+derive clerkenwell_session::proposals::RejectRequest: Debug, Deserialize, JsonSchema, Serialize
+field clerkenwell_session::proposals::RejectRequest::proposal_id: String
+field clerkenwell_session::proposals::RejectRequest::reason: String
+field clerkenwell_session::proposals::RejectRequest::target: ProposalTarget
+const clerkenwell_session::proposals::UPDATE: &str
+const clerkenwell_session::proposals::WATCH: &str
+const clerkenwell_session::proposals::WITHDRAW: &str
 async fn clerkenwell_session::publish<H, C>(host: &H, connection: &C, accepted: &Change<H>) -> (u64, Vec<Event<H>>) where H: ProjectionHost, C: ProjectionConnection<H::Patch, Held<H::Delivery>>,
 async fn clerkenwell_session::publish_command<H, C>(host: &H, connection: &C, ran: &RanCommand<H::CommandResult>) -> (u64, Vec<Event<H>>) where H: ProjectionHost, C: ProjectionConnection<H::Patch, Held<H::Delivery>>,
 async fn clerkenwell_session::resync_all<H, C>(host: &H, connection: &C, reason: &str) -> Vec<Event<H>> where H: ProjectionHost, C: ProjectionConnection<H::Patch, Held<H::Delivery>>,
@@ -229,8 +275,10 @@ fn clerkenwell_session::server::ProjectionHost::history_store(&self, _principal:
 fn clerkenwell_session::server::ProjectionHost::modifications(&self) -> &ModificationCounter
 fn clerkenwell_session::server::ProjectionHost::mutate(&self, principal: &Principal, mutation: &str, params: Value) -> impl Future<Output = Result<Modified<Self::MutationResult>, Self::Failure>> + Send
 fn clerkenwell_session::server::ProjectionHost::mutation_patch(&self, mutation: &str, result: &Self::MutationResult, subscription: &ProjectionSubscription<Held<Self::Delivery>>) -> impl Future<Output = Option<Self::Patch>> + Send
+fn clerkenwell_session::server::ProjectionHost::proposal_store(&self, _principal: &Principal, _target: &crate::proposals::ProposalTarget, _access: crate::proposals::ProposalAccess) -> Option<clerkenwell_store::CollaborationService> { .. }
 fn clerkenwell_session::server::ProjectionHost::registry(&self) -> &ProjectionRegistry
 fn clerkenwell_session::server::ProjectionHost::snapshot(&self, projection: &str, params: &Value, held: Option<&Self::Delivery>) -> impl Future<Output = Result<NumberedSnapshot<Self::Snapshot>, Self::Failure>> + Send
+fn clerkenwell_session::server::ProjectionHost::validate_proposal(&self, _entity: &str, _candidate: &Value) -> Result<(), ProjectionRefusal> { .. }
 struct clerkenwell_session::server::ProjectionRefusal
 derive clerkenwell_session::server::ProjectionRefusal: Clone, Debug, PartialEq
 field clerkenwell_session::server::ProjectionRefusal::code: ProjectionErrorCode
@@ -286,7 +334,7 @@ field clerkenwell_session::transport::ProjectionCommandRequest::operation_id: Op
 field clerkenwell_session::transport::ProjectionCommandRequest::params: Value
 enum clerkenwell_session::transport::ProjectionErrorCode
 derive clerkenwell_session::transport::ProjectionErrorCode: Clone, Copy, Debug, Deserialize, Eq, Hash, JsonSchema, PartialEq, Serialize
-const clerkenwell_session::transport::ProjectionErrorCode::ALL: [Self; 16]
+const clerkenwell_session::transport::ProjectionErrorCode::ALL: [Self; 17]
 variant clerkenwell_session::transport::ProjectionErrorCode::BaseRevisionInFuture
 variant clerkenwell_session::transport::ProjectionErrorCode::Cancelled
 variant clerkenwell_session::transport::ProjectionErrorCode::Conflict
@@ -294,6 +342,7 @@ variant clerkenwell_session::transport::ProjectionErrorCode::InternalError
 variant clerkenwell_session::transport::ProjectionErrorCode::Interrupted
 variant clerkenwell_session::transport::ProjectionErrorCode::InvalidParams
 variant clerkenwell_session::transport::ProjectionErrorCode::NotFound
+variant clerkenwell_session::transport::ProjectionErrorCode::ProposalRequired
 variant clerkenwell_session::transport::ProjectionErrorCode::RateLimit
 variant clerkenwell_session::transport::ProjectionErrorCode::StaleWrite
 variant clerkenwell_session::transport::ProjectionErrorCode::UnknownCommand

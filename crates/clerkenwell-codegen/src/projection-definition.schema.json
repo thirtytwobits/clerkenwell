@@ -348,7 +348,7 @@
       "type": "object",
       "minProperties": 1,
       "propertyNames": { "enum": ["human", "agent", "service", "system"] },
-      "additionalProperties": { "$ref": "#/definitions/collaborationConflict" }
+      "additionalProperties": { "oneOf": [{ "$ref": "#/definitions/collaborationConflict" }, { "const": "propose" }] }
     },
     "collaborationConflict": {
       "enum": ["immutable", "explicit", "merge", "lastWriterWins"]

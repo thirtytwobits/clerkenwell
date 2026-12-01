@@ -22,6 +22,12 @@ pub(crate) const STORE_REFUSALS: &[(&str, Category)] = &[
     ("collaboration_migration_required", Category::Conflict),
     ("collaboration_commit_contended", Category::Conflict),
     ("collaboration_repair_contended", Category::Conflict),
+    ("proposal_required", Category::Conflict),
+    ("proposal_closed", Category::Conflict),
+    ("proposal_base_changed", Category::Conflict),
+    ("proposal_self_acceptance", Category::Refused),
+    ("proposal_not_proposer", Category::Refused),
+    ("proposal_not_found", Category::NotFound),
     ("conflict", Category::Conflict),
     ("collaboration_text_mismatch", Category::InvalidInput),
     (
@@ -71,7 +77,8 @@ fn host_category(code: ProjectionErrorCode) -> Option<Category> {
             Category::InvalidInput
         }
         ProjectionErrorCode::NotFound => Category::NotFound,
-        ProjectionErrorCode::Conflict
+        ProjectionErrorCode::ProposalRequired
+        | ProjectionErrorCode::Conflict
         | ProjectionErrorCode::StaleWrite
         | ProjectionErrorCode::BaseRevisionInFuture => Category::Conflict,
         ProjectionErrorCode::RateLimit => Category::Unavailable,

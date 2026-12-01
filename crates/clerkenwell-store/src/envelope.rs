@@ -73,6 +73,10 @@ impl CollaborationOperation {
 pub struct DurableCollaborationEnvelope {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) history: Option<crate::history::HistoryNode>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) proposals: BTreeMap<String, crate::proposals::StoredProposal>,
+    #[serde(default, skip_serializing_if = "crate::ProposalPolicy::is_default")]
+    pub(crate) proposal_policy: crate::ProposalPolicy,
     pub envelope_version: u32,
     pub entity: String,
     pub resource_id: String,

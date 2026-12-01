@@ -1,4 +1,6 @@
 /** Document watch records over WebSocket and text frames. */
+import type { CollaborationWriterKind } from "./plans.js";
+
 export interface ChangeCursor {
   readonly store: string;
   readonly entity: string;
@@ -27,11 +29,12 @@ export interface DocumentChange {
   readonly datacontenttype: "application/json";
   readonly generation: number;
   readonly actorid: string;
-  readonly actorkind: "human" | "agent" | "service" | "system";
+  readonly actorkind: CollaborationWriterKind;
   readonly intent?: string;
   readonly proposalstate?: string;
   readonly traceparent?: string;
   readonly data: {
+    readonly accepted_by?: { readonly id: string; readonly kind: CollaborationWriterKind };
     entity: string; resource_id: string; incarnation: string; sequence: number;
     etag_before: string | null; etag_after: string | null;
     frontier_before: string | null; frontier_after: string | null; operation_id: string | null;

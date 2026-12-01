@@ -406,3 +406,21 @@ fn a_generated_import_can_be_the_only_mutation() {
         .unwrap();
     assert_eq!(mutations.keys().collect::<Vec<_>>(), ["note.importUpdate"]);
 }
+
+#[test]
+fn a_schema_field_can_require_proposals_from_a_writer_kind() {
+    let mut input = notes_definition();
+    set(
+        &mut input,
+        "/$defs/NoteDocument/properties/status/x-clerkenwell/writers",
+        json(r#"{"agent":"propose"}"#),
+    );
+    let definition = validate(input).unwrap();
+    assert_eq!(
+        testing::document(&definition)
+            .get("collaboration")
+            .and_then(|v| v.pointer("/entities/Note/fields/status/writers/agent"))
+            .and_then(Json::as_str),
+        Some("propose"),
+    );
+}

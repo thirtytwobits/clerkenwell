@@ -94,6 +94,7 @@ fn only_described_changes_to_registered_entities_are_numbered_and_announced() {
             None,
             &Principal::new("writer", ActorKind::Human),
             ChangeData {
+                accepted_by: None,
                 incarnation: "fixture".into(),
                 sequence: 1,
                 diff: vec![],

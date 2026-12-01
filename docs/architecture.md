@@ -92,3 +92,26 @@ The `document.watch` reply identifies the subscription and starting cursor. Each
 last processed event's cursor in a new watch request. Without a cursor the watch starts at the
 head observed during admission. `document.unwatch` releases a subscription. Clapham's document
 policies govern its history, watch and blame operations, including requests for deleted documents.
+
+## Document proposals
+
+A proposal belongs to a document incarnation. The store forks the supplied base frontier and
+records the edited document as incremental operations under a peer allocated to the proposer.
+Opening, rejecting or withdrawing a proposal preserves the document generation. Accepting it
+merges those operations with the live document, runs the field policies and application validator,
+and saves the commit and decision in one conditional write. Its journal event names the proposer
+as actor, the proposal ID as operation ID, and the reviewer in `data.accepted_by`.
+
+Direct agent edits require review while a human subscribes to the document's authoring state,
+history or proposals. Each subscription holds presence until it ends. A host can set the
+document's durable `ProposalPolicy` to allow direct agent edits or require review regardless of
+presence. A field's `writers` override can require `propose` for a writer kind. Approval then
+applies the field's underlying conflict policy. A refused direct edit carries `proposal_required`.
+
+The Clapham resource `clerkenwell://{entity}/{id}/proposals` reads the proposal list. Store
+parameters go in its query string. On a session, `document.proposals.watch` returns a subscription
+ID and an initial snapshot. Subsequent `document.proposals.update` snapshots carry the same ID.
+`document.unwatch` releases the subscription. Hosts authorise each session operation through
+`ProjectionHost::proposal_store` and validate proposed and accepted documents through
+`validate_proposal`. A proposer may withdraw an open proposal. Acceptance requires a different
+principal, and rejection retains the deciding principal and reason.

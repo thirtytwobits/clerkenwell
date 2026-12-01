@@ -147,6 +147,16 @@
     },
     "ChangeData": {
       "properties": {
+        "accepted_by": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Principal"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "diff": {
           "default": [],
           "items": {
@@ -481,12 +491,43 @@
         }
       ]
     },
+    "CollaborationDocumentId": {
+      "properties": {
+        "entity": {
+          "type": "string"
+        },
+        "resource_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "entity",
+        "resource_id"
+      ],
+      "type": "object"
+    },
     "CollaborationExchangeMode": {
       "enum": [
         "incremental",
         "bootstrap"
       ],
       "type": "string"
+    },
+    "Principal": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/ActorKind"
+        }
+      },
+      "required": [
+        "id",
+        "kind"
+      ],
+      "type": "object"
     },
     "ProjectionCommandAccepted": {
       "additionalProperties": false,
@@ -541,6 +582,7 @@
         "invalid_params",
         "not_found",
         "conflict",
+        "proposal_required",
         "validation_failed",
         "base_revision_in_future",
         "stale_write",
@@ -819,6 +861,322 @@
       ],
       "type": "object"
     },
+    "Proposal": {
+      "properties": {
+        "base_frontier_base64": {
+          "type": "string"
+        },
+        "document": {
+          "$ref": "#/$defs/CollaborationDocumentId"
+        },
+        "id": {
+          "type": "string"
+        },
+        "intent": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "proposer": {
+          "$ref": "#/$defs/Principal"
+        },
+        "status": {
+          "$ref": "#/$defs/ProposalStatus"
+        },
+        "update_base64": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "document",
+        "proposer",
+        "base_frontier_base64",
+        "update_base64",
+        "status"
+      ],
+      "type": "object"
+    },
+    "ProposalDraft": {
+      "additionalProperties": false,
+      "properties": {
+        "base_frontier_base64": {
+          "type": "string"
+        },
+        "edited": {},
+        "intent": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "base_frontier_base64",
+        "edited"
+      ],
+      "type": "object"
+    },
+    "ProposalRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "entity": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "proposal_id": {
+          "type": "string"
+        },
+        "store": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "type": "object"
+        }
+      },
+      "required": [
+        "entity",
+        "id",
+        "proposal_id"
+      ],
+      "type": "object"
+    },
+    "ProposalSnapshot": {
+      "properties": {
+        "proposals": {
+          "items": {
+            "$ref": "#/$defs/Proposal"
+          },
+          "type": "array"
+        },
+        "subscription_id": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "subscription_id",
+        "proposals"
+      ],
+      "type": "object"
+    },
+    "ProposalStatus": {
+      "oneOf": [
+        {
+          "properties": {
+            "state": {
+              "const": "open",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "by": {
+              "$ref": "#/$defs/Principal"
+            },
+            "generation": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "state": {
+              "const": "accepted",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state",
+            "by",
+            "generation"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "by": {
+              "$ref": "#/$defs/Principal"
+            },
+            "reason": {
+              "type": "string"
+            },
+            "state": {
+              "const": "rejected",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state",
+            "by",
+            "reason"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "by": {
+              "$ref": "#/$defs/Principal"
+            },
+            "state": {
+              "const": "withdrawn",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state",
+            "by"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "ProposalTarget": {
+      "properties": {
+        "entity": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "store": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "type": "object"
+        }
+      },
+      "required": [
+        "entity",
+        "id"
+      ],
+      "type": "object"
+    },
+    "ProposalUpdate": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/ProposalSnapshot",
+          "properties": {
+            "kind": {
+              "const": "snapshot",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "end",
+              "type": "string"
+            },
+            "subscription_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "subscription_id"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "details": true,
+            "kind": {
+              "const": "error",
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            },
+            "subscription_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "subscription_id",
+            "message"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "ProposeRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "draft": {
+          "$ref": "#/$defs/ProposalDraft"
+        },
+        "entity": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "store": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "type": "object"
+        }
+      },
+      "required": [
+        "entity",
+        "id",
+        "draft"
+      ],
+      "type": "object"
+    },
+    "RejectRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "entity": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "proposal_id": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "store": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "type": "object"
+        }
+      },
+      "required": [
+        "entity",
+        "id",
+        "proposal_id",
+        "reason"
+      ],
+      "type": "object"
+    },
     "WatchAccepted": {
       "properties": {
         "cursor": {
@@ -964,6 +1322,57 @@
     }
   },
   "methods": {
+    "document.accept": {
+      "params": {
+        "$ref": "#/$defs/ProposalRequest"
+      },
+      "result": {
+        "$ref": "#/$defs/Proposal"
+      }
+    },
+    "document.proposal": {
+      "params": {
+        "$ref": "#/$defs/ProposalRequest"
+      },
+      "result": {
+        "$ref": "#/$defs/Proposal"
+      }
+    },
+    "document.proposals": {
+      "params": {
+        "$ref": "#/$defs/ProposalTarget"
+      },
+      "result": {
+        "items": {
+          "$ref": "#/$defs/Proposal"
+        },
+        "type": "array"
+      }
+    },
+    "document.proposals.watch": {
+      "params": {
+        "$ref": "#/$defs/ProposalTarget"
+      },
+      "result": {
+        "$ref": "#/$defs/ProposalSnapshot"
+      }
+    },
+    "document.propose": {
+      "params": {
+        "$ref": "#/$defs/ProposeRequest"
+      },
+      "result": {
+        "$ref": "#/$defs/Proposal"
+      }
+    },
+    "document.reject": {
+      "params": {
+        "$ref": "#/$defs/RejectRequest"
+      },
+      "result": {
+        "$ref": "#/$defs/Proposal"
+      }
+    },
     "document.unwatch": {
       "params": {
         "$ref": "#/$defs/WatchSubscription"
@@ -978,6 +1387,14 @@
       },
       "result": {
         "$ref": "#/$defs/WatchAccepted"
+      }
+    },
+    "document.withdraw": {
+      "params": {
+        "$ref": "#/$defs/ProposalRequest"
+      },
+      "result": {
+        "$ref": "#/$defs/Proposal"
       }
     },
     "projection.command": {
@@ -1025,6 +1442,11 @@
     "document.change": {
       "params": {
         "$ref": "#/$defs/WatchUpdate"
+      }
+    },
+    "document.proposals.update": {
+      "params": {
+        "$ref": "#/$defs/ProposalUpdate"
       }
     },
     "projection.update": {

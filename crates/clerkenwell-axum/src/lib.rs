@@ -147,7 +147,8 @@ fn rpc_code(code: ProjectionErrorCode) -> i64 {
         | ProjectionErrorCode::InvalidParams
         | ProjectionErrorCode::ValidationFailed => -32602,
         ProjectionErrorCode::NotFound => -32004,
-        ProjectionErrorCode::Conflict
+        ProjectionErrorCode::ProposalRequired
+        | ProjectionErrorCode::Conflict
         | ProjectionErrorCode::StaleWrite
         | ProjectionErrorCode::BaseRevisionInFuture => -32009,
         ProjectionErrorCode::Cancelled => -32002,
@@ -344,7 +345,7 @@ struct Admitted<P> {
 
 /// Serves an application's projections to every connection.
 pub struct ProjectionServer<A: ProjectionHost> {
-    application: A,
+    application: Arc<A>,
     publications: Arc<Publications<PublicationOf<A>>>,
     /// A permit for each command that may run at once, across every
     /// connection.
@@ -423,7 +424,7 @@ where
             });
         }
         Arc::new(Self {
-            application,
+            application: Arc::new(application),
             publications,
             commands: Arc::new(Semaphore::new(command_limit.get())),
             connections: AtomicU64::new(NO_CONNECTION + 1),
@@ -449,17 +450,22 @@ where
         let Modified {
             result,
             modification,
-        } = AssertUnwindSafe(run_mutation(&self.application, principal, mutation, params))
-            .catch_unwind()
-            .await
-            .unwrap_or_else(|_| {
-                Err(refusal(
-                    ProjectionErrorCode::InternalError,
-                    "The request ended without a result.",
-                    ProjectionOperation::Mutate,
-                    Some(mutation),
-                ))
-            })?;
+        } = AssertUnwindSafe(run_mutation(
+            self.application.as_ref(),
+            principal,
+            mutation,
+            params,
+        ))
+        .catch_unwind()
+        .await
+        .unwrap_or_else(|_| {
+            Err(refusal(
+                ProjectionErrorCode::InternalError,
+                "The request ended without a result.",
+                ProjectionOperation::Mutate,
+                Some(mutation),
+            ))
+        })?;
         let made = Modified {
             result: encoded(encode(&result), ProjectionOperation::Mutate, mutation)?,
             modification,
@@ -714,7 +720,7 @@ where
                         let (skipped_through, receiver) = self.publications.subscribe();
                         published = receiver;
                         let mut frames: Vec<String> =
-                            resync_all(&self.application, &subscriptions, "broadcastLag")
+                            resync_all(self.application.as_ref(), &subscriptions, "broadcastLag")
                                 .await
                                 .iter()
                                 .filter_map(notification)
@@ -776,16 +782,20 @@ where
         let principal = principal.clone();
         tokio::spawn(async move {
             let command = request.command.clone();
-            let outcome = AssertUnwindSafe(run_command(&server.application, &principal, request))
-                .catch_unwind()
-                .await
-                .unwrap_or_else(|_| {
-                    Err(command_refusal(
-                        ProjectionErrorCode::InternalError,
-                        format!("The command \"{command}\" ended without a result."),
-                        &command,
-                    ))
-                });
+            let outcome = AssertUnwindSafe(run_command(
+                server.application.as_ref(),
+                &principal,
+                request,
+            ))
+            .catch_unwind()
+            .await
+            .unwrap_or_else(|_| {
+                Err(command_refusal(
+                    ProjectionErrorCode::InternalError,
+                    format!("The command \"{command}\" ended without a result."),
+                    &command,
+                ))
+            });
             drop(permit);
             let publication = Publication::Ran {
                 origin,
@@ -813,13 +823,15 @@ where
         let events = match &sent.publication {
             Publication::Served { origin: from, .. } if *from == origin => Vec::new(),
             Publication::Served { change, .. } => {
-                publish(&self.application, subscriptions, change).await.1
+                publish(self.application.as_ref(), subscriptions, change)
+                    .await
+                    .1
             }
             Publication::Announced(announced) => {
-                deliver_announcement(&self.application, subscriptions, announced).await
+                deliver_announcement(self.application.as_ref(), subscriptions, announced).await
             }
             Publication::Stored(change) => {
-                deliver_change(&self.application, subscriptions, change).await
+                deliver_change(self.application.as_ref(), subscriptions, change).await
             }
             Publication::Ran {
                 origin: from,
@@ -833,7 +845,8 @@ where
                 return match outcome {
                     Ok(command) => {
                         let (revision, events) =
-                            publish_command(&self.application, subscriptions, command).await;
+                            publish_command(self.application.as_ref(), subscriptions, command)
+                                .await;
                         let response = command_reply::<A>(command, revision)
                             .map_err(|failure| failure.error_object());
                         Self::answer(id, response, &events)
@@ -845,7 +858,7 @@ where
                 outcome: Ok(command),
                 ..
             } => {
-                publish_command(&self.application, subscriptions, command)
+                publish_command(self.application.as_ref(), subscriptions, command)
                     .await
                     .1
             }
@@ -931,10 +944,13 @@ where
                 )),
             )]);
         }
-        if matches!(
-            request.method.as_str(),
-            clerkenwell_session::history::WATCH | clerkenwell_session::history::UNWATCH
-        ) && id.is_none()
+        if id.is_none()
+            && matches!(
+                request.method.as_str(),
+                clerkenwell_session::history::WATCH
+                    | clerkenwell_session::history::UNWATCH
+                    | clerkenwell_session::proposals::WATCH
+            )
         {
             return Received::Answered(Vec::new());
         }
@@ -962,7 +978,7 @@ where
                     ProjectionRequest::Mutate(mutate) => Some(mutate.mutation.clone()),
                     _ => None,
                 };
-                AssertUnwindSafe(serve(&self.application, subscriptions, request))
+                AssertUnwindSafe(serve(self.application.as_ref(), subscriptions, request))
                     .catch_unwind()
                     .await
                     .unwrap_or_else(|_| {

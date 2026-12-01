@@ -238,7 +238,7 @@ pub(crate) const EDIT_TEXT: &str = "clerkenwell.document.editText";
 
 /// Why an edit was not committed: the store refused or failed it, or the
 /// application refused the document it would leave.
-enum EditFailure {
+pub(crate) enum EditFailure {
     Store(StoreError),
     Invalid(Invalid),
 }
@@ -287,6 +287,7 @@ pub(crate) fn contribute(
     authoring: AuthoringStates,
     host: Arc<dyn OperationsHost>,
 ) -> Contribution {
+    let contribution = crate::proposals::contribute(contribution, &authoring, &host);
     let contribution = crate::history::contribute(contribution, &authoring, &host);
     let authoring = Arc::new(authoring);
     let (list_authoring, list_host) = (authoring.clone(), host.clone());

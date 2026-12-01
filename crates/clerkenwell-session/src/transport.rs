@@ -147,6 +147,7 @@ pub enum ProjectionErrorCode {
     InvalidParams,
     NotFound,
     Conflict,
+    ProposalRequired,
     ValidationFailed,
     BaseRevisionInFuture,
     StaleWrite,
@@ -157,7 +158,7 @@ pub enum ProjectionErrorCode {
 }
 
 impl ProjectionErrorCode {
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 17] = [
         Self::UnknownMutation,
         Self::UnsupportedMutation,
         Self::UnknownCommand,
@@ -167,6 +168,7 @@ impl ProjectionErrorCode {
         Self::InvalidParams,
         Self::NotFound,
         Self::Conflict,
+        Self::ProposalRequired,
         Self::ValidationFailed,
         Self::BaseRevisionInFuture,
         Self::StaleWrite,
@@ -186,6 +188,7 @@ impl ProjectionErrorCode {
             Self::UnsupportedProjection => "unsupported_projection",
             Self::InvalidParams => "invalid_params",
             Self::NotFound => "not_found",
+            Self::ProposalRequired => "proposal_required",
             Self::Conflict => "conflict",
             Self::ValidationFailed => "validation_failed",
             Self::BaseRevisionInFuture => "base_revision_in_future",

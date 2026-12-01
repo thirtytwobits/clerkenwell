@@ -181,6 +181,8 @@ pub enum GeneratedCollaborationConflict {
     Explicit,
     Merge,
     LastWriterWins,
+    /// A writer override requiring approval under the field's conflict policy.
+    Propose,
 }
 
 /// How a change one kind of writer makes to a field is judged, in place of

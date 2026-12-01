@@ -733,3 +733,230 @@ async fn history_watch_and_blame_deliver_the_same_accepted_record() {
         );
     }
 }
+
+#[tokio::test]
+async fn a_session_reviewer_observes_and_accepts_a_clapham_agents_proposal() {
+    let server = server();
+    let set = composed(server.clone());
+    let agent = || grant("editor", EVERY_SCOPE).with_claim(ACTOR_KIND, json!("agent"));
+    let read = result(&set, "clerkenwell.document.get", task("task-1")).await;
+    let mut edited = read["document"].clone();
+    edited["title"] = json!("Reviewed");
+    let router = server.router("/events", |_| {
+        Some(Principal::new("reviewer", ActorKind::Human))
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, router).await });
+    let (mut socket, _) = tokio_tungstenite::connect_async(format!("ws://{address}/events"))
+        .await
+        .unwrap();
+    let rpc = |id: u32, method: &str, params: Value| {
+        Message::Text(
+            json!({"jsonrpc":"2.0","id":id,"method":method,"params":params})
+                .to_string()
+                .into(),
+        )
+    };
+    socket
+        .send(rpc(1, "document.proposals.watch", task(PRIVATE_TASK)))
+        .await
+        .unwrap();
+    assert!(next(&mut socket).await["error"].is_object());
+    socket
+        .send(rpc(2, "document.proposals.watch", task("task-1")))
+        .await
+        .unwrap();
+    let subscription = next(&mut socket).await["result"].clone();
+    assert_eq!(subscription["proposals"], json!([]));
+    let edit = json!({"entity":"Task","id":"task-1","operation_id":"direct","etag":read["etag"],"document":edited});
+    assert_eq!(
+        refusal(&set, agent(), "clerkenwell.document.edit", edit)
+            .await
+            .code,
+        "proposal_required"
+    );
+    let draft = json!({"entity":"Task","id":"task-1","draft":{"edited":edited,"base_frontier_base64":read["accepted_frontier_base64"],"intent":"rename"}});
+    let open = call(&set, agent(), "clerkenwell.document.propose", draft.clone())
+        .await
+        .unwrap()
+        .result
+        .unwrap();
+    let snapshot = next(&mut socket).await;
+    assert_eq!(snapshot["method"], "document.proposals.update");
+    assert_eq!(snapshot["params"]["proposals"], json!([open]));
+    let proposal = json!({"entity":"Task","id":"task-1","proposal_id":open["id"]});
+    assert_eq!(
+        refusal(
+            &set,
+            agent(),
+            "clerkenwell.document.accept",
+            proposal.clone()
+        )
+        .await
+        .code,
+        "proposal_self_acceptance"
+    );
+    socket
+        .send(rpc(3, "document.accept", proposal.clone()))
+        .await
+        .unwrap();
+    let accepted = next(&mut socket).await["result"].clone();
+    assert_eq!(accepted["status"]["state"], "accepted");
+    assert_eq!(accepted["status"]["by"]["id"], "reviewer");
+    assert_eq!(
+        next(&mut socket).await["params"]["proposals"],
+        json!([accepted])
+    );
+    assert_eq!(
+        result(&set, "clerkenwell.document.proposal", proposal).await,
+        accepted
+    );
+    let read = result(&set, "clerkenwell.document.get", task("task-1")).await;
+    assert_eq!(read["document"]["title"], "Reviewed");
+    assert_eq!(accepted["status"]["generation"], read["generation"]);
+    socket
+        .send(rpc(
+            4,
+            "document.unwatch",
+            json!({"subscription_id":subscription["subscription_id"]}),
+        ))
+        .await
+        .unwrap();
+    assert!(next(&mut socket).await["result"].is_object());
+    edited["title"] = json!("Direct again");
+    call(&set,agent(),"clerkenwell.document.edit",json!({"entity":"Task","id":"task-1","operation_id":"direct-after","etag":read["etag"],"document":edited})).await.unwrap();
+}
+
+async fn frame_request(
+    tx: &mut futures_channel::mpsc::Sender<String>,
+    rx: &mut futures_channel::mpsc::Receiver<String>,
+    method: &str,
+    params: Value,
+) -> Value {
+    tx.send(json!({"jsonrpc":"2.0","id":1,"method":method,"params":params}).to_string())
+        .await
+        .unwrap();
+    let reply: Value = serde_json::from_str(&rx.next().await.unwrap()).unwrap();
+    assert_eq!(reply["id"], 1, "{reply}");
+    assert!(reply["error"].is_null(), "{reply}");
+    reply["result"].clone()
+}
+
+#[tokio::test]
+async fn session_proposals_can_be_read_rejected_and_withdrawn() {
+    let server = server();
+    let set = composed(server.clone());
+    let read = result(&set, "clerkenwell.document.get", task("task-1")).await;
+    let mut edited = read["document"].clone();
+    edited["title"] = json!("Draft title");
+    let propose = json!({"entity":"Task","id":"task-1","draft":{"edited":edited,"base_frontier_base64":read["accepted_frontier_base64"]}});
+    let (mut tx, incoming) = futures_channel::mpsc::channel(4);
+    let (out, mut rx) = futures_channel::mpsc::channel(4);
+    let driver = tokio::spawn(
+        server
+            .try_serve_frames(
+                incoming.map(Ok::<_, std::convert::Infallible>),
+                out,
+                Principal::new("author", ActorKind::Agent),
+            )
+            .unwrap(),
+    );
+    for decision in ["withdraw", "reject"] {
+        let open = frame_request(&mut tx, &mut rx, "document.propose", propose.clone()).await;
+        let mut input = task("task-1");
+        input["proposal_id"] = open["id"].clone();
+        assert_eq!(
+            frame_request(&mut tx, &mut rx, "document.proposal", input.clone()).await,
+            open
+        );
+        if decision == "withdraw" {
+            assert_eq!(
+                frame_request(&mut tx, &mut rx, "document.withdraw", input).await["status"]
+                    ["state"],
+                "withdrawn"
+            );
+        } else {
+            input["reason"] = json!("Duplicate suggestion");
+            assert_eq!(
+                frame_request(&mut tx, &mut rx, "document.reject", input).await["status"]["reason"],
+                "Duplicate suggestion"
+            );
+        }
+    }
+    assert_eq!(
+        frame_request(&mut tx, &mut rx, "document.proposals", task("task-1"))
+            .await
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    tx.send(json!({"jsonrpc":"2.0","method":"document.propose","params":propose}).to_string())
+        .await
+        .unwrap();
+    let proposals = frame_request(&mut tx, &mut rx, "document.proposals", task("task-1")).await;
+    let open = proposals
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["status"]["state"] == "open")
+        .expect("the notification opened a proposal");
+    let input = json!({"entity":"Task","id":"task-1","proposal_id":open["id"]});
+    tx.send(json!({"jsonrpc":"2.0","method":"document.withdraw","params":input}).to_string())
+        .await
+        .unwrap();
+    assert_eq!(
+        frame_request(&mut tx, &mut rx, "document.proposal", input).await["status"]["state"],
+        "withdrawn"
+    );
+    drop(tx);
+    driver.await.unwrap();
+}
+
+#[tokio::test]
+async fn authoring_presence_ends_on_unsubscribe_and_disconnect() {
+    let server = server();
+    let set = composed(server.clone());
+    let (mut tx, incoming) = futures_channel::mpsc::channel(4);
+    let (out, mut rx) = futures_channel::mpsc::channel(4);
+    let driver = tokio::spawn(
+        server
+            .try_serve_frames(
+                incoming.map(Ok::<_, std::convert::Infallible>),
+                out,
+                Principal::new("subscriber", ActorKind::Human),
+            )
+            .unwrap(),
+    );
+    async fn agent_edit(set: &ComposedSet, title: &str) -> Result<Outcome, Refusal> {
+        let read = result(set, "clerkenwell.document.get", task("task-1")).await;
+        let mut edited = read["document"].clone();
+        edited["title"] = json!(title);
+        call(set, grant("editor",EVERY_SCOPE).with_claim(ACTOR_KIND,json!("agent")), "clerkenwell.document.edit", json!({"entity":"Task","id":"task-1","document":edited,"etag":read["etag"],"operation_id":title})).await
+    }
+    let subscribe = json!({"projection":"tasks.authoringState","params":{"task_id":"task-1"}});
+    for unsubscribe in [true, false] {
+        let sub = frame_request(&mut tx, &mut rx, "projection.subscribe", subscribe.clone()).await;
+        let snapshot: Value = serde_json::from_str(&rx.next().await.unwrap()).unwrap();
+        assert_eq!(snapshot["params"]["kind"], "snapshot");
+        assert_eq!(
+            agent_edit(&set, "Present").await.unwrap_err().code,
+            "proposal_required"
+        );
+        if unsubscribe {
+            let answer = frame_request(
+                &mut tx,
+                &mut rx,
+                "projection.unsubscribe",
+                json!({"subscription_id":sub["subscription_id"]}),
+            )
+            .await;
+            assert_eq!(answer["removed"], true);
+            agent_edit(&set, "Unsubscribed").await.unwrap();
+        }
+    }
+    drop(tx);
+    driver.await.unwrap();
+    agent_edit(&set, "Disconnected").await.unwrap();
+}
