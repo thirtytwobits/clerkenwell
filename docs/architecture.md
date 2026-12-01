@@ -83,7 +83,8 @@ starts the new one atomically. History survives checkpoint compaction and deleti
 Use `CollaborationService::initialise_history` to anchor an existing document at its accepted
 generation. The first subsequent write also anchors a legacy predecessor. Earlier cursors report
 `history_unavailable`. Blame returns the last record to change the requested path and leaves
-attribution unknown at the baseline.
+attribution unknown at the baseline. In a blame path, use an `item` segment for a keyed
+sequence and an `index` segment for a positional list.
 
 A session host grants access to a document's history through `ProjectionHost::history_store`.
 The `document.watch` reply identifies the subscription and starting cursor. Each

@@ -777,6 +777,7 @@ dependencies = [
  "base64 0.23.1",
  "clerkenwell-doc",
  "clerkenwell-events",
+ "clerkenwell-notebook",
  "clerkenwell-schema",
  "clerkenwell-store",
  "hmac",

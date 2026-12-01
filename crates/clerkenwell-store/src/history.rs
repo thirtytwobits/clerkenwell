@@ -2,6 +2,7 @@
 //! Earlier events are immutable, checksummed blocks reachable from that head.
 use super::*;
 use clerkenwell_events::{ChangeCursor, ChangeDelta, ChangeOperation, ChangeSegment};
+use clerkenwell_schema::{GeneratedCollaborationFieldSpec, GeneratedCollaborationStorageKind};
 use schemars::JsonSchema;
 use std::collections::VecDeque;
 use std::num::NonZeroUsize;
@@ -458,6 +459,7 @@ impl CollaborationService {
     }
 
     /// The last known change affecting a path at the selected generation.
+    /// Address keyed sequences by item identity and positional lists by index.
     pub fn blame(
         &self,
         doc: &CollaborationDocumentId,
@@ -522,6 +524,13 @@ impl CollaborationService {
         index: usize,
     ) -> StoreResult<Option<ChangeEvent>> {
         let plan = self.plans.iter().find(|p| p.name == doc.entity);
+        for (offset, segment) in path.iter().enumerate().skip(index) {
+            if matches!(segment, ChangeSegment::Index(_))
+                && keyed_sequence(plan, &path[..offset]).is_some()
+            {
+                return Err(keyed_index(offset));
+            }
+        }
         let list_path = &path[..index];
         let mut list = Value::Null;
         let mut last = None;
@@ -537,6 +546,13 @@ impl CollaborationService {
             for event in page.records {
                 let before = path_value(plan, &list, path, index).cloned();
                 for delta in &event.data.diff {
+                    // Retained history can outlive the plan that produced these item edits.
+                    if matches!(
+                        delta.path.strip_prefix(list_path),
+                        Some([ChangeSegment::Item(_), ..])
+                    ) {
+                        return Err(keyed_index(index));
+                    }
                     if !list_path.starts_with(&delta.path) {
                         continue;
                     }
@@ -633,6 +649,28 @@ fn path_effect(
     }
 }
 
+fn keyed_sequence(
+    plan: Option<&GeneratedCollaborationEntitySpec>,
+    path: &[ChangeSegment],
+) -> Option<&'static GeneratedCollaborationFieldSpec> {
+    plan?.fields.iter().find(|field| {
+        field.storage_kind == GeneratedCollaborationStorageKind::KeyedSequence
+            && field
+                .path
+                .split('.')
+                .eq(path.iter().map(|segment| match segment {
+                    ChangeSegment::Field(name) => name.as_str(),
+                    ChangeSegment::Item(_) | ChangeSegment::Index(_) => "*",
+                }))
+    })
+}
+
+fn keyed_index(offset: usize) -> StoreError {
+    StoreError::invalid_request(format!(
+        "Blame path segment {offset} must name a keyed sequence item by identity."
+    ))
+}
+
 fn path_value<'a>(
     plan: Option<&GeneratedCollaborationEntitySpec>,
     mut value: &'a Value,
@@ -644,17 +682,7 @@ fn path_value<'a>(
             ChangeSegment::Field(key) => value.get(key),
             ChangeSegment::Index(index) => value.get(*index),
             ChangeSegment::Item(id) => {
-                let key = plan
-                    .and_then(|plan| {
-                        plan.fields.iter().find(|field| {
-                            field.path.split('.').eq(path[..from + offset].iter().map(
-                                |s| match s {
-                                    ChangeSegment::Field(name) => name.as_str(),
-                                    _ => "*",
-                                },
-                            ))
-                        })
-                    })
+                let key = keyed_sequence(plan, &path[..from + offset])
                     .and_then(|field| field.identity_path);
                 key.and_then(|key| {
                     value.as_array()?.iter().find(|v| {

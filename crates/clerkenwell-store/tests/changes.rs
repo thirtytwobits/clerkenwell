@@ -609,3 +609,94 @@ fn an_unindexed_journal_remains_readable_across_an_indexed_append() {
         .unwrap();
     assert_eq!(tail.records[0].data.operation_id.as_deref(), Some("third"));
 }
+
+#[test]
+fn blame_addresses_keyed_items_by_identity_and_positional_items_by_index() {
+    use clerkenwell_events::ChangeSegment::{Field, Index, Item};
+    use clerkenwell_notebook::{BOARD_COLLABORATION_SPEC as BOARD, GENERATED_COLLABORATION_SPECS};
+    use clerkenwell_store::{CollaborationDocumentEdit, StoreErrorKind};
+
+    let storage = MemoryStorage::default();
+    let service = CollaborationService::new(
+        storage.clone(),
+        GENERATED_COLLABORATION_SPECS,
+        POLICY,
+        key(),
+        "boards",
+    );
+    let doc = CollaborationDocumentId::new(BOARD.name, "board-1");
+    let card = json!({
+        "card_id": "draft", "text": "Draft", "done": false, "labels": ["open"],
+        "note": {"$mime": "text/markdown", "value": "Draft notes"}
+    });
+    let seed = json!({
+        "board_id": "board-1", "name": "Board",
+        "columns": [
+            {"column_id": "todo", "title": "To do", "cards": [card]},
+            {"column_id": "done", "title": "Done", "cards": []}
+        ]
+    });
+    service.bootstrap(&BOARD, &doc, &seed, accept).unwrap();
+    let initial = service.watch(&doc, None).unwrap().cursor().clone();
+    let mut read = service.read_document(&BOARD, &doc).unwrap().unwrap();
+    read.document["columns"][0]["title"] = json!("Pending");
+    read.document["columns"][0]["cards"][0]["labels"][0] = json!("ready");
+    read.document["columns"].as_array_mut().unwrap().reverse();
+    let edit = service
+        .edit(
+            &BOARD,
+            CollaborationDocumentEdit {
+                document: doc.clone(),
+                edited: read.document,
+                etag: read.summary.etag,
+                actor: writer(),
+                operation_id: "edit-board".into(),
+                intent: None,
+            },
+            accept,
+        )
+        .unwrap();
+
+    for at in [Some(&initial), None] {
+        let column = Field("columns".into());
+        let todo = Item("todo".into());
+        for path in [
+            vec![column.clone(), Index(0), Field("title".into())],
+            vec![
+                column.clone(),
+                todo.clone(),
+                Field("cards".into()),
+                Index(0),
+            ],
+        ] {
+            assert_eq!(
+                service.blame(&doc, &path, at).unwrap_err().kind,
+                StoreErrorKind::InvalidRequest
+            );
+        }
+        for path in [
+            vec![column.clone(), todo.clone(), Field("title".into())],
+            vec![
+                column,
+                todo,
+                Field("cards".into()),
+                Item("draft".into()),
+                Field("labels".into()),
+                Index(0),
+            ],
+        ] {
+            let event = service.blame(&doc, &path, at).unwrap().unwrap();
+            assert_eq!(
+                event.generation,
+                Some(at.map_or(edit.generation, |c| c.generation))
+            );
+        }
+    }
+
+    let archive = CollaborationService::new(storage, &[], POLICY, key(), "boards");
+    let path = [Field("columns".into()), Index(0), Field("title".into())];
+    assert_eq!(
+        archive.blame(&doc, &path, None).unwrap_err().kind,
+        StoreErrorKind::InvalidRequest
+    );
+}
