@@ -50,7 +50,6 @@ variant clerkenwell_schema::GeneratedCollaborationConflict::Explicit
 variant clerkenwell_schema::GeneratedCollaborationConflict::Immutable
 variant clerkenwell_schema::GeneratedCollaborationConflict::LastWriterWins
 variant clerkenwell_schema::GeneratedCollaborationConflict::Merge
-variant clerkenwell_schema::GeneratedCollaborationConflict::Propose
 struct clerkenwell_schema::GeneratedCollaborationEntitySpec
 derive clerkenwell_schema::GeneratedCollaborationEntitySpec: Clone, Copy, Debug, Eq, PartialEq
 field clerkenwell_schema::GeneratedCollaborationEntitySpec::authoring_document: Option<&'static str>
@@ -82,7 +81,7 @@ field clerkenwell_schema::GeneratedCollaborationFieldSpec::required: bool
 field clerkenwell_schema::GeneratedCollaborationFieldSpec::required_in_parent: bool
 field clerkenwell_schema::GeneratedCollaborationFieldSpec::storage_kind: GeneratedCollaborationStorageKind
 field clerkenwell_schema::GeneratedCollaborationFieldSpec::value_schema: Option<&'static str>
-fn clerkenwell_schema::GeneratedCollaborationFieldSpec::writer_conflict(&self, kind: ActorKind) -> Option<GeneratedCollaborationConflict>
+fn clerkenwell_schema::GeneratedCollaborationFieldSpec::writer_conflict(&self, kind: ActorKind) -> Option<GeneratedWriterPolicy>
 field clerkenwell_schema::GeneratedCollaborationFieldSpec::writers: &'static [GeneratedWriterConflict]
 enum clerkenwell_schema::GeneratedCollaborationStorageKind
 derive clerkenwell_schema::GeneratedCollaborationStorageKind: Clone, Copy, Debug, Eq, PartialEq
@@ -155,8 +154,12 @@ trait clerkenwell_schema::GeneratedTransportValue
 fn clerkenwell_schema::GeneratedTransportValue::value(&self) -> serde_json::Result<serde_json::Value>
 struct clerkenwell_schema::GeneratedWriterConflict
 derive clerkenwell_schema::GeneratedWriterConflict: Clone, Copy, Debug, Eq, PartialEq
-field clerkenwell_schema::GeneratedWriterConflict::conflict: GeneratedCollaborationConflict
+field clerkenwell_schema::GeneratedWriterConflict::conflict: GeneratedWriterPolicy
 field clerkenwell_schema::GeneratedWriterConflict::kind: ActorKind
+enum clerkenwell_schema::GeneratedWriterPolicy
+derive clerkenwell_schema::GeneratedWriterPolicy: Clone, Copy, Debug, Eq, PartialEq
+variant clerkenwell_schema::GeneratedWriterPolicy::Conflict(GeneratedCollaborationConflict)
+variant clerkenwell_schema::GeneratedWriterPolicy::Propose
 struct clerkenwell_schema::OtherMembers<Owner, V> { .. }
 impl<Owner, V: Clone> impl Clone for clerkenwell_schema::OtherMembers<Owner, V>
 impl<Owner, V> impl Default for clerkenwell_schema::OtherMembers<Owner, V>

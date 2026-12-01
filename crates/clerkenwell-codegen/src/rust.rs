@@ -217,7 +217,7 @@ pub(crate) fn variant_enum_owner(definition_name: &str, tag: &str) -> String {
 }
 
 /// The `clerkenwell_schema` items the model re-exports.
-const SCHEMA_REEXPORTS: [&str; 28] = [
+const SCHEMA_REEXPORTS: [&str; 29] = [
     "ActorKind",
     "AuthoringPeerBlock",
     "AuthoringState",
@@ -241,6 +241,7 @@ const SCHEMA_REEXPORTS: [&str; 28] = [
     "GeneratedSnapshotMode",
     "GeneratedTransportValue",
     "GeneratedWriterConflict",
+    "GeneratedWriterPolicy",
     "OtherMembers",
     "RecordConstraints",
     "RecordMembers",
@@ -872,6 +873,18 @@ fn collaboration_metadata(definition: &Definition) -> String {
                                     .writers()
                                     .into_iter()
                                     .map(|(kind, conflict)| {
+                                        let policy = match conflict {
+                                            "propose" => {
+                                                Expr::atom("GeneratedWriterPolicy::Propose")
+                                            }
+                                            _ => Expr::Call(
+                                                "GeneratedWriterPolicy::Conflict".into(),
+                                                vec![Expr::atom(format!(
+                                                    "GeneratedCollaborationConflict::{}",
+                                                    pascal_identifier(conflict)
+                                                ))],
+                                            ),
+                                        };
                                         spec(
                                             "GeneratedWriterConflict",
                                             vec![
@@ -882,13 +895,7 @@ fn collaboration_metadata(definition: &Definition) -> String {
                                                         pascal_identifier(kind)
                                                     )),
                                                 ),
-                                                (
-                                                    "conflict",
-                                                    Expr::atom(format!(
-                                                        "GeneratedCollaborationConflict::{}",
-                                                        pascal_identifier(conflict)
-                                                    )),
-                                                ),
+                                                ("conflict", policy),
                                             ],
                                         )
                                     })

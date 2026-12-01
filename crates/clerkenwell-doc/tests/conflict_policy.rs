@@ -9,7 +9,7 @@ use clerkenwell_doc::{conflicting_field_paths, creation_conflicting_field_paths}
 use clerkenwell_notebook::{
     ActorKind, GeneratedCollaborationConflict, GeneratedCollaborationEntitySpec,
     GeneratedCollaborationFieldSpec, GeneratedCollaborationStorageKind,
-    GeneratedCollaborationValueCodec, GENERATED_COLLABORATION_SPECS,
+    GeneratedCollaborationValueCodec, GeneratedWriterPolicy, GENERATED_COLLABORATION_SPECS,
 };
 use serde_json::{json, Value};
 use support::*;
@@ -81,6 +81,41 @@ const KINDS: [ActorKind; 4] = [
 ];
 
 #[test]
+fn proposal_approval_preserves_each_field_conflict_policy() {
+    use clerkenwell_notebook::GeneratedWriterConflict;
+    use GeneratedCollaborationConflict as Conflict;
+    for conflict in [
+        Conflict::Immutable,
+        Conflict::Explicit,
+        Conflict::Merge,
+        Conflict::LastWriterWins,
+    ] {
+        let field = GeneratedCollaborationFieldSpec {
+            conflict,
+            writers: &[
+                GeneratedWriterConflict {
+                    kind: ActorKind::Agent,
+                    conflict: GeneratedWriterPolicy::Propose,
+                },
+                GeneratedWriterConflict {
+                    kind: ActorKind::Service,
+                    conflict: GeneratedWriterPolicy::Conflict(Conflict::Immutable),
+                },
+            ],
+            ..NOTE.fields[0]
+        };
+        assert_eq!(
+            field.writer_conflict(ActorKind::Agent),
+            Some(GeneratedWriterPolicy::Propose)
+        );
+        assert_eq!(field.conflict_for(ActorKind::Agent), conflict);
+        assert_eq!(field.writer_conflict(ActorKind::Human), None);
+        assert_eq!(field.conflict_for(ActorKind::Human), conflict);
+        assert_eq!(field.conflict_for(ActorKind::Service), Conflict::Immutable);
+    }
+}
+
+#[test]
 fn every_plan_judges_each_kind_of_writer_by_the_policy_declared_for_it() {
     let mut judged = Vec::new();
     let mut overridden = false;
@@ -101,9 +136,12 @@ fn every_plan_judges_each_kind_of_writer_by_the_policy_declared_for_it() {
                 conflicting_field_paths(plan, &base, &client, current, kind)
                     .contains(&path.to_string())
             };
+            if field.writer_conflict(kind) == Some(GeneratedWriterPolicy::Propose) {
+                assert!(reported(&base), "{}.{path} requires approval", plan.name);
+                continue;
+            }
             match conflict {
-                GeneratedCollaborationConflict::Propose
-                | GeneratedCollaborationConflict::Immutable => {
+                GeneratedCollaborationConflict::Immutable => {
                     assert!(reported(&base), "{}.{path} may not change", plan.name);
                 }
                 GeneratedCollaborationConflict::Explicit => {
@@ -160,8 +198,17 @@ fn creating_a_document_sets_fields_only_as_their_creators_kind_may() {
                 .fields
                 .iter()
                 .filter(|field| {
-                    field.writer_conflict(kind) == Some(GeneratedCollaborationConflict::Immutable)
-                        && created.pointer(&pointer(field.path)).is_some()
+                    matches!(
+                        field.writer_conflict(kind),
+                        Some(
+                            GeneratedWriterPolicy::Propose
+                                | GeneratedWriterPolicy::Conflict(
+                                    GeneratedCollaborationConflict::Immutable
+                                )
+                        )
+                    ) && created
+                        .pointer(&pointer(field.path))
+                        .is_some_and(|value| !value.is_null())
                 })
                 .map(|field| field.path.to_string())
                 .collect();

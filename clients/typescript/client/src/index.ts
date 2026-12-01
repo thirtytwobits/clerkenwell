@@ -60,6 +60,7 @@ export type {
   CollaborationStorageKind,
   CollaborationValueCodec,
   CollaborationWriterKind,
+  CollaborationWriterPolicy,
   ProjectionCompositionPlan,
   ProjectionCompositionPlans
 } from "./plans.js";

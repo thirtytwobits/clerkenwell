@@ -10,6 +10,7 @@ import test from "node:test";
 import {
   conflictingFieldPaths,
   creationConflictingFieldPaths,
+  type CollaborationFieldPlan,
   type CollaborationWriterKind
 } from "@clerkenwell/client";
 
@@ -131,7 +132,11 @@ test("a writer's propose override requires review for a changed field", () => {
   };
   const base = sample("Note");
   const edit = withNote({ title: "Needs review" });
+  // @ts-expect-error A proposal requirement belongs to the writer override.
+  plan.fields.title.writers.agent satisfies CollaborationFieldPlan["conflict"];
   assert.deepEqual(conflictingFieldPaths(plan, base, edit, base, "agent"), ["title"]);
   assert.deepEqual(conflictingFieldPaths(plan, base, base, edit, "agent"), []);
   assert.deepEqual(conflictingFieldPaths(plan, base, edit, base, "human"), []);
+  assert.ok(creationConflictingFieldPaths(plan, edit, "agent").includes("title"));
+  assert.deepEqual(creationConflictingFieldPaths(plan, edit, "human"), []);
 });
