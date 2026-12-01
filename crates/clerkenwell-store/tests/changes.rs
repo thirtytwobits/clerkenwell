@@ -808,3 +808,53 @@ fn reset_preserves_a_readable_history_when_the_tombstone_write_fails() {
     assert_eq!(page.through.incarnation, cursor.incarnation);
     assert_eq!(*notifications.lock().unwrap(), page.records);
 }
+
+#[test]
+fn inspection_and_reindex_count_a_corrupt_tombstone_alongside_live_documents() {
+    use clerkenwell_store::CollaborationStoragePort;
+
+    let storage = MemoryStorage::default();
+    let service = CollaborationService::new(storage.clone(), PLANS, POLICY, key(), "notes");
+    for id in ["live", "deleted", "damaged"] {
+        let mut document = seed();
+        document["note_id"] = json!(id);
+        service
+            .bootstrap(&NOTE_PLAN, &note(id), &document, accept)
+            .unwrap();
+    }
+    service.delete(&operator(), &note("deleted")).unwrap();
+    let damaged = note("damaged");
+    service.delete(&operator(), &damaged).unwrap();
+    let source = storage.source(&damaged);
+    let stored = storage.read(&source).unwrap().unwrap();
+    let mut tombstone: Value = serde_json::from_slice(&stored.bytes).unwrap();
+    tombstone["deleted_history"]["event"]["data"]["sequence"] = json!(0);
+    let bytes = serde_json::to_vec(&tombstone).unwrap();
+    storage
+        .compare_and_swap(&damaged, Some(&stored.version), &bytes)
+        .unwrap()
+        .unwrap();
+
+    let (entries, truncated) = service.inspect(None, None, None).unwrap();
+    assert!(!truncated);
+    assert_eq!(entries.len(), 2);
+    assert!(entries
+        .iter()
+        .any(|entry| entry.valid && entry.resource_id == "live"));
+    assert!(entries
+        .iter()
+        .any(|entry| !entry.valid && entry.failure_code.is_some()));
+    let (specific, _) = service
+        .inspect(Some("Note"), Some("damaged"), None)
+        .unwrap();
+    assert_eq!(specific.len(), 1);
+    assert_eq!(specific[0].resource_id, damaged.resource_id);
+    assert!(!specific[0].valid);
+    assert!(service
+        .inspect(Some("Note"), Some("deleted"), None)
+        .unwrap()
+        .0
+        .is_empty());
+    assert_eq!(service.reindex(&operator()).unwrap().0, entries.len());
+    assert_eq!(storage.read(&source).unwrap().unwrap().bytes, bytes);
+}

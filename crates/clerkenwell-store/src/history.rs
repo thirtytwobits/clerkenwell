@@ -123,6 +123,11 @@ impl CollaborationService {
         Ok(Some(node))
     }
 
+    /// Inspection and recovery keep damaged tombstones available as stored evidence.
+    pub(super) fn has_valid_tombstone(&self, source: &str, bytes: &[u8]) -> bool {
+        matches!(self.deleted_head(source, bytes), Ok(Some(_)))
+    }
+
     fn journal_head(&self, doc: &CollaborationDocumentId) -> StoreResult<HistoryNode> {
         let source = self.storage.source(doc);
         let stored = self

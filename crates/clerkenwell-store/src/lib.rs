@@ -2113,7 +2113,7 @@ impl CollaborationService {
     ) -> StoreResult<Option<CollaborationVersion>> {
         let source = self.storage.source(document);
         while let Some(stored) = self.storage.read(&source)? {
-            if matches!(self.deleted_head(&source, &stored.bytes), Ok(Some(_))) {
+            if self.has_valid_tombstone(&source, &stored.bytes) {
                 return Ok(None);
             }
             let (prior, removed) = self.deletion_predecessor(document, &stored.bytes);
@@ -2247,7 +2247,7 @@ impl CollaborationService {
                     .storage
                     .source(&CollaborationDocumentId::new(&entity_name, resource_id));
                 if let Some(stored) = self.storage.read(&source)? {
-                    if self.deleted_head(&source, &stored.bytes)?.is_some() {
+                    if self.has_valid_tombstone(&source, &stored.bytes) {
                         continue;
                     }
                     inspections.push(self.inspect_stored(
@@ -2274,7 +2274,7 @@ impl CollaborationService {
         let mut inspections = Vec::new();
         for (entity_name, source) in sources {
             if let Some(stored) = self.storage.read(&source)? {
-                if self.deleted_head(&source, &stored.bytes)?.is_some() {
+                if self.has_valid_tombstone(&source, &stored.bytes) {
                     continue;
                 }
                 if inspections.len() == limit {
@@ -2334,16 +2334,13 @@ impl CollaborationService {
     pub fn verify(&self, document: &CollaborationDocumentId) -> CollaborationDocumentInspection {
         let source = self.storage.source(document);
         match self.storage.read(&source) {
-            Ok(Some(stored))
-                if !matches!(self.deleted_head(&source, &stored.bytes), Ok(Some(_))) =>
-            {
-                self.inspect_stored(
+            Ok(Some(stored)) if !self.has_valid_tombstone(&source, &stored.bytes) => self
+                .inspect_stored(
                     &document.entity,
                     Some(&document.resource_id),
                     &source,
                     &stored.bytes,
-                )
-            }
+                ),
             Ok(_) | Err(_) => CollaborationDocumentInspection {
                 entity: document.entity.clone(),
                 resource_id: document.resource_id.clone(),
@@ -2372,7 +2369,7 @@ impl CollaborationService {
             .storage
             .read(&source)?
             .ok_or_else(|| missing_state(document))?;
-        if matches!(self.deleted_head(&source, &stored.bytes), Ok(Some(_))) {
+        if self.has_valid_tombstone(&source, &stored.bytes) {
             return Err(missing_state(document));
         }
         Ok(stored)
