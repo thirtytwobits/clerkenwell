@@ -452,3 +452,160 @@ fn deletion_closes_readable_history_when_the_checkpoint_is_unreadable() {
     )];
     assert!(service.blame(&doc, &never, None).unwrap().is_none());
 }
+
+#[test]
+fn corrupt_tombstones_remain_visible_and_recoverable() {
+    use clerkenwell_store::CollaborationStoragePort;
+    use std::num::NonZeroUsize;
+
+    let storage = MemoryStorage::default();
+    let service = CollaborationService::new(storage.clone(), PLANS, POLICY, key(), "notes");
+    let doc = note("note-1");
+    bootstrap(&service);
+    service.delete(&operator(), &doc).unwrap();
+    let stored = storage.read(&storage.source(&doc)).unwrap().unwrap();
+    let tombstone: Value = serde_json::from_slice(&stored.bytes).unwrap();
+    let mut version = Some(stored.version);
+    for (path, property, replacement) in [
+        ("", "envelope_version", Some(json!(0))),
+        (
+            "/deleted_history/event",
+            "type",
+            Some(json!(ChangeKind::Committed)),
+        ),
+        ("/deleted_history/event", "generation", None),
+        ("/deleted_history/event/data", "incarnation", None),
+        ("/deleted_history/event/data", "sequence", None),
+        ("/deleted_history/event/data", "sequence", Some(json!(0))),
+        (
+            "/deleted_history/event/data",
+            "resource_id",
+            Some(json!("other")),
+        ),
+    ] {
+        let mut damaged = tombstone.clone();
+        let object = damaged.pointer_mut(path).unwrap().as_object_mut().unwrap();
+        if let Some(value) = replacement {
+            object.insert(property.to_owned(), value);
+        } else {
+            object.remove(property);
+        }
+        let bytes = serde_json::to_vec(&damaged).unwrap();
+        storage
+            .compare_and_swap(&doc, version.take().as_deref(), &bytes)
+            .unwrap()
+            .unwrap();
+
+        assert!(service.summary(&doc).is_err(), "{property}");
+        assert!(
+            service.read_document(&NOTE_PLAN, &doc).is_err(),
+            "{property}"
+        );
+        assert!(
+            service
+                .history(&doc, None, None, NonZeroUsize::MIN)
+                .is_err(),
+            "{property}"
+        );
+        assert_eq!(
+            service.export_for_recovery(&operator(), &doc).unwrap(),
+            bytes
+        );
+        service
+            .quarantine(&operator(), &doc, "damaged tombstone")
+            .unwrap();
+        assert_eq!(storage.evidence().last(), Some(&bytes));
+        service.reset(&operator(), &doc).unwrap();
+        assert!(storage.read(&storage.source(&doc)).unwrap().is_none());
+    }
+}
+
+#[test]
+fn resetting_unreadable_bytes_announces_one_deletion_without_a_cursor() {
+    use clerkenwell_store::CollaborationStoragePort;
+    let storage = MemoryStorage::default();
+    let service = CollaborationService::new(storage.clone(), PLANS, POLICY, key(), "notes");
+    let doc = note("note-1");
+    bootstrap(&service);
+    let source = storage.source(&doc);
+    let stored = storage.read(&source).unwrap().unwrap();
+    storage
+        .compare_and_swap(&doc, Some(&stored.version), b"damaged")
+        .unwrap()
+        .unwrap();
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let log = heard.clone();
+    service.changes().listen(move |event| {
+        assert!(storage.read(&source).unwrap().is_none());
+        log.lock().unwrap().push(event.clone());
+    });
+    service.reset(&operator(), &doc).unwrap();
+    service.reset(&operator(), &doc).unwrap();
+    let heard = heard.lock().unwrap();
+    assert_eq!(heard.len(), 1);
+    let event = &heard[0];
+    assert_eq!(event.kind, ChangeKind::Deleted);
+    assert_eq!(event.data.resource_id, doc.resource_id);
+    assert_eq!(event.actorid, operator().id);
+    assert!(event.cursor().is_none());
+    assert!(event.generation.is_none());
+}
+
+#[test]
+fn an_unindexed_journal_remains_readable_across_an_indexed_append() {
+    use clerkenwell_store::CollaborationStoragePort;
+    use sha2::{Digest, Sha256};
+    use std::num::NonZeroUsize;
+    let storage = MemoryStorage::default();
+    let service = CollaborationService::new(storage.clone(), PLANS, POLICY, key(), "notes");
+    let doc = note("note-1");
+    bootstrap(&service);
+    edit(&service, "first", "First");
+    edit(&service, "second", "Second");
+    let expected = service
+        .history(&doc, None, None, NonZeroUsize::MAX)
+        .unwrap();
+    let stored = storage.read(&storage.source(&doc)).unwrap().unwrap();
+    let mut envelope: Value = serde_json::from_slice(&stored.bytes).unwrap();
+    let mut previous: Option<[u8; 32]> = None;
+    for event in &expected.records {
+        let node = json!({"event":event,"previous":previous});
+        if event.cursor().as_ref() == Some(&expected.through) {
+            envelope["history"] = node;
+            break;
+        }
+        let bytes = serde_json::to_vec(&node).unwrap();
+        let digest = Sha256::digest(&bytes).into();
+        storage.stage_history(&doc, digest, &bytes).unwrap();
+        previous = Some(digest);
+    }
+    storage
+        .compare_and_swap(
+            &doc,
+            Some(&stored.version),
+            &serde_json::to_vec(&envelope).unwrap(),
+        )
+        .unwrap()
+        .unwrap();
+    let writes = storage.writes();
+    assert_eq!(
+        service
+            .history(&doc, None, None, NonZeroUsize::MAX)
+            .unwrap()
+            .records,
+        expected.records
+    );
+    assert_eq!(storage.writes(), writes);
+    edit(&service, "third", "Third");
+    assert_eq!(
+        service
+            .history(&doc, None, Some(&expected.through), NonZeroUsize::MAX)
+            .unwrap()
+            .records,
+        expected.records
+    );
+    let tail = service
+        .history(&doc, Some(&expected.through), None, NonZeroUsize::MIN)
+        .unwrap();
+    assert_eq!(tail.records[0].data.operation_id.as_deref(), Some("third"));
+}

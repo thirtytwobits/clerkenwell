@@ -938,7 +938,10 @@ where
         {
             return Received::Answered(Vec::new());
         }
-        if let Some(result) = watches.request(&self.application, principal, &request) {
+        if let Some(result) = watches
+            .request(&self.application, principal, &request)
+            .await
+        {
             return Received::Answered(Self::answer(id, result, &[]));
         }
         let request_method = request.method.clone();

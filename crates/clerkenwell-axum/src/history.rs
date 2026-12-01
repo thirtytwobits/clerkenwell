@@ -15,7 +15,7 @@ pub(super) struct Watches {
 }
 
 impl Watches {
-    pub(super) fn request<A: ProjectionHost>(
+    pub(super) async fn request<A: ProjectionHost>(
         &mut self,
         host: &A,
         principal: &Principal,
@@ -26,64 +26,7 @@ impl Watches {
         }
         let params = request.params.clone().unwrap_or(Value::Null);
         let result = match request.method.as_str() {
-            history::WATCH => serde_json::from_value::<WatchRequest>(params)
-                .map_err(invalid)
-                .and_then(|input| {
-                    let service = host.history_store(principal, &input).ok_or_else(|| {
-                        RpcFailure::new(
-                            ProjectionErrorCode::NotFound,
-                            "Document history is unavailable.",
-                            None,
-                        )
-                        .error_object()
-                    })?;
-                    let doc = CollaborationDocumentId::new(input.entity, input.id);
-                    let watch = service.watch(&doc, input.after.as_ref()).map_err(|e| {
-                        let mut refusal = ProjectionRefusal::from(e);
-                        refusal.details = refusal
-                            .details
-                            .map(|details| serde_json::json!({"history":details}));
-                        RpcFailure::refused(refusal).error_object()
-                    })?;
-                    self.next_id += 1;
-                    let id = self.next_id;
-                    let accepted = WatchAccepted {
-                        subscription_id: id,
-                        cursor: watch.cursor().clone(),
-                    };
-                    let updates = stream::unfold(Some(watch), move |state| async move {
-                        let mut watch = state?;
-                        let (update, next) = match watch.next().await {
-                            Ok(Some(event)) => (
-                                WatchUpdate::Record {
-                                    subscription_id: id,
-                                    event: Box::new(event),
-                                },
-                                Some(watch),
-                            ),
-                            Ok(None) => (
-                                WatchUpdate::End {
-                                    subscription_id: id,
-                                },
-                                None,
-                            ),
-                            Err(e) => (
-                                WatchUpdate::Error {
-                                    subscription_id: id,
-                                    message: e.message,
-                                    details: e.data,
-                                },
-                                None,
-                            ),
-                        };
-                        Some(((id, update), next))
-                    });
-                    let (abort, registration) = AbortHandle::new_pair();
-                    self.streams
-                        .push(Abortable::new(updates, registration).boxed());
-                    self.active.insert(id, abort);
-                    Ok(serde_json::json!(accepted))
-                }),
+            history::WATCH => self.start(host, principal, params).await,
             history::UNWATCH => serde_json::from_value::<WatchSubscription>(params)
                 .map_err(invalid)
                 .and_then(|s| {
@@ -96,6 +39,72 @@ impl Watches {
             _ => return None,
         };
         Some(result)
+    }
+
+    async fn start<A: ProjectionHost>(
+        &mut self,
+        host: &A,
+        principal: &Principal,
+        params: Value,
+    ) -> Result<Value, ErrorObject> {
+        let input: WatchRequest = serde_json::from_value(params).map_err(invalid)?;
+        let service = host.history_store(principal, &input).ok_or_else(|| {
+            RpcFailure::new(
+                ProjectionErrorCode::NotFound,
+                "Document history is unavailable.",
+                None,
+            )
+            .error_object()
+        })?;
+        let doc = CollaborationDocumentId::new(input.entity, input.id);
+        let watch = tokio::task::spawn_blocking(move || service.watch(&doc, input.after.as_ref()))
+            .await
+            .map_err(|e| ErrorObject::framing(-32603, e.to_string()))?
+            .map_err(|e| {
+                let mut refusal = ProjectionRefusal::from(e);
+                refusal.details = refusal
+                    .details
+                    .map(|details| serde_json::json!({"history":details}));
+                RpcFailure::refused(refusal).error_object()
+            })?;
+        self.next_id += 1;
+        let id = self.next_id;
+        let accepted = WatchAccepted {
+            subscription_id: id,
+            cursor: watch.cursor().clone(),
+        };
+        let updates = stream::unfold(Some(watch), move |state| async move {
+            let mut watch = state?;
+            let (update, next) = match watch.next().await {
+                Ok(Some(event)) => (
+                    WatchUpdate::Record {
+                        subscription_id: id,
+                        event: Box::new(event),
+                    },
+                    Some(watch),
+                ),
+                Ok(None) => (
+                    WatchUpdate::End {
+                        subscription_id: id,
+                    },
+                    None,
+                ),
+                Err(e) => (
+                    WatchUpdate::Error {
+                        subscription_id: id,
+                        message: e.message,
+                        details: e.data,
+                    },
+                    None,
+                ),
+            };
+            Some(((id, update), next))
+        });
+        let (abort, registration) = AbortHandle::new_pair();
+        self.streams
+            .push(Abortable::new(updates, registration).boxed());
+        self.active.insert(id, abort);
+        Ok(serde_json::json!(accepted))
     }
 
     pub(super) async fn next(&mut self) -> String {

@@ -1333,3 +1333,115 @@ fn an_import_reply_carries_only_the_operations_the_importer_lacks() {
         );
     }
 }
+
+#[test]
+fn shifting_a_positional_list_attributes_changes_to_the_selected_descendant() {
+    use clerkenwell_events::ChangeSegment::{Field, Index};
+    static ATTACHMENTS: GeneratedCollaborationEntitySpec = plan(
+        "Note",
+        "note_id",
+        "note",
+        &[
+            naming("note_id", "note", "note_id"),
+            GeneratedCollaborationFieldSpec {
+                codec: GeneratedCollaborationValueCodec::StructuredJson,
+                ..field(
+                    "attachments",
+                    GeneratedCollaborationStorageKind::StructuredList,
+                    Some("attachments"),
+                    None,
+                    Merge,
+                )
+            },
+            field("etag", DerivedRevision, None, None, Immutable),
+        ],
+    );
+    static ATTACHMENT_PLANS: &[GeneratedCollaborationEntitySpec] = &[ATTACHMENTS];
+    let service = CollaborationService::new(
+        MemoryStorage::default(),
+        ATTACHMENT_PLANS,
+        POLICY,
+        test_key(),
+        "notes",
+    );
+    let doc = CollaborationDocumentId::new("Note", "test");
+    let seed = json!({"note_id":"test", "etag":"", "attachments":[
+        {"name":"first","meta":{"same":"stable","changed":"before","removed":null}},
+        {"name":"second","meta":{"same":"stable","changed":"after","added":null}}
+    ]});
+    service
+        .bootstrap(&ATTACHMENTS, &doc, &seed, accept)
+        .unwrap();
+    let initial = service.watch(&doc, None).unwrap().cursor().clone();
+    let mut read = service.read_document(&ATTACHMENTS, &doc).unwrap().unwrap();
+    read.document["attachments"]
+        .as_array_mut()
+        .unwrap()
+        .remove(0);
+    let shift = service
+        .edit(
+            &ATTACHMENTS,
+            CollaborationDocumentEdit {
+                document: doc.clone(),
+                edited: read.document,
+                etag: read.summary.etag,
+                actor: operator(),
+                operation_id: "shift".into(),
+                intent: None,
+            },
+            accept,
+        )
+        .unwrap();
+    for (field, before, after) in [
+        ("absent", None, None),
+        ("same", Some(initial.generation), Some(initial.generation)),
+        ("changed", Some(initial.generation), Some(shift.generation)),
+        ("added", None, Some(shift.generation)),
+        ("removed", Some(initial.generation), Some(shift.generation)),
+    ] {
+        let path = [
+            Field("attachments".into()),
+            Index(0),
+            Field("meta".into()),
+            Field(field.into()),
+        ];
+        for (at, expected) in [(Some(&initial), before), (None, after)] {
+            assert_eq!(
+                service
+                    .blame(&doc, &path, at)
+                    .unwrap()
+                    .and_then(|e| e.generation),
+                expected,
+                "{field}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_resumed_watch_reads_a_long_backlog_in_bounded_batches() {
+    let storage = MemoryStorage::default();
+    let (writer, doc, ..) = initialise(&storage);
+    let reader = open_service(&storage);
+    let initial = reader.watch(&doc, None).unwrap().cursor().clone();
+    let backlog = 512;
+    for _ in 0..backlog {
+        writer.repair(&operator(), &doc, "checkpoint").unwrap();
+    }
+    let start = storage.block_reads();
+    let mut watch = reader.watch(&doc, Some(&initial)).unwrap();
+    for offset in 1..=backlog {
+        let next = watch.next().await.unwrap().unwrap();
+        assert_eq!(next.generation, Some(initial.generation + offset));
+        if offset == 1 {
+            assert!(
+                storage.block_reads() - start < 128,
+                "the first delivery scanned the backlog"
+            );
+        }
+    }
+    assert!(
+        storage.block_reads() - start < 2 * backlog as usize,
+        "catch-up repeatedly scanned outstanding records"
+    );
+}

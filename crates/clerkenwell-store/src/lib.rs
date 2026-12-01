@@ -845,14 +845,14 @@ impl CollaborationService {
         document: &CollaborationDocumentId,
         incarnation: &str,
         actor: &Principal,
-        generation: u64,
+        generation: Option<u64>,
     ) -> ChangeEvent {
         let mut event = ChangeEvent::new(
             Uuid::new_v4().to_string(),
             self.source.as_ref(),
             kind,
             format!("{:.3}", jiff::Timestamp::now()),
-            Some(generation),
+            generation,
             actor,
             ChangeData {
                 entity: document.entity.clone(),
@@ -881,7 +881,7 @@ impl CollaborationService {
             doc,
             &envelope.incarnation,
             &self.system(),
-            envelope.generation,
+            Some(envelope.generation),
         );
         event.data.etag_after = Some(envelope.etag());
         if let Some(plan) = self
@@ -942,7 +942,7 @@ impl CollaborationService {
             doc,
             &head.data.incarnation,
             actor,
-            generation,
+            Some(generation),
         );
         event.data.etag_before = head.data.etag_after.clone();
         event.data.frontier_before = head.data.frontier_after.clone();
@@ -1083,7 +1083,7 @@ impl CollaborationService {
             held.restamp(stamp);
             return Ok(Some(held));
         }
-        if history::deleted_head(&stored.bytes)?.is_some() {
+        if self.deleted_head(source, &stored.bytes)?.is_some() {
             self.residency.forget(source);
             return Ok(None);
         }
@@ -1230,8 +1230,9 @@ impl CollaborationService {
             closed = Some(terminal.event.clone());
             prior = Some(terminal);
         } else if current.is_none() {
-            if let Some(stored) = self.storage.read(&self.storage.source(&document))? {
-                let Some(tail) = history::deleted_head(&stored.bytes)? else {
+            let source = self.storage.source(&document);
+            if let Some(stored) = self.storage.read(&source)? {
+                let Some(tail) = self.deleted_head(&source, &stored.bytes)? else {
                     return Ok(CollaborationCommitOutcome::Stale);
                 };
                 if commit.incarnation.is_some() {
@@ -1250,7 +1251,7 @@ impl CollaborationService {
             &document,
             &envelope.incarnation,
             &commit.actor,
-            envelope.generation,
+            Some(envelope.generation),
         );
         event.intent = commit.intent;
         event.data.operation_id = Some(operation_id);
@@ -2090,7 +2091,7 @@ impl CollaborationService {
     ) -> StoreResult<Option<CollaborationVersion>> {
         let source = self.storage.source(document);
         while let Some(stored) = self.storage.read(&source)? {
-            if history::deleted_head(&stored.bytes)?.is_some() {
+            if matches!(self.deleted_head(&source, &stored.bytes), Ok(Some(_))) {
                 return Ok(None);
             }
             let (prior, removed) = match parse_envelope(Some(document), &source, &stored.bytes) {
@@ -2107,7 +2108,7 @@ impl CollaborationService {
                             document,
                             &envelope.incarnation,
                             &self.system(),
-                            envelope.generation,
+                            Some(envelope.generation),
                         );
                         anchor.data.etag_after = Some(envelope.etag());
                         self.append_node(document, None, anchor)?
@@ -2126,6 +2127,9 @@ impl CollaborationService {
                         Err(_) => {
                             // No readable history identifies the predecessor of this recovery.
                             if self.remove(document, &stored.version)? {
+                                let deleted =
+                                    self.event(ChangeKind::Deleted, document, "", actor, None);
+                                self.publish_change(&deleted);
                                 return Ok(None);
                             }
                             continue;
@@ -2174,7 +2178,7 @@ impl CollaborationService {
                     .storage
                     .source(&CollaborationDocumentId::new(&entity_name, resource_id));
                 if let Some(stored) = self.storage.read(&source)? {
-                    if history::deleted_head(&stored.bytes)?.is_some() {
+                    if self.deleted_head(&source, &stored.bytes)?.is_some() {
                         continue;
                     }
                     inspections.push(self.inspect_stored(
@@ -2201,7 +2205,7 @@ impl CollaborationService {
         let mut inspections = Vec::new();
         for (entity_name, source) in sources {
             if let Some(stored) = self.storage.read(&source)? {
-                if history::deleted_head(&stored.bytes)?.is_some() {
+                if self.deleted_head(&source, &stored.bytes)?.is_some() {
                     continue;
                 }
                 if inspections.len() == limit {
@@ -2260,7 +2264,9 @@ impl CollaborationService {
     pub fn verify(&self, document: &CollaborationDocumentId) -> CollaborationDocumentInspection {
         let source = self.storage.source(document);
         match self.storage.read(&source) {
-            Ok(Some(stored)) if !matches!(history::deleted_head(&stored.bytes), Ok(Some(_))) => {
+            Ok(Some(stored))
+                if !matches!(self.deleted_head(&source, &stored.bytes), Ok(Some(_))) =>
+            {
                 self.inspect_stored(
                     &document.entity,
                     Some(&document.resource_id),
@@ -2291,11 +2297,12 @@ impl CollaborationService {
 
     /// `document`'s stored bytes, which need not be a readable envelope.
     fn stored(&self, document: &CollaborationDocumentId) -> StoreResult<StoredEnvelope> {
+        let source = self.storage.source(document);
         let stored = self
             .storage
-            .read(&self.storage.source(document))?
+            .read(&source)?
             .ok_or_else(|| missing_state(document))?;
-        if history::deleted_head(&stored.bytes)?.is_some() {
+        if matches!(self.deleted_head(&source, &stored.bytes), Ok(Some(_))) {
             return Err(missing_state(document));
         }
         Ok(stored)
@@ -2379,7 +2386,7 @@ impl CollaborationService {
             document,
             &envelope.incarnation,
             actor,
-            envelope.generation,
+            Some(envelope.generation),
         );
         event.data.etag_before = Some(etag_before);
         event.data.etag_after = Some(envelope.etag());

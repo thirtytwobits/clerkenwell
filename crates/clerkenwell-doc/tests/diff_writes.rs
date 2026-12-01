@@ -203,3 +203,30 @@ fn keyed_moves_and_edits_replay_by_item_identity() {
     }
     assert_eq!(replayed, after);
 }
+
+#[test]
+fn editing_one_field_in_a_large_keyed_sequence_emits_one_identity_edit() {
+    use clerkenwell_events::{ChangeDelta, ChangeOperation, ChangeSegment::*};
+
+    let mut before = board();
+    let columns = (0..10_000)
+        .map(|i| column(&i.to_string(), "Untouched", vec![]))
+        .collect();
+    before["columns"] = Value::Array(columns);
+    let mut after = before.clone();
+    after["columns"][9_999]["title"] = json!("Edited");
+
+    assert_eq!(
+        clerkenwell_doc::document_changes(BOARD, Some(&before), Some(&after)).unwrap(),
+        [ChangeDelta {
+            path: vec![
+                Field("columns".into()),
+                Item("9999".into()),
+                Field("title".into())
+            ],
+            operation: ChangeOperation::Set {
+                value: json!("Edited")
+            },
+        }]
+    );
+}

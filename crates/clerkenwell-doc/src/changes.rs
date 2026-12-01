@@ -159,8 +159,13 @@ fn keyed(
     order.retain(|id| kept.contains(*id));
     for (index, (id, value)) in next.iter().zip(after).enumerate() {
         path.push(Segment::Item((*id).to_owned()));
-        if let Some(pos) = order.iter().position(|old| old == id) {
-            if pos != index {
+        if let Some(old) = previous.get(id) {
+            if order[index] != *id {
+                let pos = index
+                    + order[index..]
+                        .iter()
+                        .position(|item| item == id)
+                        .expect("a retained identity remains in the unordered suffix");
                 order.remove(pos);
                 order.insert(index, id);
                 out.push(ChangeDelta {
@@ -168,7 +173,7 @@ fn keyed(
                     operation: Op::MoveItem { index },
                 });
             }
-            visit(plan, path, previous.get(id).copied(), Some(value), out)?;
+            visit(plan, path, Some(old), Some(value), out)?;
         } else {
             order.insert(index, id);
             out.push(ChangeDelta {

@@ -8,7 +8,7 @@ use crate::{
 use clapham::{Call, Contribution, Effect, Refusal};
 use clerkenwell_events::{ChangeCursor, ChangeEvent, ChangeSegment};
 use clerkenwell_session::AuthoringStates;
-use clerkenwell_store::ChangePage;
+use clerkenwell_store::{ChangePage, StoreError, StoreResult};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::{num::NonZeroUsize, sync::Arc};
@@ -52,6 +52,15 @@ pub(crate) fn blame_scope(v: &Blame) -> DocumentScope {
     v.document.scope()
 }
 
+async fn read<T: Send + 'static>(
+    operation: impl FnOnce() -> StoreResult<T> + Send + 'static,
+) -> Result<T, Refusal> {
+    tokio::task::spawn_blocking(operation)
+        .await
+        .map_err(|e| refusals::store(StoreError::internal(e.to_string())))?
+        .map_err(refusals::store)
+}
+
 async fn send(call: &Call, event: &ChangeEvent) -> Result<(), Refusal> {
     call.records.send(serde_json::json!(event)).await
 }
@@ -77,14 +86,15 @@ pub(crate) fn contribute(
                 let target = input.document;
                 let (_, service, doc) =
                     located(&authoring, &target.entity, &target.id, &target.store)?;
-                let page = service
-                    .history(
+                let page = read(move || {
+                    service.history(
                         &doc,
                         input.after.as_ref(),
                         input.through.as_ref(),
                         input.limit.unwrap_or(NonZeroUsize::new(64).unwrap()),
                     )
-                    .map_err(refusals::store)?;
+                })
+                .await?;
                 for event in &page.records {
                     send(&call, event).await?;
                 }
@@ -108,9 +118,8 @@ pub(crate) fn contribute(
                 let target = input.document;
                 let (_, service, document) =
                     located(&authoring, &target.entity, &target.id, &target.store)?;
-                let mut watch = service
-                    .watch(&document, input.after.as_ref())
-                    .map_err(refusals::store)?;
+                let mut watch =
+                    read(move || service.watch(&document, input.after.as_ref())).await?;
                 let mut delivered = watch.cursor().clone();
                 loop {
                     let event = tokio::select! {
@@ -143,9 +152,7 @@ pub(crate) fn contribute(
                 let target = input.document;
                 let (_, service, doc) =
                     located(&authoring, &target.entity, &target.id, &target.store)?;
-                service
-                    .blame(&doc, &input.path, input.at.as_ref())
-                    .map_err(refusals::store)
+                read(move || service.blame(&doc, &input.path, input.at.as_ref())).await
             }
         },
     )

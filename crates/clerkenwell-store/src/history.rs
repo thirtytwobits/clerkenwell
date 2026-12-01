@@ -10,6 +10,11 @@ use std::num::NonZeroUsize;
 pub(crate) struct HistoryNode {
     pub event: ChangeEvent,
     previous: Option<[u8; 32]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    first_generation: Option<u64>,
+    /// Digest at the sequence obtained by clearing this sequence's lowest set bit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    skip: Option<[u8; 32]>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -17,18 +22,6 @@ pub(crate) struct HistoryNode {
 struct Tombstone {
     deleted_history: HistoryNode,
     envelope_version: u32,
-}
-
-pub(crate) fn deleted_head(bytes: &[u8]) -> StoreResult<Option<HistoryNode>> {
-    let Ok(tombstone) = serde_json::from_slice::<Tombstone>(bytes) else {
-        return Ok(None);
-    };
-    if tombstone.envelope_version != ENVELOPE_VERSION
-        || tombstone.deleted_history.event.kind != ChangeKind::Deleted
-    {
-        return Err(StoreError::internal("Invalid collaboration tombstone."));
-    }
-    Ok(Some(tombstone.deleted_history))
 }
 
 fn encoding(error: serde_json::Error) -> StoreError {
@@ -70,12 +63,19 @@ impl DocumentWatch {
                 return Ok(None);
             }
             self.wake.borrow_and_update();
-            let page = self.service.history(
-                &self.document,
-                Some(&self.after),
-                None,
-                NonZeroUsize::new(64).unwrap(),
-            )?;
+            let service = self.service.clone();
+            let document = self.document.clone();
+            let after = self.after.clone();
+            let page = tokio::task::spawn_blocking(move || {
+                service.history(
+                    &document,
+                    Some(&after),
+                    None,
+                    NonZeroUsize::new(64).unwrap(),
+                )
+            })
+            .await
+            .map_err(|e| StoreError::internal(e.to_string()))??;
             self.pending = page.records.into();
             if !self.pending.is_empty() {
                 continue;
@@ -89,13 +89,34 @@ impl DocumentWatch {
 }
 
 impl CollaborationService {
+    pub(super) fn deleted_head(
+        &self,
+        source: &str,
+        bytes: &[u8],
+    ) -> StoreResult<Option<HistoryNode>> {
+        let Ok(tombstone) = serde_json::from_slice::<Tombstone>(bytes) else {
+            return Ok(None);
+        };
+        let node = tombstone.deleted_history;
+        let doc =
+            CollaborationDocumentId::new(&node.event.data.entity, &node.event.data.resource_id);
+        if tombstone.envelope_version != ENVELOPE_VERSION
+            || node.event.kind != ChangeKind::Deleted
+            || self.storage.source(&doc) != source
+        {
+            return Err(corrupt_state(&doc, "invalid collaboration tombstone"));
+        }
+        self.validate_node(&doc, &node)?;
+        Ok(Some(node))
+    }
+
     fn journal_head(&self, doc: &CollaborationDocumentId) -> StoreResult<HistoryNode> {
         let source = self.storage.source(doc);
         let stored = self
             .storage
             .read(&source)?
             .ok_or_else(|| missing_state(doc))?;
-        let node = if let Some(head) = deleted_head(&stored.bytes)? {
+        let node = if let Some(head) = self.deleted_head(&source, &stored.bytes)? {
             head
         } else {
             let envelope = parse_envelope(Some(doc), &source, &stored.bytes)?;
@@ -140,17 +161,102 @@ impl CollaborationService {
         let Some(digest) = node.previous else {
             return Ok(None);
         };
+        self.read_link(
+            doc,
+            digest,
+            node.event
+                .data
+                .sequence
+                .checked_sub(1)
+                .ok_or_else(|| corrupt_state(doc, "invalid history sequence"))?,
+        )
+        .map(Some)
+    }
+
+    fn read_link(
+        &self,
+        doc: &CollaborationDocumentId,
+        digest: [u8; 32],
+        sequence: u64,
+    ) -> StoreResult<HistoryNode> {
         let bytes = self.storage.history_block(doc, digest)?;
         if Sha256::digest(&bytes)[..] != digest {
             return Err(corrupt_state(doc, "history checksum mismatch"));
         }
-        let previous: HistoryNode =
+        let linked: HistoryNode =
             serde_json::from_slice(&bytes).map_err(|e| corrupt_state(doc, e.to_string()))?;
-        self.validate_node(doc, &previous)?;
-        if previous.event.data.sequence.checked_add(1) != Some(node.event.data.sequence) {
+        self.validate_node(doc, &linked)?;
+        if linked.event.data.sequence != sequence {
             return Err(corrupt_state(doc, "discontinuous history sequence"));
         }
-        Ok(Some(previous))
+        Ok(linked)
+    }
+
+    /// The content address at an earlier sequence of this fixed head.
+    fn ancestor_link(
+        &self,
+        doc: &CollaborationDocumentId,
+        head: &HistoryNode,
+        target: u64,
+    ) -> StoreResult<[u8; 32]> {
+        let mut loaded;
+        let mut node = head;
+        loop {
+            let sequence = node.event.data.sequence;
+            if target == 0 || target >= sequence {
+                return Err(corrupt_state(doc, "invalid journal index"));
+            }
+            let skip_to = sequence & (sequence - 1);
+            let (next, digest) = match node.skip {
+                Some(digest) if skip_to >= target => (skip_to, digest),
+                _ => (
+                    sequence - 1,
+                    node.previous
+                        .ok_or_else(|| corrupt_state(doc, "missing journal predecessor"))?,
+                ),
+            };
+            if next == target {
+                return Ok(digest);
+            }
+            loaded = self.read_link(doc, digest, next)?;
+            node = &loaded;
+        }
+    }
+
+    fn seek(
+        &self,
+        doc: &CollaborationDocumentId,
+        node: HistoryNode,
+        target: u64,
+    ) -> StoreResult<HistoryNode> {
+        if node.event.data.sequence == target {
+            return Ok(node);
+        }
+        let digest = self.ancestor_link(doc, &node, target)?;
+        self.read_link(doc, digest, target)
+    }
+
+    fn first_generation(
+        &self,
+        doc: &CollaborationDocumentId,
+        node: &HistoryNode,
+    ) -> StoreResult<u64> {
+        if let Some(first) = node.first_generation {
+            return Ok(first);
+        }
+        let mut earliest = node.event.generation.expect("validated journal head");
+        let mut previous = self.previous(doc, node)?;
+        while let Some(prior) = previous {
+            if prior.event.data.incarnation != node.event.data.incarnation {
+                break;
+            }
+            if let Some(first) = prior.first_generation {
+                return Ok(first);
+            }
+            earliest = prior.event.generation.expect("validated journal node");
+            previous = self.previous(doc, &prior)?;
+        }
+        Ok(earliest)
     }
 
     pub(crate) fn append_node(
@@ -160,6 +266,8 @@ impl CollaborationService {
         mut event: ChangeEvent,
     ) -> StoreResult<HistoryNode> {
         let mut link = None;
+        let mut skip = None;
+        let mut first = event.generation;
         if let Some(node) = previous {
             self.validate_node(doc, node)?;
             event.data.sequence = node
@@ -168,6 +276,17 @@ impl CollaborationService {
                 .sequence
                 .checked_add(1)
                 .ok_or_else(|| corrupt_state(doc, "history sequence exhausted"))?;
+            if event.data.incarnation == node.event.data.incarnation {
+                if node.event.generation.and_then(|g| g.checked_add(1)) != event.generation {
+                    return Err(corrupt_state(doc, "discontinuous journal generation"));
+                }
+                first = Some(self.first_generation(doc, node)?);
+            }
+            let sequence = event.data.sequence;
+            let skip_to = sequence & (sequence - 1);
+            if skip_to > 0 && skip_to < sequence - 1 {
+                skip = Some(self.ancestor_link(doc, node, skip_to)?);
+            }
             let bytes = serde_json::to_vec(node).map_err(encoding)?;
             let digest = Sha256::digest(&bytes).into();
             self.storage.stage_history(doc, digest, &bytes)?;
@@ -178,6 +297,8 @@ impl CollaborationService {
         Ok(HistoryNode {
             event,
             previous: link,
+            first_generation: first,
+            skip,
         })
     }
 
@@ -235,55 +356,72 @@ impl CollaborationService {
                 return Err(StoreError::invalid_request("Incompatible history bounds."));
             }
         }
-        let incarnation = through.or(after).map_or_else(
-            || node.event.data.incarnation.clone(),
-            |c| c.incarnation.clone(),
-        );
-        let mut upper = None;
-        let mut earliest = None;
+        let selected = through.or(after);
+        // Jump across closed incarnations until the requested incarnation is found.
+        let (first, head) = loop {
+            let cursor = node.event.cursor().expect("validated journal head");
+            let first = self.first_generation(doc, &node)?;
+            let count = cursor
+                .generation
+                .checked_sub(first)
+                .ok_or_else(|| corrupt_state(doc, "invalid first generation"))?;
+            if count >= node.event.data.sequence {
+                return Err(corrupt_state(doc, "invalid incarnation length"));
+            }
+            if selected.is_none_or(|c| c.incarnation == cursor.incarnation) {
+                break (first, cursor);
+            }
+            let previous = node.event.data.sequence - count - 1;
+            if previous == 0 {
+                return Err(unavailable(None));
+            }
+            node = self.seek(doc, node, previous)?;
+        };
+        let earliest = ChangeCursor {
+            generation: first,
+            ..head.clone()
+        };
+        let upper = through.cloned().unwrap_or_else(|| head.clone());
+        if selected.is_some_and(|c| c.generation > head.generation)
+            || upper.generation < first
+            || after.is_some_and(|c| c.generation < first)
+        {
+            return Err(unavailable(Some(&earliest)));
+        }
         let mut records = VecDeque::new();
-        let mut more = false;
-        let mut found = after.is_none();
-        loop {
-            let event = &node.event;
-            let cursor = event
-                .cursor()
-                .ok_or_else(|| corrupt_state(doc, "journal event lacks a generation"))?;
-            if cursor.incarnation == incarnation {
-                earliest = Some(cursor.clone());
-                if upper.is_none() && through.is_none_or(|bound| bound == &cursor) {
-                    upper = Some(cursor.clone())
-                }
-                if upper.is_some() {
-                    if after == Some(&cursor) {
-                        found = true;
-                        break;
-                    }
-                    if after.is_some_and(|c| cursor.generation < c.generation) {
-                        break;
-                    }
-                    if records.len() == limit.get() {
-                        records.pop_back();
-                        more = true;
-                    }
-                    records.push_front(event.clone());
-                }
-            } else if upper.is_some() {
+        if after.is_some_and(|c| c.generation == upper.generation) {
+            return Ok(ChangePage {
+                records: Vec::new(),
+                through: upper,
+                more: false,
+            });
+        }
+        let start = after.map_or(first, |c| c.generation + 1);
+        let end = upper
+            .generation
+            .min(start.saturating_add((limit.get() - 1) as u64));
+        let end_sequence = node.event.data.sequence - (head.generation - end);
+        node = self.seek(doc, node, end_sequence)?;
+        for generation in (start..=end).rev() {
+            if node.event.generation != Some(generation)
+                || node.event.data.incarnation != head.incarnation
+            {
+                return Err(corrupt_state(doc, "invalid indexed journal cursor"));
+            }
+            if generation == start {
+                records.push_front(node.event);
                 break;
             }
-            let Some(previous) = self.previous(doc, &node)? else {
-                break;
-            };
+            let previous = self
+                .previous(doc, &node)?
+                .ok_or_else(|| corrupt_state(doc, "missing journal predecessor"))?;
+            records.push_front(node.event);
             node = previous;
         }
-        let upper = upper.ok_or_else(|| unavailable(earliest.as_ref()))?;
-        if !found {
-            return Err(unavailable(earliest.as_ref()));
-        }
         Ok(ChangePage {
+            more: end < upper.generation,
             records: records.into(),
             through: upper,
-            more,
         })
     }
 
@@ -331,6 +469,12 @@ impl CollaborationService {
             .cloned()
             .or_else(|| node.event.cursor())
             .ok_or_else(|| corrupt_state(doc, "journal event lacks a generation"))?;
+        if let Some(index) = path
+            .iter()
+            .position(|s| matches!(s, ChangeSegment::Index(_)))
+        {
+            return self.positional_blame(doc, node, &bound, path, index);
+        }
         let mut reached = false;
         let mut removal = None;
         let plan = self.plans.iter().find(|p| p.name == doc.entity);
@@ -364,6 +508,77 @@ impl CollaborationService {
                 };
             };
             node = previous;
+        }
+    }
+
+    /// Positional paths can change when an earlier element is removed. Replay the
+    /// containing list to compare the requested descendant across each commit.
+    fn positional_blame(
+        &self,
+        doc: &CollaborationDocumentId,
+        head: HistoryNode,
+        through: &ChangeCursor,
+        path: &[ChangeSegment],
+        index: usize,
+    ) -> StoreResult<Option<ChangeEvent>> {
+        let plan = self.plans.iter().find(|p| p.name == doc.entity);
+        let list_path = &path[..index];
+        let mut list = Value::Null;
+        let mut last = None;
+        let mut after = None;
+        loop {
+            let page = self.page_from(
+                doc,
+                head.clone(),
+                after.as_ref(),
+                Some(through),
+                NonZeroUsize::new(64).unwrap(),
+            )?;
+            for event in page.records {
+                let before = path_value(plan, &list, path, index).cloned();
+                for delta in &event.data.diff {
+                    if !list_path.starts_with(&delta.path) {
+                        continue;
+                    }
+                    match &delta.operation {
+                        ChangeOperation::Set { value }
+                        | ChangeOperation::InsertItem { value, .. } => {
+                            list = path_value(plan, value, list_path, delta.path.len())
+                                .cloned()
+                                .unwrap_or(Value::Null);
+                        }
+                        ChangeOperation::Remove => list = Value::Null,
+                        ChangeOperation::Splice {
+                            start,
+                            delete,
+                            insert,
+                            length,
+                        } if delta.path == list_path => {
+                            let items = list
+                                .as_array_mut()
+                                .ok_or_else(|| corrupt_state(doc, "splice requires an array"))?;
+                            let end = start
+                                .checked_add(*delete)
+                                .filter(|end| *end <= items.len())
+                                .ok_or_else(|| corrupt_state(doc, "splice exceeds array bounds"))?;
+                            items.splice(*start..end, insert.iter().cloned());
+                            if items.len() != *length {
+                                return Err(corrupt_state(doc, "invalid splice length"));
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                after = event.cursor();
+                if event.kind != ChangeKind::Baseline
+                    && before.as_ref() != path_value(plan, &list, path, index)
+                {
+                    last = Some(event);
+                }
+            }
+            if !page.more {
+                return Ok(last);
+            }
         }
     }
 
@@ -412,41 +627,18 @@ fn path_effect(
         ChangeOperation::Remove => Some(false),
         ChangeOperation::Text { .. } => suffix.is_empty().then_some(true),
         ChangeOperation::Set { value } | ChangeOperation::InsertItem { value, .. } => {
-            Some(path_exists(plan, value, path, delta.path.len()))
+            Some(path_value(plan, value, path, delta.path.len()).is_some())
         }
-        ChangeOperation::Splice {
-            start,
-            delete,
-            insert,
-            length,
-        } => {
-            let Some((first, _)) = suffix.split_first() else {
-                return Some(true);
-            };
-            let ChangeSegment::Index(index) = first else {
-                return None;
-            };
-            let offset = index.checked_sub(*start)?;
-            if let Some(value) = insert.get(offset) {
-                return Some(path_exists(plan, value, path, delta.path.len() + 1));
-            }
-            if *delete == insert.len() {
-                return None;
-            }
-            if *index < *length {
-                return Some(true);
-            }
-            (*index < length - insert.len() + delete).then_some(false)
-        }
+        ChangeOperation::Splice { .. } => suffix.is_empty().then_some(true),
     }
 }
 
-fn path_exists(
+fn path_value<'a>(
     plan: Option<&GeneratedCollaborationEntitySpec>,
-    mut value: &Value,
+    mut value: &'a Value,
     path: &[ChangeSegment],
     from: usize,
-) -> bool {
+) -> Option<&'a Value> {
     for (offset, segment) in path[from..].iter().enumerate() {
         let next = match segment {
             ChangeSegment::Field(key) => value.get(key),
@@ -474,10 +666,9 @@ fn path_exists(
                 })
             }
         };
-        let Some(next) = next else { return false };
-        value = next;
+        value = next?;
     }
-    true
+    Some(value)
 }
 
 fn unavailable(earliest: Option<&ChangeCursor>) -> StoreError {

@@ -16,6 +16,8 @@ struct MemoryState {
     evidence: Vec<Vec<u8>>,
     audit: Vec<CollaborationAuditRecord>,
     reads: usize,
+    #[cfg(test)]
+    block_reads: usize,
     writes: usize,
     withhold_stamps: bool,
     lose_swaps: bool,
@@ -42,6 +44,11 @@ impl MemoryStorage {
     /// How many reads of an envelope's bytes the port has answered.
     pub fn reads(&self) -> usize {
         self.state().reads
+    }
+
+    #[cfg(test)]
+    pub(crate) fn block_reads(&self) -> usize {
+        self.state().block_reads
     }
 
     /// How many times the port has been asked to change what it keeps:
@@ -173,6 +180,10 @@ impl CollaborationStoragePort for MemoryStorage {
     }
 
     fn history_block(&self, _: &CollaborationDocumentId, digest: [u8; 32]) -> StoreResult<Vec<u8>> {
+        #[cfg(test)]
+        {
+            self.state().block_reads += 1;
+        }
         self.state()
             .blocks
             .get(&digest)
