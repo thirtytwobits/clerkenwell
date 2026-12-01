@@ -14,7 +14,7 @@ pub(crate) fn expand(document: &mut Object) -> Result<()> {
     let collaboration = document
         .object_field("collaboration")
         .object_field("entities");
-    let mut shorthand = collaboration
+    let shorthand: Vec<_> = collaboration
         .iter()
         .filter_map(|(name, plan)| {
             let plan = plan.as_object().expect("validated collaboration entity");
@@ -29,8 +29,8 @@ pub(crate) fn expand(document: &mut Object) -> Result<()> {
                 import,
             ))
         })
-        .peekable();
-    if shorthand.peek().is_none() {
+        .collect();
+    if shorthand.is_empty() {
         return Ok(());
     }
 
@@ -38,6 +38,18 @@ pub(crate) fn expand(document: &mut Object) -> Result<()> {
     let source_defs = document.object_field("$defs");
     let mut defs = source_defs.clone();
     let mut mutations = document.object_field("mutations").clone();
+    if shorthand
+        .iter()
+        .any(|(_, _, _, _, import)| import.is_some())
+    {
+        if defs.contains_key("CollaborationImportFence") {
+            return refuse("Generated imports declare $defs.CollaborationImportFence; the name is already in use.");
+        }
+        defs.insert(
+            "CollaborationImportFence",
+            Json::parse(IMPORT_FENCE).expect("generator schema is JSON"),
+        );
+    }
     for (name, plan, authoring, derive_fields, import) in shorthand {
         let entity = object_at(document.object_field("entities"), name)
             .ok_or_else(|| Error::Definition(format!("Unknown collaboration entity {name}.")))?;
@@ -198,13 +210,23 @@ fn derive(
     Ok(fields)
 }
 
+const IMPORT_FENCE: &str = r#"{
+  "type":"object","discriminator":"kind","oneOf":{
+    "frontier":{"type":"object","additionalProperties":false,"properties":{}},
+    "etag":{"type":"object","additionalProperties":false,"required":["expected_etag"],
+            "properties":{"expected_etag":{"type":"string","minLength":1}}}
+  }
+}"#;
+
 const IMPORT_PARAMS: &str = r##"{
   "type":"object","additionalProperties":false,
-  "required":["operation_id","exchange_mode","update_base64","peer_nonces"],
+  "required":["operation_id","collaboration_schema_version","exchange_mode","fence","update_base64","peer_nonces"],
   "properties":{
     "operation_id":{"type":"string","minLength":1},
+    "collaboration_schema_version":{"type":"integer","minimum":1,"maximum":4294967295},
+    "fence":{"$ref":"#/$defs/CollaborationImportFence"},
     "exchange_mode":{"$ref":"#/$defs/CollaborationExchangeMode"},
-    "base_frontier_base64":{"type":"string"},
+    "base_frontier_base64":{"type":"string","description":"Required for incremental imports under either fence."},
     "update_base64":{"type":"string","minLength":1},
     "peer_nonces":{"type":"array","description":"The nonce of every peer block the update's operations are written under.","items":{"type":"string"}},
     "intent":{"type":"string","description":"Why the writer made the change."}
@@ -212,8 +234,10 @@ const IMPORT_PARAMS: &str = r##"{
 }"##;
 const IMPORT_RESULT: &str = r#"{
   "type":"object","additionalProperties":false,
-  "required":["etag","accepted_frontier_base64","missing_update_base64"],
+  "required":["operation_id","duplicate","collaboration_schema_version","etag","accepted_frontier_base64","missing_update_base64"],
   "properties":{
+    "operation_id":{"type":"string","minLength":1},"duplicate":{"type":"boolean"},
+    "collaboration_schema_version":{"type":"integer","minimum":1,"maximum":4294967295},
     "etag":{"type":"string"},"accepted_frontier_base64":{"type":"string"},"missing_update_base64":{"type":"string"}
   }
 }"#;

@@ -27,11 +27,12 @@ use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 
 use crate::model::{
-    NoteCreateParams, NoteMutationResult, ProjectionTransportCommandResult,
-    ProjectionTransportMutationResult, ProjectionTransportPatch, ProjectionTransportSnapshot,
-    ReplicaUpdateParams, ReplicaUpdateResult, GENERATED_COLLABORATION_SPECS,
-    GENERATED_COMMAND_SPECS, GENERATED_ENTITY_AUTHORING_SPECS, GENERATED_MUTATION_SPECS,
-    GENERATED_PROJECTION_SPECS, NAMESPACE, NOTE_CREATE_MUTATION, NOTE_IMPORT_UPDATE_MUTATION,
+    CollaborationImportFence, NoteCreateParams, NoteMutationResult,
+    ProjectionTransportCommandResult, ProjectionTransportMutationResult, ProjectionTransportPatch,
+    ProjectionTransportSnapshot, ReplicaUpdateParams, ReplicaUpdateResult,
+    GENERATED_COLLABORATION_SPECS, GENERATED_COMMAND_SPECS, GENERATED_ENTITY_AUTHORING_SPECS,
+    GENERATED_MUTATION_SPECS, GENERATED_PROJECTION_SPECS, NAMESPACE, NOTE_CREATE_MUTATION,
+    NOTE_IMPORT_UPDATE_MUTATION,
 };
 use crate::storage::MemoryStorage;
 use crate::{peer_key, validate, COMMIT_POLICY, NOTE};
@@ -152,18 +153,29 @@ impl NotesServer {
                 })?
             }
         };
+        let schema_version = u32::try_from(params.collaboration_schema_version).map_err(|_| {
+            RpcFailure::new(
+                ProjectionErrorCode::InvalidParams,
+                "The collaboration schema version must fit in a u32.",
+                None,
+            )
+        })?;
+        let fence = match params.fence {
+            CollaborationImportFence::Frontier {} => ImportFence::Frontier,
+            CollaborationImportFence::Etag { expected_etag } => ImportFence::Etag(expected_etag),
+        };
         let imported = self
             .service
             .import(
                 NOTE,
                 CollaborationImportRequest {
                     document: note(&params.note_id),
-                    schema_version: NOTE.schema_version,
+                    schema_version,
                     operation_id: params.operation_id,
                     exchange_mode: params.exchange_mode,
                     base_frontier_base64,
                     update_base64: params.update_base64,
-                    fence: ImportFence::Frontier,
+                    fence,
                     actor: principal.clone(),
                     peer_nonces: params.peer_nonces,
                     intent: params.intent,
@@ -173,6 +185,9 @@ impl NotesServer {
             .map_err(refused)?;
         Ok(ReplicaUpdateResult {
             note_id: params.note_id,
+            operation_id: imported.operation_id,
+            duplicate: imported.duplicate,
+            collaboration_schema_version: imported.schema_version.into(),
             etag: imported.etag,
             accepted_frontier_base64: imported.accepted_frontier_base64,
             missing_update_base64: imported.missing_update_base64,

@@ -183,6 +183,31 @@
       "type": "string"
     },
     {
+      "discriminator": "kind",
+      "name": "CollaborationImportFence",
+      "oneOf": {
+        "etag": {
+          "additionalProperties": false,
+          "properties": {
+            "expected_etag": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": [
+            "expected_etag"
+          ],
+          "type": "object"
+        },
+        "frontier": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        }
+      },
+      "type": "object"
+    },
+    {
       "additionalProperties": false,
       "name": "NoteAuthoringParams",
       "properties": {
@@ -266,10 +291,19 @@
       "name": "ReplicaUpdateParams",
       "properties": {
         "base_frontier_base64": {
+          "description": "Required for incremental imports under either fence.",
           "type": "string"
+        },
+        "collaboration_schema_version": {
+          "maximum": 4294967295,
+          "minimum": 1,
+          "type": "integer"
         },
         "exchange_mode": {
           "$ref": "#/$defs/CollaborationExchangeMode"
+        },
+        "fence": {
+          "$ref": "#/$defs/CollaborationImportFence"
         },
         "intent": {
           "description": "Why the writer made the change.",
@@ -297,7 +331,9 @@
       "required": [
         "note_id",
         "operation_id",
+        "collaboration_schema_version",
         "exchange_mode",
+        "fence",
         "update_base64",
         "peer_nonces"
       ],
@@ -310,6 +346,14 @@
         "accepted_frontier_base64": {
           "type": "string"
         },
+        "collaboration_schema_version": {
+          "maximum": 4294967295,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "duplicate": {
+          "type": "boolean"
+        },
         "etag": {
           "type": "string"
         },
@@ -318,10 +362,17 @@
         },
         "note_id": {
           "type": "string"
+        },
+        "operation_id": {
+          "minLength": 1,
+          "type": "string"
         }
       },
       "required": [
         "note_id",
+        "operation_id",
+        "duplicate",
+        "collaboration_schema_version",
         "etag",
         "accepted_frontier_base64",
         "missing_update_base64"

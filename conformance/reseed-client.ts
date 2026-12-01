@@ -125,7 +125,7 @@ if (values.hold === true) {
   }
   const state = await resume(held.held);
 
-  const old = replica({ ...state, update_base64: held.update_base64 });
+  const old = replica({ ...state, schema_version: held.held.schema_version, update_base64: held.update_base64 });
   old.includePeerNonces(held.peer_nonces);
   let refusedServersHistory = false;
   try {
@@ -139,6 +139,8 @@ if (values.hold === true) {
     await grace.projectionMutate("note.importUpdate", {
       note_id,
       operation_id: "old-history",
+      collaboration_schema_version: held.held.schema_version,
+      fence: { kind: "frontier" },
       exchange_mode: "incremental",
       base_frontier_base64: "",
       update_base64: old.exportUpdateBase64(),
@@ -153,6 +155,8 @@ if (values.hold === true) {
   const accepted = await grace.projectionMutate("note.importUpdate", {
     note_id,
     operation_id: "written-again",
+    collaboration_schema_version: state.schema_version,
+    fence: { kind: "frontier" },
     exchange_mode: "incremental",
     base_frontier_base64: state.accepted_frontier_base64,
     update_base64: fresh.exportIncrementalUpdateBase64(state.accepted_frontier_base64),
