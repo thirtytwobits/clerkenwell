@@ -18,6 +18,11 @@ fn bindings() -> Bindings {
 }
 
 #[test]
+fn shallow_offline_writers_keep_unsent_edits_on_resync_in_either_reconnect_order() {
+    Conformance::start(&bindings()).offline_reconnect();
+}
+
+#[test]
 fn each_language_hydrates_what_the_other_seeded() {
     Conformance::start(&bindings()).seeding();
 }

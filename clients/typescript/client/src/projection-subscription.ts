@@ -4,6 +4,7 @@
  * Projection subscriptions over any transport that speaks the projection
  * session protocol.
  */
+import { AuthoringResyncRequired } from "./authoring-state.js";
 import { applyProjectionEvent, createProjectionMaterializerState } from "./materialize.js";
 import type { ProjectionCompositionPlans } from "./plans.js";
 import type {
@@ -54,7 +55,7 @@ export interface ProjectionTransport<M extends ProjectionModel = ProjectionModel
   extends ProjectionSubscribeTransport<M> {
   /** Registers a listener and replays the current state to it. */
   addConnectionStateListener(listener: (state: ProjectionConnectionState) => void): () => void;
-  projectionResync(subscriptionId: number): Promise<ProjectionResyncAccepted>;
+  projectionResync(subscriptionId: number, authoringFrontier?: string): Promise<ProjectionResyncAccepted>;
   /**
    * Whether a failed request was refused by the server rather than lost with
    * its connection. A refused subscribe fails a watch; a lost one waits for
@@ -218,7 +219,8 @@ export async function watchProjection<
   let generation = 0;
   let subscriptionId: number | null = null;
   let connecting: Promise<void> | null = null;
-  let resyncing = false;
+  let activeResync: object | undefined;
+  let requestedFrontier: string | undefined;
   const earlyEvents: ProjectionTransportEvent<M>[] = [];
   let state = createProjectionMaterializerState<M>(options.plans);
   // What the last update the watch took says its client holds, with the value
@@ -236,14 +238,24 @@ export async function watchProjection<
       const snapshot = update.value.snapshot as ProjectionSnapshot<M, TProjection>;
       options.onValue(snapshot, event.kind === "patch" ? event.patch.value as ProjectionPatch<M, TProjection> : undefined);
       needsRecovery = false;
+      requestedFrontier = undefined;
       held = event.held === undefined ? undefined : { token: event.held, snapshot };
       resolveFirst();
     } catch (error) {
       held = undefined;
       reportError(error);
-      if (subscriptionId !== null && !resyncing) {
-        resyncing = true;
-        void options.client.projectionResync(subscriptionId).catch(reportError).finally(() => { resyncing = false; });
+      const frontier = error instanceof AuthoringResyncRequired ? error.frontier : undefined;
+      const needsSnapshot = frontier === undefined ? activeResync === undefined : frontier !== requestedFrontier;
+      if (subscriptionId !== null && needsSnapshot) {
+        requestedFrontier = frontier;
+        const request = {};
+        activeResync = request;
+        const current = generation;
+        void options.client.projectionResync(subscriptionId, frontier).catch(error => {
+          if (!disposed && generation === current) reportError(error);
+        }).finally(() => {
+          if (activeResync === request) activeResync = undefined;
+        });
       }
     }
   };
@@ -306,7 +318,8 @@ export async function watchProjection<
       generation += 1;
       subscriptionId = null;
       connecting = null;
-      resyncing = false;
+      activeResync = undefined;
+      requestedFrontier = undefined;
       state = createProjectionMaterializerState<M>(options.plans);
       earlyEvents.length = 0;
     }
@@ -336,7 +349,7 @@ export async function watchProjection<
   return { resync: async () => {
     await connect();
     if (subscriptionId === null) throw new Error("The projection is disconnected.");
-    await options.client.projectionResync(subscriptionId);
+    await options.client.projectionResync(subscriptionId, requestedFrontier);
   }, unsubscribe: async () => {
     disposed = true;
     options.signal?.removeEventListener("abort", abort);

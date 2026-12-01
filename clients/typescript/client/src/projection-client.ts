@@ -74,8 +74,11 @@ export class ProjectionClient<M extends ProjectionModel = ProjectionModel> imple
     });
   }
 
-  projectionResync(subscriptionId: number): Promise<ProjectionResyncAccepted> {
-    return this.socket.call(PROJECTION_RESYNC_METHOD, { subscription_id: subscriptionId });
+  projectionResync(subscriptionId: number, authoringFrontier?: string): Promise<ProjectionResyncAccepted> {
+    return this.socket.call(PROJECTION_RESYNC_METHOD, {
+      subscription_id: subscriptionId,
+      ...(authoringFrontier === undefined ? {} : { authoring_frontier: authoringFrontier })
+    });
   }
 
   projectionUnsubscribe(subscriptionId: number): Promise<ProjectionUnsubscribeAccepted> {

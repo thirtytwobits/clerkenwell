@@ -61,7 +61,12 @@ pub enum CollaborationReplicaError {
 }
 
 fn update_error(error: loro::LoroError) -> CollaborationReplicaError {
-    CollaborationReplicaError::Update(error.to_string())
+    match error {
+        loro::LoroError::ImportUpdatesThatDependsOnOutdatedVersion => {
+            CollaborationReplicaError::MissingDependency
+        }
+        other => CollaborationReplicaError::Update(other.to_string()),
+    }
 }
 
 fn encode_error(error: loro::LoroEncodeError) -> CollaborationReplicaError {
@@ -146,13 +151,46 @@ impl CollaborationReplica {
         update_base64: &str,
     ) -> Result<(), CollaborationReplicaError> {
         require_supported_schema_version(self.plan, schema_version)?;
-        self.require_related_history(update_base64)?;
-        let status = self
-            .doc
-            .import(&BASE64.decode(update_base64).map_err(base64_error)?)
-            .map_err(update_error)?;
-        if status.pending.is_some() {
-            return Err(CollaborationReplicaError::MissingDependency);
+        let bytes = BASE64.decode(update_base64).map_err(base64_error)?;
+        let incoming = self.related_operations(&bytes)?;
+        if incoming.is_shallow() {
+            let here = self.doc.oplog_vv();
+            let accepted = incoming.oplog_vv();
+            if here.includes_vv(&accepted) {
+                return Ok(());
+            }
+            // Apply retained operations to our history when it can receive them.
+            // Otherwise the snapshot supplies an earlier dependency we trimmed.
+            let delta = incoming
+                .export(ExportMode::updates(&here))
+                .map_err(encode_error)?;
+            let candidate = self.doc.fork();
+            let merged = if candidate
+                .import(&delta)
+                .is_ok_and(|status| status.pending.is_none())
+                && candidate.oplog_vv().includes_vv(&accepted)
+            {
+                candidate
+            } else {
+                let unsent = self
+                    .doc
+                    .export(ExportMode::updates(&accepted))
+                    .map_err(encode_error)?;
+                let status = incoming.import(&unsent).map_err(update_error)?;
+                if status.pending.is_some() || !incoming.oplog_vv().includes_vv(&here) {
+                    return Err(CollaborationReplicaError::MissingDependency);
+                }
+                incoming
+            };
+            merged
+                .set_peer_id(self.doc.peer_id())
+                .map_err(update_error)?;
+            self.doc = merged;
+        } else {
+            let status = self.doc.import(&bytes).map_err(update_error)?;
+            if status.pending.is_some() {
+                return Err(CollaborationReplicaError::MissingDependency);
+            }
         }
         self.baseline = None;
         Ok(())
@@ -164,13 +202,24 @@ impl CollaborationReplica {
         &self,
         update_base64: &str,
     ) -> Result<(), CollaborationReplicaError> {
+        self.related_operations(&BASE64.decode(update_base64).map_err(base64_error)?)
+            .map(|_| ())
+    }
+
+    fn related_operations(&self, bytes: &[u8]) -> Result<LoroDoc, CollaborationReplicaError> {
         // A root depends on nothing, so it lands in an empty document even
         // when the rest of the update waits on operations held elsewhere.
         let scratch = LoroDoc::new();
-        scratch
-            .import(&BASE64.decode(update_base64).map_err(base64_error)?)
-            .map_err(update_error)?;
+        scratch.import(bytes).map_err(update_error)?;
         let held = self.doc.oplog_vv();
+        if scratch.is_shallow()
+            && !scratch
+                .oplog_vv()
+                .keys()
+                .any(|peer| held.includes_id(ID::new(*peer, 0)))
+        {
+            return Err(CollaborationReplicaError::UnrelatedHistory);
+        }
         let unrelated = scratch.oplog_vv().keys().any(|peer| {
             let first = ID::new(*peer, 0);
             scratch
@@ -181,7 +230,7 @@ impl CollaborationReplica {
         if unrelated {
             return Err(CollaborationReplicaError::UnrelatedHistory);
         }
-        Ok(())
+        Ok(scratch)
     }
 
     /// Writes the replica's later edits as operations under `peer`.
@@ -227,10 +276,47 @@ impl CollaborationReplica {
         Ok(peers)
     }
 
+    /// A self-contained snapshot of the current state, retaining operations
+    /// since `base` for a returning writer. A new writer starts at the tip.
+    pub fn export_shallow_snapshot_base64(
+        &self,
+        base: Option<&str>,
+    ) -> Result<String, CollaborationReplicaError> {
+        let frontier = match base {
+            Some(encoded) => {
+                let frontier = Frontiers::decode(&BASE64.decode(encoded).map_err(base64_error)?)
+                    .map_err(update_error)?;
+                self.doc
+                    .frontiers_to_vv(&frontier)
+                    .ok_or(CollaborationReplicaError::UnknownFrontier)?;
+                frontier
+            }
+            None => self.doc.oplog_frontiers(),
+        };
+        Ok(BASE64.encode(
+            self.doc
+                .export(ExportMode::shallow_snapshot(&frontier))
+                .map_err(encode_error)?,
+        ))
+    }
+
+    /// Refuses a snapshot with trimmed history as a durable checkpoint.
+    pub fn require_untrimmed_update(update: &[u8]) -> Result<(), CollaborationReplicaError> {
+        let metadata = LoroDoc::decode_import_blob_meta(update, false).map_err(update_error)?;
+        if metadata.mode == loro::EncodedBlobMode::ShallowSnapshot {
+            return Err(CollaborationReplicaError::MissingDependency);
+        }
+        Ok(())
+    }
+
     pub fn export_update_base64(&self) -> Result<String, CollaborationReplicaError> {
         Ok(BASE64.encode(
             self.doc
-                .export(ExportMode::all_updates())
+                .export(if self.doc.is_shallow() {
+                    ExportMode::Snapshot
+                } else {
+                    ExportMode::all_updates()
+                })
                 .map_err(encode_error)?,
         ))
     }
@@ -450,13 +536,26 @@ impl CollaborationReplica {
     ) -> Result<LoroDoc, CollaborationReplicaError> {
         let frontier = Frontiers::decode(&BASE64.decode(frontier_base64).map_err(base64_error)?)
             .map_err(update_error)?;
-        let branch = self
-            .doc
-            .fork_at(&frontier)
-            .map_err(|_| CollaborationReplicaError::UnknownFrontier)?;
+        let branch = self.branch_at(&frontier)?;
         if let Some(peer) = peer {
             branch.set_peer_id(peer).map_err(update_error)?;
         }
+        Ok(branch)
+    }
+
+    fn branch_at(&self, frontier: &Frontiers) -> Result<LoroDoc, CollaborationReplicaError> {
+        if !self.doc.is_shallow() {
+            return self
+                .doc
+                .fork_at(frontier)
+                .map_err(|_| CollaborationReplicaError::UnknownFrontier);
+        }
+        let snapshot = self
+            .doc
+            .export(ExportMode::state_only(Some(frontier)))
+            .map_err(|_| CollaborationReplicaError::UnknownFrontier)?;
+        let branch = LoroDoc::new();
+        branch.import(&snapshot).map_err(update_error)?;
         Ok(branch)
     }
 
@@ -474,10 +573,7 @@ impl CollaborationReplica {
                 .map_err(base64_error)?,
         )
         .map_err(update_error)?;
-        let base = self
-            .doc
-            .fork_at(&frontiers)
-            .map_err(|_| CollaborationReplicaError::UnknownFrontier)?;
+        let base = self.branch_at(&frontiers)?;
         let client = base.fork();
         let status = client
             .import(&BASE64.decode(update_base64).map_err(base64_error)?)

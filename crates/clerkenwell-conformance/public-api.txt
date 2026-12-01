@@ -12,6 +12,7 @@ fn clerkenwell_conformance::Conformance::concurrent_typing(&self)
 fn clerkenwell_conformance::Conformance::conflict_policy(&self)
 fn clerkenwell_conformance::Conformance::document_types(&self)
 fn clerkenwell_conformance::Conformance::fixture_operations(&self)
+fn clerkenwell_conformance::Conformance::offline_reconnect(&self)
 fn clerkenwell_conformance::Conformance::seeding(&self)
 #[cfg(feature = "testing")] fn clerkenwell_conformance::Conformance::start(bindings: &Bindings) -> Self
 fn clerkenwell_conformance::Conformance::start_in(bindings: &Bindings, project: &Path) -> Self

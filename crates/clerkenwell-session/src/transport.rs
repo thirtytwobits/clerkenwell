@@ -38,6 +38,9 @@ pub struct ProjectionUnsubscribeRequest {
 #[serde(deny_unknown_fields)]
 pub struct ProjectionResyncRequest {
     pub subscription_id: u64,
+    /// Retain accepted operations from this frontier when restoring an older local draft.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub authoring_frontier: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, JsonSchema)]

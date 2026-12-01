@@ -10,6 +10,7 @@ import test from "node:test";
 import { subscribeProjection, watchProjection } from "@clerkenwell/client";
 import { TEST_COMPOSITION_PLANS, type TestProjectionModel as Model, type NoteSummary } from "./support/projections.js";
 import { RefusedRequest, transportHarness } from "./support/projection-transport.js";
+import { AuthoringResyncRequired } from "../src/authoring-state.js";
 import { ManualTimers } from "./support/manual-timers.js";
 
 const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
@@ -421,4 +422,30 @@ test("a late subscribe refusal from an earlier connection cannot fail a recovere
   await tick();
   assert.deepEqual(errors, []);
   await watch.unsubscribe();
+});
+
+test("a restored draft requests its older base once and receives the resynchronised value", async () => {
+  const h = transportHarness();
+  const requested: (string | undefined)[] = [];
+  h.client.projectionResync = async (id, frontier) => {
+    requested.push(frontier);
+    return { subscription_id: id, from_revision: 1, revision: 2 };
+  };
+  let compatible = false;
+  const ready = watchProjection({
+    client: h.client, plans: TEST_COMPOSITION_PLANS, projection: "notes.list", params: {},
+    onValue: () => {
+      if (!compatible) throw new AuthoringResyncRequired("restored-base", "missing dependency");
+    },
+    onError: () => undefined
+  });
+  await tick();
+  h.snapshot(1, 1, accepted);
+  h.pending[0]!.resolve({ subscription_id: 1, revision: 1 });
+  await tick();
+  h.snapshot(1, 2, accepted);
+  assert.deepEqual(requested, ["restored-base"]);
+  compatible = true;
+  h.snapshot(1, 3, accepted);
+  await (await ready).unsubscribe();
 });

@@ -6,6 +6,8 @@
  */
 import assert from "node:assert/strict";
 import test from "node:test";
+import { LoroDoc, decodeFrontiers } from "loro-crdt";
+import { AuthoringResyncRequired } from "../src/authoring-state.js";
 import { peerBlock } from "./support/peers.js";
 
 import {
@@ -486,4 +488,50 @@ test("a restored draft keeps the peer blocks its operations were written under",
   for (const nonce of written) {
     assert.ok(held.includes(nonce), `the restored replica names ${nonce}`);
   }
+});
+
+test("a restarted session requests its saved draft base and replays the original offline operations", async () => {
+  const server = new FakeBoardServer(boardDocument());
+  const initial = server.snapshot();
+  const original = new AuthoringRuntime();
+  await append(openBoardSession(original, server, resource), " Offline.");
+  const saved = persisted(original);
+  const restored = new AuthoringRuntime(saved);
+  const operations = restored.session(resource)!.draftOperations!;
+  for (const word of [" Remote.", " Later."]) {
+    server.editRemotely(board => withNotes(board, word + notesOf(board)));
+  }
+  const accepted = new LoroDoc();
+  accepted.import(Buffer.from(server.snapshot().update_base64, "base64"));
+  const attach = (frontiers = accepted.oplogFrontiers()) => restored.ensureController(resource, () => {
+    const seed = accepted.export({ mode: "shallow-snapshot", frontiers });
+    return BOARD_DRAFTS.fromUpdate(Buffer.from(seed).toString("base64"), peerBlock()).controller();
+  });
+  assert.throws(() => attach(), (error: unknown) =>
+    error instanceof AuthoringResyncRequired && error.frontier === operations.baseFrontierBase64);
+  assert.deepEqual(restored.session(resource)!.draftOperations, operations);
+  const session = attach(decodeFrontiers(Buffer.from(operations.baseFrontierBase64, "base64")));
+  assert.equal(notesOf(session.currentDraft()), notesOf(server.board()) + " Offline.");
+  const outgoing = session.exportIncrementalUpdateBase64(server.snapshot().accepted_frontier_base64);
+  const check = new LoroDoc();
+  check.import(Buffer.from(initial.update_base64, "base64"));
+  check.import(Buffer.from(operations.updateBase64, "base64"));
+  const frontier = check.oplogVersion().toJSON();
+  check.import(Buffer.from(outgoing, "base64"));
+  assert.deepEqual(check.oplogVersion().toJSON(), frontier);
+});
+
+test("an incompatible saved update keeps the draft and its operations available for recovery", async () => {
+  const server = new FakeBoardServer(boardDocument());
+  const original = new AuthoringRuntime();
+  await append(openBoardSession(original, server, resource), " Offline.");
+  const saved = persisted(original);
+  const held = Object.values(saved.sessions)[0]!;
+  assert.ok(held.draftOperations);
+  held.draftOperations.updateBase64 = "invalid update";
+  const restored = new AuthoringRuntime(saved);
+  const { session } = attachAccepted(restored, server);
+  assert.equal(session.state().status, "recoveryRequired");
+  assert.deepEqual(session.currentDraft(), held.draft);
+  assert.deepEqual(session.state().draftOperations, held.draftOperations);
 });
