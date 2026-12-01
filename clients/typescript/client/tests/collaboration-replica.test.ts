@@ -14,6 +14,7 @@ import {
 } from "@clerkenwell/client/replica";
 import { LoroDoc } from "loro-crdt";
 
+import { AuthoringResyncRequired } from "../src/authoring-state.js";
 import { base64ToBytes } from "../src/binary.js";
 import {
   collaborationDocumentToLoroDoc,
@@ -512,7 +513,8 @@ test("shallow resync keeps unsent edits when the snapshot is too recent to repla
     authority.commit();
   }
 
-  assert.throws(() => writer.importVersionedUpdateBase64(NOTE_PLAN.schemaVersion, snapshot()));
+  assert.throws(() => writer.importVersionedUpdateBase64(NOTE_PLAN.schemaVersion, snapshot()),
+    (error: unknown) => error instanceof AuthoringResyncRequired && error.frontier === accepted);
   assert.deepEqual(writer.currentDocument(), local);
   assert.equal(writer.exportIncrementalUpdateBase64(accepted), unsent);
   writer.importVersionedUpdateBase64(NOTE_PLAN.schemaVersion, snapshot(base));

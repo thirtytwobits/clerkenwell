@@ -721,6 +721,12 @@
     "ProjectionResyncRequest": {
       "additionalProperties": false,
       "properties": {
+        "authoring_frontier": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "subscription_id": {
           "format": "uint64",
           "minimum": 0,

@@ -6,7 +6,8 @@
 
 - Authoring bootstrap and resync deliver shallow snapshots. Use `CollaborationService::checkpoint`
   to copy a document’s complete history to another store. A subscription retains operations
-  from its opening frontier for resync. Concurrent branches can move the snapshot boundary
+  from its opening frontier for resync. A restored draft can request its earlier base.
+  Concurrent branches can move the snapshot boundary
   back to their common history.
 
 - Field conflict policies have four variants. Rust writer overrides use `GeneratedWriterPolicy`

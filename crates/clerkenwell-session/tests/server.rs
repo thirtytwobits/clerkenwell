@@ -633,6 +633,7 @@ fn a_resync_sends_a_snapshot_past_the_revision_the_client_holds() {
         &host,
         &host.subscriptions,
         ProjectionRequest::Resync(ProjectionResyncRequest {
+            authoring_frontier: None,
             subscription_id: accepted.subscription_id,
         }),
     ))
@@ -660,7 +661,10 @@ fn resyncing_a_subscription_that_does_not_exist_is_refused_as_not_found() {
     let failure = block_on(serve(
         &host,
         &host.subscriptions,
-        ProjectionRequest::Resync(ProjectionResyncRequest { subscription_id: 9 }),
+        ProjectionRequest::Resync(ProjectionResyncRequest {
+            subscription_id: 9,
+            authoring_frontier: None,
+        }),
     ))
     .expect_err("no such subscription");
 
@@ -1407,6 +1411,7 @@ fn a_resent_snapshot_holds_every_modification_saved_before_it() {
         &host,
         &host.subscriptions,
         ProjectionRequest::Resync(ProjectionResyncRequest {
+            authoring_frontier: None,
             subscription_id: notes.subscription_id,
         }),
     ))

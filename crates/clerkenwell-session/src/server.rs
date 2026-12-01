@@ -1006,7 +1006,7 @@ where
         &subscription.projection,
         &subscription.params,
         None,
-        base.as_deref(),
+        request.authoring_frontier.as_deref().or(base.as_deref()),
     )
     .await?;
     let (accepted, event) = connection

@@ -49,3 +49,10 @@ export type AuthoringStatePatch = {
   /** The state a replacement delivers. */
   state?: AuthoringState;
 };
+
+/** A restored draft needs an older retained base than the subscription opened with. */
+export class AuthoringResyncRequired extends Error {
+  constructor(readonly frontier: string, cause: unknown) {
+    super("The authoring snapshot needs an earlier frontier to replay unsent edits.", { cause });
+  }
+}

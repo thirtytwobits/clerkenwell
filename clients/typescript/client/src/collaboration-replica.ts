@@ -27,7 +27,7 @@ import {
 } from "./plans.js";
 import { areJsonValuesEqual } from "./json-value-equality.js";
 import { defineMember, ownMember } from "./members.js";
-import type { AuthoringPeerBlock } from "./authoring-state.js";
+import { AuthoringResyncRequired, type AuthoringPeerBlock } from "./authoring-state.js";
 import type { AuthoringSessionController, AuthoringTextStageController } from "./authoring-session.js";
 import { validateTextEdits, type TextBinding, type TextBindingChange, type TextEdit, type TextSelection } from "./text-binding.js";
 
@@ -140,9 +140,21 @@ function mergeSnapshot(entity: string, local: LoroDoc, snapshot: Uint8Array): Lo
       return local;
     }
 
-    requireImportedDependencies(entity, incoming.import(local.export({ mode: "update", from: accepted })));
-    if ((incoming.oplogVersion().compare(here) ?? -1) < 0) {
-      throw new Error(`The ${entity} snapshot cannot replay the edits this replica holds.`);
+    try {
+      requireImportedDependencies(entity, incoming.import(local.export({ mode: "update", from: accepted })));
+      if ((incoming.oplogVersion().compare(here) ?? -1) < 0) {
+        throw new Error(`The ${entity} snapshot cannot replay the edits this replica holds.`);
+      }
+    } catch (error) {
+      const root = local.shallowSinceFrontiers();
+      if (root.length === 0) {
+        // A full-history replica can ask from a common root operation.
+        const peer = [...accepted.toJSON().keys()].find(peer =>
+          (here.get(peer) ?? 0) > 0 && local.getChangeAt({ peer, counter: 0 }).deps.length === 0);
+        if (peer === undefined) throw error;
+        root.push({ peer, counter: 0 });
+      }
+      throw new AuthoringResyncRequired(bytesToBase64(encodeFrontiers(root)), error);
     }
     incoming.setPeerId(local.peerIdStr);
     retained = true;
