@@ -59,6 +59,12 @@ pub(crate) fn check_semantics(definition: &Definition) -> Result<()> {
         );
     }
 
+    if definition.mutations().next().is_none() {
+        return refuse(
+            "mutations must declare a mutation or authoringState must generate an import mutation.",
+        );
+    }
+
     check_reference_chains(definition)?;
 
     // Every `$defs` entry must be renderable, and generated type names must be

@@ -1,0 +1,298 @@
+//! Expand schema-derived fields and standard import mutations to the explicit definition.
+use std::collections::BTreeSet;
+
+use crate::definition::Fields;
+use crate::error::{refuse, Error, Result};
+use crate::json::{Json, Object};
+use crate::names::pascal_identifier;
+use crate::schema::{local_reference_name, object_at, read_string_array};
+use crate::validate::check_meta_schema;
+
+const ANNOTATION: &str = "x-clerkenwell";
+
+pub(crate) fn expand(document: &mut Object) -> Result<()> {
+    let collaboration = document
+        .object_field("collaboration")
+        .object_field("entities");
+    let mut shorthand = collaboration
+        .iter()
+        .filter_map(|(name, plan)| {
+            let plan = plan.as_object().expect("validated collaboration entity");
+            let authoring = plan.object_field("authoringState");
+            let import = object_at(authoring, "importMutation");
+            let derive_fields = plan.opt_str("fields") == Some("schema");
+            (derive_fields || import.is_some()).then_some((
+                name,
+                plan,
+                authoring,
+                derive_fields,
+                import,
+            ))
+        })
+        .peekable();
+    if shorthand.peek().is_none() {
+        return Ok(());
+    }
+
+    let mut plans = collaboration.clone();
+    let source_defs = document.object_field("$defs");
+    let mut defs = source_defs.clone();
+    let mut mutations = document.object_field("mutations").clone();
+    for (name, plan, authoring, derive_fields, import) in shorthand {
+        let entity = object_at(document.object_field("entities"), name)
+            .ok_or_else(|| Error::Definition(format!("Unknown collaboration entity {name}.")))?;
+        let output = plans
+            .get_mut(name)
+            .and_then(Json::as_object_mut)
+            .expect("existing plan");
+        if derive_fields {
+            let schema_name = local_reference_name(entity.object_field("schema").get("$ref"))
+                .ok_or_else(|| {
+                    Error::Definition(format!(
+                        "entities.{name}.schema must name a local definition."
+                    ))
+                })?;
+            // Read annotations from the source, including when multiple plans use the same schema.
+            let schema = object_at(source_defs, schema_name).ok_or_else(|| {
+                Error::Definition(format!(
+                    "entities.{name}.schema references unknown definition {schema_name}."
+                ))
+            })?;
+            let fields = derive(
+                schema,
+                schema_name,
+                entity.str_field("id"),
+                plan.str_field("rootContainer"),
+                source_defs,
+            )?;
+            let properties = defs
+                .get_mut(schema_name)
+                .and_then(Json::as_object_mut)
+                .and_then(|schema| schema.get_mut("properties"))
+                .and_then(Json::as_object_mut)
+                .expect("derived object properties");
+            for field in fields.keys() {
+                properties
+                    .get_mut(field)
+                    .and_then(Json::as_object_mut)
+                    .expect("derived property")
+                    .remove(ANNOTATION);
+            }
+            output.insert("fields", fields.into());
+        }
+        if let Some(import) = import {
+            declare_import(
+                name,
+                entity.str_field("id"),
+                authoring,
+                import,
+                &mut mutations,
+                &mut defs,
+            )?;
+            output
+                .get_mut("authoringState")
+                .and_then(Json::as_object_mut)
+                .expect("validated authoring state")
+                .insert("importMutation", import.str_field("name").into());
+        }
+    }
+    document.insert("$defs", defs.into());
+    document.insert("mutations", mutations.into());
+    document
+        .get_mut("collaboration")
+        .and_then(Json::as_object_mut)
+        .expect("validated collaboration")
+        .insert("entities", plans.into());
+    // The expanded field policies and operation declarations obey the same schema as explicit ones.
+    check_meta_schema(&Json::Object(document.clone()))?;
+    Ok(())
+}
+
+fn derive(
+    schema: &Object,
+    schema_name: &str,
+    id: &str,
+    root: &str,
+    defs: &Object,
+) -> Result<Object> {
+    let context = format!("$defs.{schema_name}");
+    let properties = object_at(schema, "properties").ok_or_else(|| {
+        Error::Definition(format!(
+            "{context} needs object properties to derive collaboration fields."
+        ))
+    })?;
+    let required = read_string_array(schema.get("required"), &format!("{context}.required"))?;
+    let mut fields = Object::new();
+    for (name, property) in properties.iter() {
+        let context = format!("{context}.properties.{name}");
+        let property = property
+            .as_object()
+            .ok_or_else(|| Error::Definition(format!("{context} must be a schema object.")))?;
+        let annotation = object_at(property, ANNOTATION);
+        let mut value = property;
+        let mut visited = BTreeSet::new();
+        while let Some(reference) = value.get("$ref") {
+            let target = local_reference_name(Some(reference))
+                .filter(|t| visited.insert(*t))
+                .and_then(|t| object_at(defs, t))
+                .ok_or_else(|| {
+                    Error::Definition(format!(
+                        "{context} has an invalid or cyclic schema reference."
+                    ))
+                })?;
+            value = target;
+        }
+        let scalar = match value.opt_str("type") {
+            Some(kind @ ("string" | "integer" | "number" | "boolean")) => kind,
+            _ => {
+                return refuse(format!(
+                    "{context} needs an explicit collaboration field table for this schema type."
+                ))
+            }
+        };
+        let default_storage = if name == id {
+            "derivedIdentity"
+        } else {
+            "scalar"
+        };
+        let kind = annotation
+            .and_then(|a| a.opt_str("storage"))
+            .unwrap_or(default_storage);
+        let mut storage = Object::new();
+        storage.insert("kind", kind.into());
+        let (codec, policy) = match kind {
+            "scalar" => {
+                storage.insert("container", root.into());
+                storage.insert("key", name.into());
+                (scalar, "lastWriterWins")
+            }
+            "text" if scalar == "string" => {
+                storage.insert("container", name.into());
+                ("string", "merge")
+            }
+            "derivedIdentity" if scalar == "string" => ("identity", "immutable"),
+            "derivedRevision" if scalar == "string" => ("string", "immutable"),
+            _ => {
+                return refuse(format!(
+                    "{context}.{ANNOTATION}.storage cannot derive {kind} for {scalar}."
+                ))
+            }
+        };
+        let mut field = Object::new();
+        field.insert("storage", storage.into());
+        field.insert("value", Object::from_iter([("codec", codec.into())]).into());
+        field.insert("required", required.contains(&name).into());
+        field.insert(
+            "conflict",
+            annotation
+                .and_then(|a| a.get("conflict"))
+                .cloned()
+                .unwrap_or_else(|| policy.into()),
+        );
+        field.insert_some(
+            "writers",
+            annotation.and_then(|a| a.get("writers")).cloned(),
+        );
+        fields.insert(name, field.into());
+    }
+    Ok(fields)
+}
+
+const IMPORT_PARAMS: &str = r##"{
+  "type":"object","additionalProperties":false,
+  "required":["operation_id","exchange_mode","update_base64","peer_nonces"],
+  "properties":{
+    "operation_id":{"type":"string","minLength":1},
+    "exchange_mode":{"$ref":"#/$defs/CollaborationExchangeMode"},
+    "base_frontier_base64":{"type":"string"},
+    "update_base64":{"type":"string","minLength":1},
+    "peer_nonces":{"type":"array","description":"The nonce of every peer block the update's operations are written under.","items":{"type":"string"}},
+    "intent":{"type":"string","description":"Why the writer made the change."}
+  }
+}"##;
+const IMPORT_RESULT: &str = r#"{
+  "type":"object","additionalProperties":false,
+  "required":["etag","accepted_frontier_base64","missing_update_base64"],
+  "properties":{
+    "etag":{"type":"string"},"accepted_frontier_base64":{"type":"string"},"missing_update_base64":{"type":"string"}
+  }
+}"#;
+
+fn addressed_schema(template: &str, address: &[&str], context: &str) -> Result<Json> {
+    let Json::Object(mut schema) = Json::parse(template).expect("generator schema is JSON") else {
+        unreachable!()
+    };
+    let protocol = schema.object_field("properties");
+    let mut properties = Object::new();
+    for key in address {
+        if protocol.contains_key(key) || properties.contains_key(key) {
+            return refuse(format!("{context} repeats the parameter {key}."));
+        }
+        properties.insert(*key, Object::from_iter([("type", "string".into())]).into());
+    }
+    properties.spread(protocol);
+    let mut required = address.to_vec();
+    required.extend(schema.strs_field("required"));
+    schema.insert("required", required.into());
+    schema.insert("properties", properties.into());
+    Ok(schema.into())
+}
+
+fn declare_import(
+    entity: &str,
+    id: &str,
+    authoring: &Object,
+    import: &Object,
+    mutations: &mut Object,
+    defs: &mut Object,
+) -> Result<()> {
+    let name = import.str_field("name");
+    let context = format!("collaboration.entities.{entity}.authoringState.importMutation");
+    if mutations.contains_key(name) {
+        return refuse(format!(
+            "{context} cannot generate the already declared mutation {name}."
+        ));
+    }
+    let mut address = authoring.opt_strs_field("storeParams").unwrap_or_default();
+    if authoring.opt_str("document").is_none() {
+        address.insert(0, id);
+    }
+    let mut mutation = Object::new();
+    let description = import
+        .opt_str("description")
+        .map(str::to_owned)
+        .unwrap_or_else(|| format!("Imports replica operations for {entity}."));
+    mutation.insert("description", description.into());
+    let stem = pascal_identifier(entity);
+    for (role, type_key, default, template, keys) in [
+        (
+            "params",
+            "paramsType",
+            format!("{stem}ImportParams"),
+            IMPORT_PARAMS,
+            address.as_slice(),
+        ),
+        (
+            "result",
+            "resultType",
+            format!("{stem}ImportResult"),
+            IMPORT_RESULT,
+            std::slice::from_ref(&id),
+        ),
+    ] {
+        let type_name = import.opt_str(type_key).unwrap_or(&default);
+        if defs.contains_key(type_name) {
+            return refuse(format!(
+                "{context} cannot generate the already declared $defs.{type_name}."
+            ));
+        }
+        defs.insert(type_name, addressed_schema(template, keys, &context)?);
+        mutation.insert(
+            role,
+            Object::from_iter([("$ref", format!("#/$defs/{type_name}").into())]).into(),
+        );
+    }
+    mutation.insert("touches", vec![entity].into());
+    mutations.insert(name, mutation.into());
+    Ok(())
+}

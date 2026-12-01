@@ -210,3 +210,199 @@ fn two_entities_may_not_share_an_authoring_state() {
         "{message}"
     );
 }
+
+fn notes_definition() -> Json {
+    json(include_str!(
+        "../../../examples/notes/notes.projections.json"
+    ))
+}
+
+#[test]
+fn shorthand_emits_every_committed_notes_artefact_byte_for_byte() {
+    use clerkenwell_codegen::{generate, Config, Mode};
+    let config =
+        Config::load(&common::notebook_dir().join("../../examples/notes/clerkenwell-codegen.json"))
+            .unwrap();
+    generate(&config, Mode::Check).unwrap();
+}
+
+#[test]
+fn schema_fields_follow_property_types_and_presence_including_references() {
+    let mut input = notes_definition();
+    set(&mut input, "/$defs/Count", json(r#"{"type":"integer"}"#));
+    merge(
+        &mut input,
+        "/$defs/NoteDocument/properties",
+        json(
+            r##"{
+        "count":{"$ref":"#/$defs/Count"}, "ratio":{"type":"number"}, "visible":{"type":"boolean"}
+    }"##,
+        ),
+    );
+    let definition = validate(input).unwrap();
+    let plan = testing::document(&definition).get("collaboration").unwrap();
+    for (name, codec) in [
+        ("count", "integer"),
+        ("ratio", "number"),
+        ("visible", "boolean"),
+        ("title", "string"),
+    ] {
+        let field = plan
+            .pointer(&format!("/entities/Note/fields/{name}"))
+            .unwrap();
+        assert_eq!(
+            field.pointer("/storage/key").and_then(Json::as_str),
+            Some(name)
+        );
+        assert_eq!(
+            field.pointer("/storage/container").and_then(Json::as_str),
+            Some("note")
+        );
+        assert_eq!(
+            field.pointer("/value/codec").and_then(Json::as_str),
+            Some(codec)
+        );
+        assert_eq!(
+            field.get("required").and_then(Json::as_bool),
+            Some(name == "title")
+        );
+    }
+}
+
+#[test]
+fn generated_imports_have_distinct_types_and_use_the_authoring_address() {
+    let mut input = notebook_document();
+    for entity in ["Note", "Board"] {
+        let path = format!("/collaboration/entities/{entity}/authoringState");
+        set(
+            &mut input,
+            &format!("{path}/importMutation"),
+            json(&format!(r#"{{"name":"{entity}.import"}}"#)),
+        );
+        set(
+            &mut input,
+            &format!("{path}/storeParams"),
+            json(r#"["workspace"]"#),
+        );
+    }
+    set(
+        &mut input,
+        "/collaboration/entities/Board/authoringState/document",
+        json(r#""shared""#),
+    );
+    let definition = validate(input).unwrap();
+    let doc = testing::document(&definition);
+    for (entity, id, params) in [
+        ("Note", "note_id", vec!["note_id", "workspace"]),
+        ("Board", "board_id", vec!["workspace"]),
+    ] {
+        let mutation = doc
+            .get("mutations")
+            .unwrap()
+            .get(&format!("{entity}.import"))
+            .unwrap();
+        assert_eq!(mutation.get("touches"), Some(&Json::from(vec![entity])));
+        let defs = doc.get("$defs").unwrap();
+        let params_name = format!("{entity}ImportParams");
+        let result_name = format!("{entity}ImportResult");
+        for (role, ty) in [("params", &params_name), ("result", &result_name)] {
+            assert_eq!(
+                mutation.get(role).unwrap().get("$ref"),
+                Some(&Json::from(format!("#/$defs/{ty}")))
+            );
+        }
+        let mut required = params;
+        required.extend([
+            "operation_id",
+            "exchange_mode",
+            "update_base64",
+            "peer_nonces",
+        ]);
+        assert_eq!(
+            defs.get(&params_name).unwrap().get("required"),
+            Some(&Json::from(required))
+        );
+        assert_eq!(
+            defs.get(&result_name).unwrap().get("required"),
+            Some(&Json::from(vec![
+                id,
+                "etag",
+                "accepted_frontier_base64",
+                "missing_update_base64"
+            ]))
+        );
+        if entity == "Board" {
+            assert!(defs
+                .get(&params_name)
+                .unwrap()
+                .get("properties")
+                .unwrap()
+                .get(id)
+                .is_none());
+        }
+    }
+}
+
+#[test]
+fn shorthand_refusals_name_the_bad_declaration() {
+    for (path, value, expected) in [
+        (
+            "/$defs/NoteDocument/properties/body/x-clerkenwell/storage",
+            r#""unknown""#,
+            "x-clerkenwell/storage",
+        ),
+        (
+            "/$defs/NoteDocument/properties/status/x-clerkenwell/writers",
+            r#"{"visitor":"immutable"}"#,
+            "writers",
+        ),
+        (
+            "/$defs/NoteDocument/properties/body/type",
+            r#""number""#,
+            "cannot derive text",
+        ),
+        (
+            "/$defs/NoteDocument/properties/title",
+            r#"{"type":"array","items":{"type":"string"}}"#,
+            "explicit collaboration field table",
+        ),
+        (
+            "/$defs/NoteDocument/properties/title",
+            r##"{"$ref":"#/$defs/Missing"}"##,
+            "schema reference",
+        ),
+        (
+            "/collaboration/entities/Note/authoringState/importMutation/name",
+            r#""note.create""#,
+            "already declared mutation",
+        ),
+        (
+            "/collaboration/entities/Note/authoringState/importMutation/paramsType",
+            r#""NoteDocument""#,
+            "already declared $defs.NoteDocument",
+        ),
+        (
+            "/collaboration/entities/Note/authoringState/storeParams",
+            r#"["intent"]"#,
+            "repeats the parameter intent",
+        ),
+    ] {
+        let mut input = notes_definition();
+        set(&mut input, path, json(value));
+        let message = refusal(input);
+        assert!(message.contains(expected), "{path}: {message}");
+    }
+}
+
+#[test]
+fn a_generated_import_can_be_the_only_mutation() {
+    let mut input = notes_definition();
+    set(&mut input, "/mutations", json("{}"));
+    let definition = validate(input).unwrap();
+    let mutations = testing::document(&definition)
+        .get("mutations")
+        .unwrap()
+        .as_object()
+        .unwrap();
+    assert_eq!(mutations.keys().collect::<Vec<_>>(), ["note.importUpdate"]);
+}

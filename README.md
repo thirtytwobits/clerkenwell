@@ -28,6 +28,22 @@ conflict policy, so the second writer is refused:
 Conflict: The Note edit by grace conflicts with the policy of: status.
 ```
 
+The notes definition declares each document field in its JSON Schema. For example, the
+`status` property sets both its allowed values and who may change them.
+
+```json
+{
+  "status": {
+    "type": "string",
+    "enum": ["draft", "review", "published"],
+    "x-clerkenwell": { "conflict": "explicit", "writers": { "agent": "immutable" } }
+  }
+}
+```
+
+The generator derives the field table and the replica import mutation from the
+[notes definition](examples/notes/notes.projections.json).
+
 ## Terms
 
 | Term | Meaning |

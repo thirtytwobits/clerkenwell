@@ -59,6 +59,27 @@ schema. `enumDescriptions` maps a string enum's values to descriptions; Rust doc
 variant with its description, and the generated JSON Schema writes the enum as described
 constants.
 
+## Collaborative fields and imports
+
+Set a collaboration entity’s `fields` to `"schema"` to derive its field table from the
+document schema’s top-level properties. String, boolean, integer and number properties use
+their corresponding codecs, including through local schema references. The schema’s
+`required` array determines field presence. Use the explicit field table for nested paths,
+nullable codecs and collection layouts.
+
+A scalar uses the root container, its property name as the key, and `lastWriterWins`.
+The entity ID defaults to `derivedIdentity`. Set `x-clerkenwell.storage` on a string property
+to `text` to merge edits in a text container named for the property, or to `derivedRevision`
+to materialise the accepted revision. Derived fields default to `immutable`. The annotation
+also accepts `conflict` and per-actor `writers` policies.
+
+A string-valued `authoringState.importMutation` names a declared mutation. An object such as
+`{"name":"board.importUpdate"}` generates the mutation and its parameter and result schemas.
+The input uses the same document ID and store parameters as the authoring projection. The
+result identifies the document by its ID. The generated types are named `BoardImportParams`
+and `BoardImportResult` for a `Board` entity. Set `paramsType`, `resultType` or `description`
+on the import declaration to choose their public names or the mutation’s description.
+
 ## Importing JSON Schema
 
 The generator's `schemaImports` lists JSON Schema bundles with `$defs`. Each definition name has

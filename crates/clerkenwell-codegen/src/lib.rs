@@ -24,6 +24,7 @@ mod replica;
 mod rust;
 mod schema;
 mod schema_imports;
+mod shorthand;
 mod typescript;
 mod validate;
 
