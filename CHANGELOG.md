@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Breaking
+
+- Generated import mutations require the writer’s collaboration schema version and a frontier
+  or etag fence. Results report the accepted operation ID, duplicate status and schema version.
+- Creating a document through a bootstrap import requires a frontier fence.
+
 ## 0.20.0
 
 ### Breaking

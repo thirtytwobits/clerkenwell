@@ -110,6 +110,8 @@ edited.replaceDocument({ ...edited.currentDocument(), body });
 await grace.projectionMutate("note.importUpdate", {
   note_id,
   operation_id: "grace-body",
+  collaboration_schema_version: read.snapshot.schema_version,
+  fence: { kind: "etag", expected_etag: read.snapshot.etag },
   exchange_mode: "incremental",
   base_frontier_base64: read.snapshot.accepted_frontier_base64,
   update_base64: edited.exportIncrementalUpdateBase64(read.snapshot.accepted_frontier_base64),

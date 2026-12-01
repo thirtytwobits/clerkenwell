@@ -47,9 +47,20 @@ export type NoteMutationResult = {
   "etag": string;
 };
 
+export type CollaborationImportFence =
+  | {
+  "kind": "frontier";
+}
+  | {
+  "kind": "etag";
+  "expected_etag": string;
+};
+
 export type ReplicaUpdateParams = {
   "note_id": string;
   "operation_id": string;
+  "collaboration_schema_version": number;
+  "fence": CollaborationImportFence;
   "exchange_mode": CollaborationExchangeMode;
   "base_frontier_base64"?: string;
   "update_base64": string;
@@ -59,6 +70,9 @@ export type ReplicaUpdateParams = {
 
 export type ReplicaUpdateResult = {
   "note_id": string;
+  "operation_id": string;
+  "duplicate": boolean;
+  "collaboration_schema_version": number;
   "etag": string;
   "accepted_frontier_base64": string;
   "missing_update_base64": string;

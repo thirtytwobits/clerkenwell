@@ -53,11 +53,27 @@ pub struct NoteMutationResult {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema, PartialEq)]
+#[serde(tag = "kind", deny_unknown_fields)]
+pub enum CollaborationImportFence {
+    #[serde(rename = "frontier")]
+    Frontier {},
+    #[serde(rename = "etag")]
+    Etag {
+        #[schemars(transform = SchemaConstraint::new("", "minLength", SchemaConstraintValue::Integer(1)))]
+        expected_etag: String,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct ReplicaUpdateParams {
     pub note_id: String,
     #[schemars(transform = SchemaConstraint::new("", "minLength", SchemaConstraintValue::Integer(1)))]
     pub operation_id: String,
+    #[schemars(transform = SchemaConstraint::new("", "minimum", SchemaConstraintValue::Integer(1)))]
+    #[schemars(transform = SchemaConstraint::new("", "maximum", SchemaConstraintValue::Integer(4294967295)))]
+    pub collaboration_schema_version: i64,
+    pub fence: CollaborationImportFence,
     pub exchange_mode: CollaborationExchangeMode,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub base_frontier_base64: Option<String>,
@@ -72,6 +88,12 @@ pub struct ReplicaUpdateParams {
 #[serde(deny_unknown_fields)]
 pub struct ReplicaUpdateResult {
     pub note_id: String,
+    #[schemars(transform = SchemaConstraint::new("", "minLength", SchemaConstraintValue::Integer(1)))]
+    pub operation_id: String,
+    pub duplicate: bool,
+    #[schemars(transform = SchemaConstraint::new("", "minimum", SchemaConstraintValue::Integer(1)))]
+    #[schemars(transform = SchemaConstraint::new("", "maximum", SchemaConstraintValue::Integer(4294967295)))]
+    pub collaboration_schema_version: i64,
     pub etag: String,
     pub accepted_frontier_base64: String,
     pub missing_update_base64: String,
@@ -240,8 +262,8 @@ pub const NOTES_AUTHORING_STATE_PROJECTION_PARAMS_SCHEMA: &str = r#"{"type":"obj
 pub const NOTES_AUTHORING_STATE_PROJECTION_SNAPSHOT_SCHEMA: &str = r##"{"type":"object","additionalProperties":false,"required":["schema_version","accepted_frontier_base64","update_base64","etag","exchange_modes","peer_block","replaces_held"],"properties":{"schema_version":{"type":"integer","minimum":0,"maximum":4294967295,"description":"The layout version the document's operations are written in."},"accepted_frontier_base64":{"type":"string","description":"The frontier of the accepted state this delivery leaves its client holding."},"update_base64":{"type":"string","description":"The accepted operations this delivery adds: every one in a snapshot, and in a patch those after the frontier its client held."},"etag":{"type":"string","description":"The accepted state's etag."},"exchange_modes":{"type":"array","items":{"$ref":"#/$defs/CollaborationExchangeMode"},"description":"How the store accepts an import of this document."},"peer_block":{"$ref":"#/$defs/AuthoringPeerBlock"},"replaces_held":{"type":"boolean","description":"Whether the client replaces what it holds with this delivery, because what it named holding is not of this document's history."}},"$defs":{"AuthoringPeerBlock":{"type":"object","additionalProperties":false,"required":["nonce","base","index_bits"],"description":"A block of peers allocated to the subscriber: every peer whose bits above the low index_bits are base's. An import names the block by its nonce.","properties":{"nonce":{"type":"string"},"base":{"type":"string","description":"The block's first peer, in decimal."},"index_bits":{"type":"integer","minimum":0,"maximum":4294967295}}},"CollaborationExchangeMode":{"type":"string","enum":["incremental","bootstrap"],"description":"Whether an import creates a document (bootstrap) or edits one (incremental)."}}}"##;
 pub const NOTE_CREATE_MUTATION_PARAMS_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"required":["title"],"properties":{"title":{"type":"string","minLength":1}}}"#;
 pub const NOTE_CREATE_MUTATION_RESULT_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"required":["note_id","etag"],"properties":{"note_id":{"type":"string"},"etag":{"type":"string"}}}"#;
-pub const NOTE_IMPORT_UPDATE_MUTATION_PARAMS_SCHEMA: &str = r##"{"type":"object","additionalProperties":false,"required":["note_id","operation_id","exchange_mode","update_base64","peer_nonces"],"properties":{"note_id":{"type":"string"},"operation_id":{"type":"string","minLength":1},"exchange_mode":{"$ref":"#/$defs/CollaborationExchangeMode"},"base_frontier_base64":{"type":"string"},"update_base64":{"type":"string","minLength":1},"peer_nonces":{"type":"array","description":"The nonce of every peer block the update's operations are written under.","items":{"type":"string"}},"intent":{"type":"string","description":"Why the writer made the change."}},"$defs":{"CollaborationExchangeMode":{"type":"string","enum":["incremental","bootstrap"],"description":"Whether an import creates a document (bootstrap) or edits one (incremental)."}}}"##;
-pub const NOTE_IMPORT_UPDATE_MUTATION_RESULT_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"required":["note_id","etag","accepted_frontier_base64","missing_update_base64"],"properties":{"note_id":{"type":"string"},"etag":{"type":"string"},"accepted_frontier_base64":{"type":"string"},"missing_update_base64":{"type":"string"}}}"#;
+pub const NOTE_IMPORT_UPDATE_MUTATION_PARAMS_SCHEMA: &str = r##"{"type":"object","additionalProperties":false,"required":["note_id","operation_id","collaboration_schema_version","exchange_mode","fence","update_base64","peer_nonces"],"properties":{"note_id":{"type":"string"},"operation_id":{"type":"string","minLength":1},"collaboration_schema_version":{"type":"integer","minimum":1,"maximum":4294967295},"fence":{"$ref":"#/$defs/CollaborationImportFence"},"exchange_mode":{"$ref":"#/$defs/CollaborationExchangeMode"},"base_frontier_base64":{"type":"string","description":"Required for incremental imports under either fence."},"update_base64":{"type":"string","minLength":1},"peer_nonces":{"type":"array","description":"The nonce of every peer block the update's operations are written under.","items":{"type":"string"}},"intent":{"type":"string","description":"Why the writer made the change."}},"$defs":{"CollaborationImportFence":{"type":"object","oneOf":[{"type":"object","additionalProperties":false,"properties":{"kind":{"const":"frontier"}},"required":["kind"]},{"type":"object","additionalProperties":false,"required":["kind","expected_etag"],"properties":{"kind":{"const":"etag"},"expected_etag":{"type":"string","minLength":1}}}]},"CollaborationExchangeMode":{"type":"string","enum":["incremental","bootstrap"],"description":"Whether an import creates a document (bootstrap) or edits one (incremental)."}}}"##;
+pub const NOTE_IMPORT_UPDATE_MUTATION_RESULT_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"required":["note_id","operation_id","duplicate","collaboration_schema_version","etag","accepted_frontier_base64","missing_update_base64"],"properties":{"note_id":{"type":"string"},"operation_id":{"type":"string","minLength":1},"duplicate":{"type":"boolean"},"collaboration_schema_version":{"type":"integer","minimum":1,"maximum":4294967295},"etag":{"type":"string"},"accepted_frontier_base64":{"type":"string"},"missing_update_base64":{"type":"string"}}}"#;
 
 pub static GENERATED_PROJECTION_SPECS: &[GeneratedProjectionSpec] = &[GeneratedProjectionSpec {
     name: NOTES_AUTHORING_STATE_PROJECTION,

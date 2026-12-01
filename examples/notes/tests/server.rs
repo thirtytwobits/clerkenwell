@@ -223,10 +223,8 @@ fn document(replica: &CollaborationReplica) -> Value {
     replica.materialized_document("client").expect("a note")
 }
 
-/// Edits a replica of `note_id`'s `state` under the first peer of the block
-/// the state allocated, and sends what it recorded.
-async fn edit(
-    client: &mut Client,
+/// An incremental import under the peer allocated by the authoring state.
+fn prepare_edit(
     note_id: &str,
     state: &Value,
     operation_id: &str,
@@ -246,20 +244,28 @@ async fn edit(
     change(&mut note);
     replica.replace_document(&note).expect("an edit");
     let base = frontier(state);
-    let response = client
-        .mutate(
-            "note.importUpdate",
-            json!({
-                "note_id": note_id,
-                "operation_id": operation_id,
-                "exchange_mode": "incremental",
-                "base_frontier_base64": base,
-                "update_base64": replica.export_incremental_update_base64(&base).expect("an update"),
-                "peer_nonces": [block["nonce"]],
-            }),
-        )
-        .await;
-    (replica, response)
+    let params = json!({
+        "note_id": note_id,
+        "operation_id": operation_id,
+        "collaboration_schema_version": state["schema_version"],
+        "fence": {"kind": "frontier"},
+        "exchange_mode": "incremental",
+        "base_frontier_base64": base,
+        "update_base64": replica.export_incremental_update_base64(&base).expect("an update"),
+        "peer_nonces": [block["nonce"]],
+    });
+    (replica, params)
+}
+
+async fn edit(
+    client: &mut Client,
+    note_id: &str,
+    state: &Value,
+    operation_id: &str,
+    change: impl FnOnce(&mut Value),
+) -> (CollaborationReplica, Value) {
+    let (replica, params) = prepare_edit(note_id, state, operation_id, change);
+    (replica, client.mutate("note.importUpdate", params).await)
 }
 
 /// The frontier an accepted edit leaves the note at.
@@ -364,6 +370,7 @@ async fn a_refused_status_carries_what_its_writer_lacks_to_rebase() {
         .expect("take what the writer lacks");
     // The refused operations stay under the block they were written under.
     let rebased_state = json!({
+        "schema_version": grace_state["schema_version"],
         "accepted_frontier_base64": error["data"]["accepted_frontier_base64"],
         "update_base64": refused.export_update_base64().expect("the rebased replica"),
         "peer_block": grace_state["peer_block"],
@@ -420,4 +427,116 @@ async fn a_connection_naming_no_writer_is_refused() {
         Err(error) => panic!("expected an unauthorised response, got {error}"),
         Ok(_) => panic!("a connection naming no writer was served"),
     }
+}
+
+#[tokio::test]
+async fn a_generated_import_checks_the_writers_version_and_etag_and_acknowledges_retries() {
+    let server = ProjectionServer::new(NotesServer::default(), PUBLICATION_WINDOW, COMMAND_LIMIT);
+    let mut writer = Client::ipc(server.clone(), "grace");
+    let mut other = Client::ipc(server, "ada");
+    let id = create(&mut writer, "Launch plan").await;
+    let state = writer.subscribe(&id).await;
+    let other_state = other.subscribe(&id).await;
+    let (_, mut params) = prepare_edit(&id, &state, "edit-notes", |doc| {
+        doc["body"] = json!("Ready")
+    });
+    params["fence"] = json!({"kind":"etag","expected_etag":state["etag"]});
+    let (_, mut competing) = prepare_edit(&id, &other_state, "late-edit", |doc| {
+        doc["body"] = json!("Other edit")
+    });
+    competing["fence"] = params["fence"].clone();
+
+    let mut wrong = params.clone();
+    wrong["collaboration_schema_version"] = json!(state["schema_version"].as_u64().unwrap() + 1);
+    let refusal = writer.mutate("note.importUpdate", wrong.clone()).await;
+    assert_eq!(
+        refusal["error"]["data"]["actual"], wrong["collaboration_schema_version"],
+        "{refusal}"
+    );
+    assert_eq!(
+        refusal["error"]["data"]["expected"],
+        state["schema_version"]
+    );
+    for fence in [json!({"kind":"frontier"}), params["fence"].clone()] {
+        let mut unbased = params.clone();
+        unbased["fence"] = fence;
+        unbased
+            .as_object_mut()
+            .unwrap()
+            .remove("base_frontier_base64");
+        let reply = writer.mutate("note.importUpdate", unbased).await;
+        assert_eq!(reply["error"]["data"]["code"], "invalid_params", "{reply}");
+    }
+    let first = writer.mutate("note.importUpdate", params.clone()).await;
+    let ack = &first["result"]["result"]["value"];
+    assert_eq!(ack["duplicate"], false, "{first}");
+    assert_eq!(ack["operation_id"], params["operation_id"]);
+    assert_eq!(ack["collaboration_schema_version"], state["schema_version"]);
+    assert_ne!(ack["etag"], state["etag"]);
+    let retry = writer.mutate("note.importUpdate", params).await;
+    let duplicate = &retry["result"]["result"]["value"];
+    assert_eq!(duplicate["duplicate"], true, "{retry}");
+    assert_eq!(duplicate["operation_id"], ack["operation_id"]);
+    assert_eq!(
+        duplicate["collaboration_schema_version"],
+        ack["collaboration_schema_version"]
+    );
+    assert_eq!(duplicate["etag"], ack["etag"]);
+
+    let refusal = other.mutate("note.importUpdate", competing).await;
+    assert_eq!(
+        refusal["error"]["data"]["conflict_kind"], "collaboration_revision",
+        "{refusal}"
+    );
+    assert_eq!(refusal["error"]["data"]["expected_etag"], state["etag"]);
+    assert_eq!(refusal["error"]["data"]["current_etag"], ack["etag"]);
+}
+
+#[tokio::test]
+async fn a_generated_frontier_import_can_bootstrap_without_a_base_frontier() {
+    let server = ProjectionServer::new(NotesServer::default(), PUBLICATION_WINDOW, COMMAND_LIMIT);
+    let id = CollaborationDocumentId::new(NOTE.name, "new-note");
+    let actor = Principal::new("grace", ActorKind::Human);
+    let block = server.application().service().allocate_peers(&actor, &id);
+    let seed = json!({"title":"Draft","body":"","status":"draft"});
+    let replica = CollaborationReplica::from_document(NOTE, &seed, block.base).unwrap();
+    let params = json!({
+        "note_id": id.resource_id,
+        "operation_id": "create-note",
+        "exchange_mode":"bootstrap",
+        "collaboration_schema_version": NOTE.schema_version,
+        "fence":{"kind":"frontier"},
+        "update_base64":replica.export_update_base64().unwrap(),
+        "peer_nonces":[block.nonce],
+    });
+    let mut client = Client::ipc(server, &actor.id);
+    for malformed in [
+        Value::Null,
+        json!({"kind":"etag"}),
+        json!({"kind":"frontier","expected_etag":"ignored"}),
+    ] {
+        let mut invalid = params.clone();
+        invalid["fence"] = malformed;
+        let reply = client.mutate("note.importUpdate", invalid).await;
+        assert_eq!(reply["error"]["data"]["code"], "invalid_params", "{reply}");
+    }
+    let mut fenced_creation = params.clone();
+    fenced_creation["fence"] = json!({"kind":"etag","expected_etag":"previous-document"});
+    let reply = client.mutate("note.importUpdate", fenced_creation).await;
+    assert_eq!(reply["error"]["data"]["code"], "invalid_params", "{reply}");
+    for required in ["fence", "collaboration_schema_version"] {
+        let mut invalid = params.clone();
+        invalid.as_object_mut().unwrap().remove(required);
+        let reply = client.mutate("note.importUpdate", invalid).await;
+        assert_eq!(reply["error"]["data"]["code"], "invalid_params", "{reply}");
+    }
+    let reply = client.mutate("note.importUpdate", params.clone()).await;
+    let ack = &reply["result"]["result"]["value"];
+    assert_eq!(ack["operation_id"], params["operation_id"], "{reply}");
+    assert_eq!(
+        ack["collaboration_schema_version"],
+        params["collaboration_schema_version"]
+    );
+    assert_eq!(ack["duplicate"], false);
+    assert_eq!(client.subscribe(&id.resource_id).await["etag"], ack["etag"]);
 }

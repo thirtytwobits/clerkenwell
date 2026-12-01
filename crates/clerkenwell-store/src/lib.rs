@@ -1814,6 +1814,12 @@ impl CollaborationService {
                 }
                 Some(current) => current.clone(),
                 None if request.exchange_mode == CollaborationExchangeMode::Bootstrap => {
+                    if matches!(request.fence, ImportFence::Etag(_)) {
+                        return Err(StoreError::invalid_request(
+                            "An etag fence requires an existing document.",
+                        )
+                        .into());
+                    }
                     let authoring = CollaborationReplica::from_versioned_update_base64(
                         plan,
                         request.schema_version,

@@ -314,7 +314,9 @@ fn generated_imports_have_distinct_types_and_use_the_authoring_address() {
         let mut required = params;
         required.extend([
             "operation_id",
+            "collaboration_schema_version",
             "exchange_mode",
+            "fence",
             "update_base64",
             "peer_nonces",
         ]);
@@ -326,6 +328,9 @@ fn generated_imports_have_distinct_types_and_use_the_authoring_address() {
             defs.get(&result_name).unwrap().get("required"),
             Some(&Json::from(vec![
                 id,
+                "operation_id",
+                "duplicate",
+                "collaboration_schema_version",
                 "etag",
                 "accepted_frontier_base64",
                 "missing_update_base64"
@@ -346,6 +351,11 @@ fn generated_imports_have_distinct_types_and_use_the_authoring_address() {
 #[test]
 fn shorthand_refusals_name_the_bad_declaration() {
     for (path, value, expected) in [
+        (
+            "/$defs/CollaborationImportFence",
+            r#"{"type":"string"}"#,
+            "$defs.CollaborationImportFence",
+        ),
         (
             "/$defs/NoteDocument/properties/body/x-clerkenwell/storage",
             r#""unknown""#,

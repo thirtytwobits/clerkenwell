@@ -80,6 +80,12 @@ result identifies the document by its ID. The generated types are named `BoardIm
 and `BoardImportResult` for a `Board` entity. Set `paramsType`, `resultType` or `description`
 on the import declaration to choose their public names or the mutation’s description.
 
+The writer sends the `schema_version` it used to produce the update in
+`collaboration_schema_version`. The required `fence` is either `{"kind":"frontier"}` or
+`{"kind":"etag","expected_etag":"…"}`. An incremental import supplies `base_frontier_base64`
+under either fence. A bootstrap uses the frontier fence and can omit the base frontier.
+The result includes the accepted `operation_id`, `duplicate` and `collaboration_schema_version`.
+
 ## Importing JSON Schema
 
 The generator's `schemaImports` lists JSON Schema bundles with `$defs`. Each definition name has
