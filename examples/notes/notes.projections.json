@@ -16,7 +16,26 @@
       }
     }
   },
-  "projections": {},
+  "projections": {
+    "notes.list": {
+      "description": "Every note, with its title and status.",
+      "params": {
+        "$ref": "#/$defs/NotesListParams"
+      },
+      "snapshot": {
+        "$ref": "#/$defs/NotesListSnapshot"
+      },
+      "patch": {
+        "$ref": "#/$defs/NotesListPatch"
+      },
+      "dependsOn": [
+        "Note"
+      ],
+      "materialization": {
+        "strategy": "reset"
+      }
+    }
+  },
   "mutations": {
     "note.create": {
       "description": "Creates a note with a title, and returns its id and etag.",
@@ -25,6 +44,20 @@
       },
       "result": {
         "$ref": "#/$defs/NoteMutationResult"
+      },
+      "touches": [
+        "Note"
+      ]
+    }
+  },
+  "commands": {
+    "note.delete": {
+      "description": "Deletes a note and reports whether it existed.",
+      "params": {
+        "$ref": "#/$defs/NoteDeleteParams"
+      },
+      "result": {
+        "$ref": "#/$defs/NoteDeleteResult"
       },
       "touches": [
         "Note"
@@ -82,18 +115,13 @@
           }
         },
         "status": {
-          "type": "string",
-          "enum": [
-            "draft",
-            "review",
-            "published"
-          ],
           "x-clerkenwell": {
             "conflict": "explicit",
             "writers": {
               "agent": "immutable"
             }
-          }
+          },
+          "$ref": "#/$defs/NoteDocumentStatus"
         }
       }
     },
@@ -123,6 +151,100 @@
         },
         "etag": {
           "type": "string"
+        }
+      }
+    },
+    "NoteDocumentStatus": {
+      "type": "string",
+      "enum": [
+        "draft",
+        "review",
+        "published"
+      ]
+    },
+    "NoteSummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "note_id",
+        "title",
+        "status"
+      ],
+      "properties": {
+        "note_id": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/NoteDocumentStatus"
+        }
+      }
+    },
+    "NotesListParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {}
+    },
+    "NotesListSnapshot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "notes"
+      ],
+      "properties": {
+        "notes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/NoteSummary"
+          }
+        }
+      }
+    },
+    "NotesListPatch": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "notes"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "reset"
+          ]
+        },
+        "notes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/NoteSummary"
+          }
+        }
+      }
+    },
+    "NoteDeleteParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "note_id"
+      ],
+      "properties": {
+        "note_id": {
+          "type": "string"
+        }
+      }
+    },
+    "NoteDeleteResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "deleted"
+      ],
+      "properties": {
+        "deleted": {
+          "type": "boolean"
         }
       }
     }

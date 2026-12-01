@@ -13,6 +13,11 @@
 - `useWatchedProjection` accepts optional `timers` and `initialSnapshotTimeoutMs`.
   Changing either starts a fresh watch.
 
+### Added
+
+- The notes example serves a resumable list of note titles and statuses and publishes list
+  changes from the store’s change feed.
+
 ## 0.20.0
 
 ### Breaking

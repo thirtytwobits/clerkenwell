@@ -2,6 +2,49 @@
   "version": 1,
   "projections": [
     {
+      "projection": "notes.list",
+      "strategy": "reset",
+      "snapshot": {
+        "projection": "notes.list",
+        "value": {
+          "notes": [
+            {
+              "note_id": "fixture",
+              "title": "fixture",
+              "status": "draft"
+            }
+          ]
+        }
+      },
+      "cases": [
+        {
+          "kind": "reset",
+          "patch": {
+            "projection": "notes.list",
+            "value": {
+              "kind": "reset",
+              "notes": [
+                {
+                  "note_id": "fixture",
+                  "title": "fixture",
+                  "status": "draft"
+                }
+              ]
+            }
+          },
+          "expectedSnapshot": {
+            "notes": [
+              {
+                "note_id": "fixture",
+                "title": "fixture",
+                "status": "draft"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
       "projection": "notes.authoringState",
       "strategy": "replaceOrRemove",
       "snapshot": {

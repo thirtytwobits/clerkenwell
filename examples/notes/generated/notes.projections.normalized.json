@@ -78,7 +78,21 @@
     ],
     "version": 1
   },
-  "commands": [],
+  "commands": [
+    {
+      "description": "Deletes a note and reports whether it existed.",
+      "name": "note.delete",
+      "params": {
+        "$ref": "#/$defs/NoteDeleteParams"
+      },
+      "result": {
+        "$ref": "#/$defs/NoteDeleteResult"
+      },
+      "touches": [
+        "Note"
+      ]
+    }
+  ],
   "definitions": [
     {
       "additionalProperties": false,
@@ -236,6 +250,32 @@
     },
     {
       "additionalProperties": false,
+      "name": "NoteDeleteParams",
+      "properties": {
+        "note_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "note_id"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "name": "NoteDeleteResult",
+      "properties": {
+        "deleted": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "deleted"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
       "name": "NoteDocument",
       "properties": {
         "body": {
@@ -248,12 +288,7 @@
           "type": "string"
         },
         "status": {
-          "enum": [
-            "draft",
-            "review",
-            "published"
-          ],
-          "type": "string"
+          "$ref": "#/$defs/NoteDocumentStatus"
         },
         "title": {
           "minLength": 1,
@@ -270,6 +305,15 @@
       "type": "object"
     },
     {
+      "enum": [
+        "draft",
+        "review",
+        "published"
+      ],
+      "name": "NoteDocumentStatus",
+      "type": "string"
+    },
+    {
       "additionalProperties": false,
       "name": "NoteMutationResult",
       "properties": {
@@ -283,6 +327,72 @@
       "required": [
         "note_id",
         "etag"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "name": "NotesListParams",
+      "properties": {},
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "name": "NotesListPatch",
+      "properties": {
+        "kind": {
+          "enum": [
+            "reset"
+          ],
+          "type": "string"
+        },
+        "notes": {
+          "items": {
+            "$ref": "#/$defs/NoteSummary"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "kind",
+        "notes"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "name": "NotesListSnapshot",
+      "properties": {
+        "notes": {
+          "items": {
+            "$ref": "#/$defs/NoteSummary"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "notes"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "name": "NoteSummary",
+      "properties": {
+        "note_id": {
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/NoteDocumentStatus"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "note_id",
+        "title",
+        "status"
       ],
       "type": "object"
     },
@@ -446,6 +556,25 @@
       },
       "snapshot": {
         "$ref": "#/$defs/AuthoringState"
+      }
+    },
+    {
+      "dependsOn": [
+        "Note"
+      ],
+      "description": "Every note, with its title and status.",
+      "materialization": {
+        "strategy": "reset"
+      },
+      "name": "notes.list",
+      "params": {
+        "$ref": "#/$defs/NotesListParams"
+      },
+      "patch": {
+        "$ref": "#/$defs/NotesListPatch"
+      },
+      "snapshot": {
+        "$ref": "#/$defs/NotesListSnapshot"
       }
     }
   ],
