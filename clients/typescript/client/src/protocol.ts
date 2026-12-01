@@ -123,6 +123,7 @@ export type ProjectionErrorCode =
   | "not_found"
   | "conflict"
   | "validation_failed"
+  | "proposal_required"
   | "base_revision_in_future"
   | "stale_write"
   | "rate_limit"

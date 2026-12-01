@@ -15,7 +15,7 @@ use clapham_cli::{Cli, McpBackend};
 use clapham_conformance::scripted_access;
 use clapham_mcp_server::{Authenticator, Credential, HttpServer, OAuthIntrospector, Server};
 use clerkenwell_example_operations::conformance::{fixture, Seed};
-use clerkenwell_ops::DOCUMENT_RESOURCE;
+use clerkenwell_ops::{DOCUMENT_RESOURCE, PROPOSALS_RESOURCE};
 use serde_json::{json, Value};
 use tokio::io::AsyncReadExt;
 
@@ -83,7 +83,7 @@ fn http_server(set: ComposedSet) -> Result<HttpServer> {
         let oauth = introspector(&set)?;
         HttpServer::new(set, oauth)?
     };
-    Ok(server.resources([DOCUMENT_RESOURCE])?)
+    Ok(server.resources([DOCUMENT_RESOURCE, PROPOSALS_RESOURCE])?)
 }
 
 async fn run() -> Result<u8> {
@@ -125,7 +125,7 @@ async fn run() -> Result<u8> {
                     .ok_or("the launch token was not verified")?
             };
             Server::new(set, access)?
-                .resources([DOCUMENT_RESOURCE])?
+                .resources([DOCUMENT_RESOURCE, PROPOSALS_RESOURCE])?
                 .serve_stdio()
                 .await?
                 .waiting()

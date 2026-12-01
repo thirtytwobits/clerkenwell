@@ -52,7 +52,7 @@ field clerkenwell_store::CollaborationDocumentEdit::etag: String
 field clerkenwell_store::CollaborationDocumentEdit::intent: Option<String>
 field clerkenwell_store::CollaborationDocumentEdit::operation_id: String
 struct clerkenwell_store::CollaborationDocumentId
-derive clerkenwell_store::CollaborationDocumentId: Clone, Debug, Eq, Hash, PartialEq
+derive clerkenwell_store::CollaborationDocumentId: Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize, schemars::JsonSchema
 field clerkenwell_store::CollaborationDocumentId::entity: String
 fn clerkenwell_store::CollaborationDocumentId::new(entity: impl Into<String>, resource_id: impl Into<String>) -> Self
 field clerkenwell_store::CollaborationDocumentId::resource_id: String
@@ -137,6 +137,7 @@ field clerkenwell_store::CollaborationRuntimeCountersSnapshot::resident_document
 field clerkenwell_store::CollaborationRuntimeCountersSnapshot::resync_requirements: u64
 struct clerkenwell_store::CollaborationService { .. }
 derive clerkenwell_store::CollaborationService: Clone, Debug
+fn clerkenwell_store::CollaborationService::accept_proposal<E: From<StoreError>>(&self, doc: &CollaborationDocumentId, id: &str, accepter: &Principal, validate: impl Fn(&Value) -> Result<(), E>) -> Result<Proposal, E>
 fn clerkenwell_store::CollaborationService::allocate_peers(&self, principal: &Principal, document: &CollaborationDocumentId) -> PeerBlock
 fn clerkenwell_store::CollaborationService::attribution(&self, document: &CollaborationDocumentId) -> StoreResult<Option<CollaborationAttribution>>
 fn clerkenwell_store::CollaborationService::audit(&self, query: &CollaborationAuditQuery) -> StoreResult<Vec<CollaborationAuditRecord>>
@@ -151,6 +152,7 @@ fn clerkenwell_store::CollaborationService::detail(&self, plan: &'static Generat
 fn clerkenwell_store::CollaborationService::discard_audit_before(&self, cutoff: SystemTime) -> StoreResult<usize>
 fn clerkenwell_store::CollaborationService::edit<E: From<StoreError>>(&self, plan: &'static GeneratedCollaborationEntitySpec, edit: CollaborationDocumentEdit, validate: impl Fn(&Value) -> Result<(), E>) -> Result<CollaborationImportResult, E>
 fn clerkenwell_store::CollaborationService::edit_text<E: From<StoreError>>(&self, plan: &'static GeneratedCollaborationEntitySpec, edit: CollaborationTextEdit, validate: impl Fn(&Value) -> Result<(), E>) -> Result<CollaborationImportResult, E>
+fn clerkenwell_store::CollaborationService::enter_document(&self, document: &CollaborationDocumentId, principal: &Principal) -> Option<DocumentPresence>
 fn clerkenwell_store::CollaborationService::export_for_recovery(&self, actor: &Principal, document: &CollaborationDocumentId) -> StoreResult<Vec<u8>>
 fn clerkenwell_store::CollaborationService::history(&self, doc: &CollaborationDocumentId, after: Option<&ChangeCursor>, through: Option<&ChangeCursor>, limit: NonZeroUsize) -> StoreResult<ChangePage>
 fn clerkenwell_store::CollaborationService::import<E: From<StoreError>>(&self, plan: &'static GeneratedCollaborationEntitySpec, request: CollaborationImportRequest, validate: impl Fn(&Value) -> Result<(), E>) -> Result<CollaborationImportResult, E>
@@ -158,17 +160,24 @@ fn clerkenwell_store::CollaborationService::initialise_history(&self, doc: &Coll
 fn clerkenwell_store::CollaborationService::inspect(&self, entity: Option<&str>, resource_id: Option<&str>, limit: Option<usize>) -> StoreResult<(Vec<CollaborationDocumentInspection>, bool)>
 fn clerkenwell_store::CollaborationService::migrate<E: From<StoreError>>(&self, plan: &'static GeneratedCollaborationEntitySpec, document: &CollaborationDocumentId, from_schema_version: u32, migrated_update_base64: &str, validate: impl Fn(&Value) -> Result<(), E>) -> Result<CollaborationDocumentSummary, E>
 fn clerkenwell_store::CollaborationService::new(storage: impl CollaborationStoragePort + 'static, plans: &'static [GeneratedCollaborationEntitySpec], policy: CommitPolicy, key: PeerKey, source: impl Into<String>) -> Self
+fn clerkenwell_store::CollaborationService::proposal(&self, doc: &CollaborationDocumentId, id: &str) -> StoreResult<Proposal>
+fn clerkenwell_store::CollaborationService::proposals(&self, doc: &CollaborationDocumentId) -> StoreResult<Vec<Proposal>>
+fn clerkenwell_store::CollaborationService::propose<E: From<StoreError>>(&self, doc: &CollaborationDocumentId, proposer: &Principal, draft: ProposalDraft, validate: impl Fn(&Value) -> Result<(), E>) -> Result<Proposal, E>
 fn clerkenwell_store::CollaborationService::quarantine(&self, actor: &Principal, document: &CollaborationDocumentId, reason: &str) -> StoreResult<String>
 fn clerkenwell_store::CollaborationService::read_document(&self, plan: &'static GeneratedCollaborationEntitySpec, document: &CollaborationDocumentId) -> StoreResult<Option<CollaborationDocumentRead>>
 fn clerkenwell_store::CollaborationService::reindex(&self, actor: &Principal) -> StoreResult<(usize, String)>
+fn clerkenwell_store::CollaborationService::reject_proposal(&self, doc: &CollaborationDocumentId, id: &str, actor: &Principal, reason: String) -> StoreResult<Proposal>
 fn clerkenwell_store::CollaborationService::repair(&self, actor: &Principal, document: &CollaborationDocumentId, reason: &str) -> StoreResult<String>
 fn clerkenwell_store::CollaborationService::reset(&self, actor: &Principal, document: &CollaborationDocumentId) -> StoreResult<()>
+fn clerkenwell_store::CollaborationService::set_proposal_policy(&self, document: &CollaborationDocumentId, policy: ProposalPolicy) -> StoreResult<()>
 fn clerkenwell_store::CollaborationService::storage(&self) -> &dyn CollaborationStoragePort
 fn clerkenwell_store::CollaborationService::summaries(&self, entity: &str) -> StoreResult<Vec<CollaborationDocumentSummary>>
 fn clerkenwell_store::CollaborationService::summary(&self, document: &CollaborationDocumentId) -> StoreResult<Option<CollaborationDocumentSummary>>
 fn clerkenwell_store::CollaborationService::verify(&self, document: &CollaborationDocumentId) -> CollaborationDocumentInspection
 fn clerkenwell_store::CollaborationService::watch(&self, doc: &CollaborationDocumentId, after: Option<&ChangeCursor>) -> StoreResult<DocumentWatch>
+fn clerkenwell_store::CollaborationService::watch_proposals(&self, doc: &CollaborationDocumentId) -> StoreResult<ProposalWatch>
 fn clerkenwell_store::CollaborationService::with_traceparent(&self, traceparent: impl Into<String>) -> Self
+fn clerkenwell_store::CollaborationService::withdraw_proposal(&self, doc: &CollaborationDocumentId, id: &str, actor: &Principal) -> StoreResult<Proposal>
 trait clerkenwell_store::CollaborationStoragePort: std::fmt::Debug + Send + Sync
 fn clerkenwell_store::CollaborationStoragePort::append_audit(&self, record: &CollaborationAuditRecord) -> StoreResult<()>
 fn clerkenwell_store::CollaborationStoragePort::audit(&self, query: &CollaborationAuditQuery) -> StoreResult<Vec<CollaborationAuditRecord>>
@@ -213,6 +222,9 @@ derive clerkenwell_store::CommitPolicy: Clone, Copy, Debug, Eq, PartialEq
 field clerkenwell_store::CommitPolicy::attempts: NonZeroU32
 field clerkenwell_store::CommitPolicy::backoff: Duration
 field clerkenwell_store::CommitPolicy::retained_operations: usize
+struct clerkenwell_store::DocumentPresence { .. }
+derive clerkenwell_store::DocumentPresence: Debug
+impl Drop for clerkenwell_store::DocumentPresence
 struct clerkenwell_store::DocumentWatch { .. }
 fn clerkenwell_store::DocumentWatch::cursor(&self) -> &ChangeCursor
 async fn clerkenwell_store::DocumentWatch::next(&mut self) -> StoreResult<Option<ChangeEvent>>
@@ -231,6 +243,34 @@ struct clerkenwell_store::PeerKey { .. }
 derive clerkenwell_store::PeerKey: Clone
 impl fmt::Debug for clerkenwell_store::PeerKey
 fn clerkenwell_store::PeerKey::new(secret: impl AsRef<[u8]>) -> StoreResult<Self>
+struct clerkenwell_store::Proposal
+derive clerkenwell_store::Proposal: Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize
+field clerkenwell_store::Proposal::base_frontier_base64: String
+field clerkenwell_store::Proposal::document: CollaborationDocumentId
+field clerkenwell_store::Proposal::id: String
+field clerkenwell_store::Proposal::intent: Option<String>
+field clerkenwell_store::Proposal::proposer: Principal
+field clerkenwell_store::Proposal::status: ProposalStatus
+field clerkenwell_store::Proposal::update_base64: String
+struct clerkenwell_store::ProposalDraft
+derive clerkenwell_store::ProposalDraft: Clone, Debug, Deserialize, JsonSchema, Serialize
+field clerkenwell_store::ProposalDraft::base_frontier_base64: String
+field clerkenwell_store::ProposalDraft::edited: Value
+field clerkenwell_store::ProposalDraft::intent: Option<String>
+enum clerkenwell_store::ProposalPolicy
+derive clerkenwell_store::ProposalPolicy: Clone, Copy, Debug, Default, Deserialize, Eq, JsonSchema, PartialEq, Serialize
+variant clerkenwell_store::ProposalPolicy::AgentsMustPropose
+variant clerkenwell_store::ProposalPolicy::Direct
+variant clerkenwell_store::ProposalPolicy::WhenHumanPresent
+enum clerkenwell_store::ProposalStatus
+derive clerkenwell_store::ProposalStatus: Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize
+variant clerkenwell_store::ProposalStatus::Accepted { by: Principal, generation: u64 }
+variant clerkenwell_store::ProposalStatus::Open
+variant clerkenwell_store::ProposalStatus::Rejected { by: Principal, reason: String }
+variant clerkenwell_store::ProposalStatus::Withdrawn { by: Principal }
+struct clerkenwell_store::ProposalWatch { .. }
+async fn clerkenwell_store::ProposalWatch::next(&mut self) -> StoreResult<Option<&[Proposal]>>
+fn clerkenwell_store::ProposalWatch::snapshot(&self) -> &[Proposal]
 struct clerkenwell_store::StoreError
 derive clerkenwell_store::StoreError: Clone, Debug
 impl std::error::Error for clerkenwell_store::StoreError

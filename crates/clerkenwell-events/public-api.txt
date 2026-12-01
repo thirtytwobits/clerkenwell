@@ -16,6 +16,7 @@ field clerkenwell_events::ChangeCursor::resource_id: String
 field clerkenwell_events::ChangeCursor::store: String
 struct clerkenwell_events::ChangeData
 derive clerkenwell_events::ChangeData: Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize
+field clerkenwell_events::ChangeData::accepted_by: Option<Principal>
 field clerkenwell_events::ChangeData::diff: Vec<ChangeDelta>
 field clerkenwell_events::ChangeData::entity: String
 field clerkenwell_events::ChangeData::etag_after: Option<String>

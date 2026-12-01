@@ -14,6 +14,24 @@ use clerkenwell_schema::{
 };
 use serde_json::Value;
 
+/// Field paths that need another principal's approval and paths whose merge policy refuses the edit.
+#[derive(Debug, Default)]
+pub struct FieldDecision {
+    pub requires_proposal: Vec<String>,
+    pub conflicts: Vec<String>,
+}
+
+impl FieldDecision {
+    pub(crate) fn direct_conflicts(self) -> Vec<String> {
+        self.conflicts
+            .into_iter()
+            .chain(self.requires_proposal)
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect()
+    }
+}
+
 /// The declared field paths an edit `kind` made from `base` to `client`
 /// changes against their conflict policy for `kind`, given that the accepted
 /// document has meanwhile become `current`. Keyed item fields are reported as
@@ -28,6 +46,7 @@ pub fn conflicting_field_paths(
     judged_field_paths(plan, base, client, current, |field| {
         Some(field.conflict_for(kind))
     })
+    .direct_conflicts()
 }
 
 /// The declared field paths a document `kind` creates sets against the
@@ -41,26 +60,30 @@ pub fn creation_conflicting_field_paths(
     judged_field_paths(plan, &Value::Null, created, &Value::Null, |field| {
         field.writer_conflict(kind)
     })
+    .direct_conflicts()
 }
 
 /// The declared field paths an edit from `base` to `client` changes against
 /// the policy `policy` names for each field, given the accepted document
 /// `current`. A field `policy` names none for is not judged.
-fn judged_field_paths(
+pub(super) fn judged_field_paths(
     plan: &GeneratedCollaborationEntitySpec,
     base: &Value,
     client: &Value,
     current: &Value,
     policy: impl Fn(&GeneratedCollaborationFieldSpec) -> Option<GeneratedCollaborationConflict>,
-) -> Vec<String> {
+) -> FieldDecision {
     let mut conflicts = BTreeSet::new();
+    let mut proposals = BTreeSet::new();
     for field in plan.fields {
         let Some(conflict) = policy(field) else {
             continue;
         };
         if !matches!(
             conflict,
-            GeneratedCollaborationConflict::Explicit | GeneratedCollaborationConflict::Immutable
+            GeneratedCollaborationConflict::Explicit
+                | GeneratedCollaborationConflict::Immutable
+                | GeneratedCollaborationConflict::Propose
         ) || matches!(
             field.storage_kind,
             GeneratedCollaborationStorageKind::DerivedIdentity
@@ -81,14 +104,23 @@ fn judged_field_paths(
             let base_value = base_values.get(&key).unwrap_or(&Value::Null);
             let client_value = client_values.get(&key).unwrap_or(&Value::Null);
             let current_value = current_values.get(&key).unwrap_or(&Value::Null);
-            let conflict = match conflict {
+            let effective = if conflict == GeneratedCollaborationConflict::Propose {
+                if client_value != base_value {
+                    proposals.insert(key.clone());
+                }
+                field.conflict
+            } else {
+                conflict
+            };
+            let conflict = match effective {
                 GeneratedCollaborationConflict::Immutable => client_value != base_value,
                 GeneratedCollaborationConflict::Explicit => {
                     client_value != base_value
                         && current_value != base_value
                         && client_value != current_value
                 }
-                GeneratedCollaborationConflict::Merge
+                GeneratedCollaborationConflict::Propose
+                | GeneratedCollaborationConflict::Merge
                 | GeneratedCollaborationConflict::LastWriterWins => false,
             };
             if conflict {
@@ -96,7 +128,10 @@ fn judged_field_paths(
             }
         }
     }
-    conflicts.into_iter().collect()
+    FieldDecision {
+        conflicts: conflicts.into_iter().collect(),
+        requires_proposal: proposals.into_iter().collect(),
+    }
 }
 
 fn field_values(

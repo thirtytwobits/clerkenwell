@@ -29,6 +29,10 @@ mod history;
 pub use history::{ChangePage, DocumentWatch};
 mod error;
 mod peers;
+mod proposals;
+pub use proposals::{
+    DocumentPresence, Proposal, ProposalDraft, ProposalPolicy, ProposalStatus, ProposalWatch,
+};
 mod residency;
 mod version;
 
@@ -98,7 +102,7 @@ impl CollaborationFaults {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct CollaborationDocumentId {
     pub entity: String,
     pub resource_id: String,
@@ -182,6 +186,7 @@ enum Retried {
 /// One operation to commit over the envelope the service read.
 #[derive(Debug, Clone)]
 struct CollaborationCommit {
+    accepter: Option<Principal>,
     document: CollaborationDocumentId,
     /// The incarnation of a history the commit gives the document. `None`
     /// keeps the document's own, and mints one for a document that has none.
@@ -610,6 +615,7 @@ pub struct CollaborationService {
     source: Arc<str>,
     residency: Arc<Residency>,
     journal_wake: tokio::sync::watch::Sender<()>,
+    presence: Arc<RwLock<proposals::Presence>>,
     traceparent: Option<String>,
     #[cfg(test)]
     faults: CollaborationFaults,
@@ -791,6 +797,7 @@ impl CollaborationService {
             policy,
             key,
             journal_wake: tokio::sync::watch::channel(()).0,
+            presence: Default::default(),
             traceparent: None,
             residency: Arc::new(Residency::new(counters.clone())),
             counters,
@@ -855,6 +862,7 @@ impl CollaborationService {
             generation,
             actor,
             ChangeData {
+                accepted_by: None,
                 entity: document.entity.clone(),
                 resource_id: document.resource_id.clone(),
                 incarnation: incarnation.to_owned(),
@@ -1202,8 +1210,9 @@ impl CollaborationService {
                 }
                 return Err(operation_id_collision(&document, &operation_id));
             }
-            if !commit.has_new_operations
-                || envelope.checkpoint_sha256 == sha256_hex(&commit.accepted_update)
+            if commit.accepter.is_none()
+                && (!commit.has_new_operations
+                    || envelope.checkpoint_sha256 == sha256_hex(&commit.accepted_update))
             {
                 return Ok(CollaborationCommitOutcome::Duplicate(read.clone()));
             }
@@ -1275,6 +1284,18 @@ impl CollaborationService {
             &commit.actor,
             Some(envelope.generation),
         );
+        if let Some(accepter) = commit.accepter {
+            let proposal = envelope
+                .proposals
+                .get_mut(&operation_id)
+                .ok_or_else(|| proposals::missing(&operation_id))?;
+            proposal.decide(ProposalStatus::Accepted {
+                by: accepter.clone(),
+                generation: envelope.generation,
+            })?;
+            event.proposalstate = Some("accepted".into());
+            event.data.accepted_by = Some(accepter);
+        }
         event.intent = commit.intent;
         event.data.operation_id = Some(operation_id);
         event.data.etag_before = current_envelope
@@ -1294,18 +1315,25 @@ impl CollaborationService {
                 .map_err(|e| replica_error(&document, e))?;
         let head = self.append_node(&document, prior.as_ref(), event)?;
         envelope.history = Some(head.clone());
-        Ok(
-            match self.swap(&document, expected.as_deref(), &envelope)? {
-                Some(accepted) => {
-                    if let Some(event) = closed {
-                        self.publish_change(&event)
-                    }
-                    self.publish_change(&head.event);
-                    CollaborationCommitOutcome::Accepted(accepted)
-                }
-                None => CollaborationCommitOutcome::Stale,
-            },
-        )
+        // Hold the presence read lock through CAS so a subscription and an agent commit have a definite order.
+        let accepted = {
+            let presence = self
+                .presence
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if head.event.data.accepted_by.is_none() {
+                presence.check_direct(&document, &commit.actor, envelope.proposal_policy)?;
+            }
+            self.swap(&document, expected.as_deref(), &envelope)?
+        };
+        let Some(accepted) = accepted else {
+            return Ok(CollaborationCommitOutcome::Stale);
+        };
+        if let Some(event) = closed {
+            self.publish_change(&event)
+        }
+        self.publish_change(&head.event);
+        Ok(CollaborationCommitOutcome::Accepted(accepted))
     }
 
     /// The envelope `document` has once `commit` is accepted over `current`,
@@ -1353,6 +1381,11 @@ impl CollaborationService {
             .unwrap_or_else(new_incarnation);
         Ok(DurableCollaborationEnvelope {
             history: None,
+            proposal_policy: current.map(|e| e.proposal_policy).unwrap_or_default(),
+            proposals: current
+                .filter(|e| e.incarnation == incarnation)
+                .map(|e| e.proposals.clone())
+                .unwrap_or_default(),
             envelope_version: ENVELOPE_VERSION,
             entity: document.entity.clone(),
             resource_id: document.resource_id.clone(),
@@ -1476,7 +1509,7 @@ impl CollaborationService {
         retried: Retried,
         validate: impl Fn(&Value) -> Result<(), E>,
     ) -> Result<CollaborationImportResult, E> {
-        self.import_internal(plan, &request, retried, validate)
+        self.import_internal(plan, &request, retried, None, validate)
             .map_err(|failure| self.refuse(&request, failure))
     }
 
@@ -1713,6 +1746,7 @@ impl CollaborationService {
         plan: &'static GeneratedCollaborationEntitySpec,
         request: &CollaborationImportRequest,
         retried: Retried,
+        accepter: Option<&Principal>,
         validate: impl Fn(&Value) -> Result<(), E>,
     ) -> Result<CollaborationImportResult, ImportFailure<E>> {
         if request.schema_version != plan.schema_version {
@@ -1798,6 +1832,8 @@ impl CollaborationService {
                         .map_err(|error| StoreError::internal(error.to_string()))?;
                     DurableCollaborationEnvelope {
                         history: None,
+                        proposals: Default::default(),
+                        proposal_policy: Default::default(),
                         envelope_version: ENVELOPE_VERSION,
                         entity: request.document.entity.clone(),
                         resource_id: request.document.resource_id.clone(),
@@ -1827,6 +1863,9 @@ impl CollaborationService {
                     .into())
                 }
             };
+            if let Some(accepter) = accepter {
+                proposals::require_acceptance(&current, &request.operation_id, accepter)?;
+            }
             // A retry is answered with what its operation left, before
             // anything is judged of it again.
             if let Some(resident) = &read {
@@ -1836,6 +1875,13 @@ impl CollaborationService {
                     .iter()
                     .find(|operation| operation.operation_id == request.operation_id)
                 {
+                    if accepter.is_some() {
+                        return Err(operation_id_collision(
+                            &request.document,
+                            &request.operation_id,
+                        )
+                        .into());
+                    }
                     let retry = match retried {
                         Retried::ByUpdate => retained.update_sha256 == sha256_hex(&imported_update),
                         Retried::ByPrincipal => retained.actor == request.actor,
@@ -1880,11 +1926,26 @@ impl CollaborationService {
                 Some(_) => authoring.peers_with_new_operations(&request.update_base64),
             }
             .map_err(|error| replica_error(&request.document, error))?;
-            self.require_allocated_peers(request, &new_peers)?;
+            if accepter.is_some() {
+                let branch = &current.proposals[&request.operation_id];
+                if new_peers.iter().any(|peer| *peer != branch.peer) {
+                    return Err(corrupt_state(
+                        &request.document,
+                        "proposal holds operations outside its allocated peer",
+                    )
+                    .into());
+                }
+            } else {
+                self.require_allocated_peers(request, &new_peers)?;
+            }
             if read.is_none() {
-                let conflicts = authoring
-                    .policy_conflicts_for_creation(request.actor.kind)
+                let decision = authoring
+                    .assess_creation(request.actor.kind)
                     .map_err(|error| replica_error(&request.document, error))?;
+                if accepter.is_none() && !decision.requires_proposal.is_empty() {
+                    return Err(proposals::fields_require_review(decision.requires_proposal).into());
+                }
+                let conflicts = decision.conflicts;
                 if !conflicts.is_empty() {
                     return Err(StoreError::conflict(format!(
                         "The {} created by {} conflicts with the policy of: {}.",
@@ -1939,8 +2000,8 @@ impl CollaborationService {
                     })?;
             }
             if request.exchange_mode == CollaborationExchangeMode::Incremental {
-                let conflicts = authoring
-                    .policy_conflicts_for_incremental_update(
+                let decision = authoring
+                    .assess_update(
                         &request.base_frontier_base64,
                         request.schema_version,
                         &request.update_base64,
@@ -1950,6 +2011,10 @@ impl CollaborationService {
                         self.record_replica_failure(&error);
                         replica_error(&request.document, error)
                     })?;
+                if accepter.is_none() && !decision.requires_proposal.is_empty() {
+                    return Err(proposals::fields_require_review(decision.requires_proposal).into());
+                }
+                let conflicts = decision.conflicts;
                 if !conflicts.is_empty() {
                     let current_document = authoring
                         .materialized_document(&current_etag)
@@ -2015,6 +2080,7 @@ impl CollaborationService {
             let outcome = self.commit(
                 read.as_ref(),
                 CollaborationCommit {
+                    accepter: accepter.cloned(),
                     document: request.document.clone(),
                     // A document the import creates is the history `current`
                     // was built from.
@@ -2710,6 +2776,7 @@ impl CollaborationService {
             match self.commit(
                 Some(&read),
                 CollaborationCommit {
+                    accepter: None,
                     document: document.clone(),
                     // The rewrite is a new history.
                     incarnation: Some(new_incarnation()),
@@ -2758,6 +2825,7 @@ impl CollaborationService {
             match self.commit(
                 None,
                 CollaborationCommit {
+                    accepter: None,
                     document: document.clone(),
                     incarnation: incarnation.clone(),
                     schema_version: plan.schema_version,
@@ -3096,6 +3164,9 @@ fn validate_checkpoint(
                 unbound.join(", ")
             ),
         ));
+    }
+    for (id, proposal) in &envelope.proposals {
+        proposal.verify(id, document)?;
     }
     let mut previous_sequence = envelope.compacted_through_sequence;
     for operation in &envelope.retained_operations {

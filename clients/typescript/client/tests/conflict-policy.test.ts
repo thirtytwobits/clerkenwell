@@ -119,3 +119,19 @@ test("a keyed item's field is judged per item and named by the item's identity",
     [`columns[${firstColumnId()}].title`]
   );
 });
+
+test("a writer's propose override requires review for a changed field", () => {
+  const note = COLLABORATION_PLANS.Note;
+  const plan = {
+    ...note,
+    fields: {
+      ...note.fields,
+      title: { ...note.fields.title, writers: { agent: "propose" as const } }
+    }
+  };
+  const base = sample("Note");
+  const edit = withNote({ title: "Needs review" });
+  assert.deepEqual(conflictingFieldPaths(plan, base, edit, base, "agent"), ["title"]);
+  assert.deepEqual(conflictingFieldPaths(plan, base, base, edit, "agent"), []);
+  assert.deepEqual(conflictingFieldPaths(plan, base, edit, base, "human"), []);
+});

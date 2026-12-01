@@ -925,6 +925,7 @@ fn a_commit_adding_operations_under_a_peer_bound_to_another_principal_is_refused
         .commit(
             Some(&resident),
             CollaborationCommit {
+                accepter: None,
                 document: document.clone(),
                 incarnation: None,
                 schema_version: NOTE_PLAN.schema_version,
@@ -969,6 +970,8 @@ fn opaque_envelope(
         .expect("an empty document");
     DurableCollaborationEnvelope {
         history: None,
+        proposals: Default::default(),
+        proposal_policy: Default::default(),
         envelope_version: ENVELOPE_VERSION,
         entity: entity.to_string(),
         resource_id: resource_id.to_string(),

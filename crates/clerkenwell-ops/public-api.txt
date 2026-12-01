@@ -30,6 +30,7 @@ const clerkenwell_ops::NAMESPACE: &str
 trait clerkenwell_ops::OperationsHost: Send + Sync + 'static
 fn clerkenwell_ops::OperationsHost::principal(&self, auth: &OAuthContext) -> Option<Principal>
 fn clerkenwell_ops::OperationsHost::validate(&self, entity: &str, document: &Value) -> Result<(), Invalid>
+const clerkenwell_ops::PROPOSALS_RESOURCE: (&str, &str)
 const clerkenwell_ops::RECOVERY_ADMIN: &str
 const clerkenwell_ops::RECOVERY_READ: &str
 const clerkenwell_ops::RECOVERY_RESET: &str

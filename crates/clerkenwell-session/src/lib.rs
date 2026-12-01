@@ -15,6 +15,7 @@ mod announcements;
 mod authoring;
 pub mod history;
 mod modifications;
+pub mod proposals;
 mod registry;
 pub mod server;
 mod subscriptions;

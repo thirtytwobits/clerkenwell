@@ -114,10 +114,11 @@ pub(crate) fn contribute(
         move |call: Call, input: Watch| {
             let (authoring, host) = (states.clone(), identity.clone());
             async move {
-                principal(&*host, &call)?;
+                let actor = principal(&*host, &call)?;
                 let target = input.document;
                 let (_, service, document) =
                     located(&authoring, &target.entity, &target.id, &target.store)?;
+                let _presence = service.enter_document(&document, &actor);
                 let mut watch =
                     read(move || service.watch(&document, input.after.as_ref())).await?;
                 let mut delivered = watch.cursor().clone();

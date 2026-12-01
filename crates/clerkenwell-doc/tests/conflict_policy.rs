@@ -102,7 +102,8 @@ fn every_plan_judges_each_kind_of_writer_by_the_policy_declared_for_it() {
                     .contains(&path.to_string())
             };
             match conflict {
-                GeneratedCollaborationConflict::Immutable => {
+                GeneratedCollaborationConflict::Propose
+                | GeneratedCollaborationConflict::Immutable => {
                     assert!(reported(&base), "{}.{path} may not change", plan.name);
                 }
                 GeneratedCollaborationConflict::Explicit => {

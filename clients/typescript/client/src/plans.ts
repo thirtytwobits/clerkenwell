@@ -34,7 +34,8 @@ export type CollaborationConflictPolicy =
   | "immutable"
   | "explicit"
   | "merge"
-  | "lastWriterWins";
+  | "lastWriterWins"
+  | "propose";
 
 /** The kind of principal a change is made by. */
 export type CollaborationWriterKind = "human" | "agent" | "service" | "system";

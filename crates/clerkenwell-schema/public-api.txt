@@ -50,6 +50,7 @@ variant clerkenwell_schema::GeneratedCollaborationConflict::Explicit
 variant clerkenwell_schema::GeneratedCollaborationConflict::Immutable
 variant clerkenwell_schema::GeneratedCollaborationConflict::LastWriterWins
 variant clerkenwell_schema::GeneratedCollaborationConflict::Merge
+variant clerkenwell_schema::GeneratedCollaborationConflict::Propose
 struct clerkenwell_schema::GeneratedCollaborationEntitySpec
 derive clerkenwell_schema::GeneratedCollaborationEntitySpec: Clone, Copy, Debug, Eq, PartialEq
 field clerkenwell_schema::GeneratedCollaborationEntitySpec::authoring_document: Option<&'static str>

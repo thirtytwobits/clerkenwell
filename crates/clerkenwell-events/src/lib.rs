@@ -124,6 +124,9 @@ impl ChangeEvent {
 /// What a change did to its document's accepted state.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ChangeData {
+    /// The principal who approved the proposal authored by the event actor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accepted_by: Option<Principal>,
     pub entity: String,
     #[serde(default)]
     pub incarnation: String,

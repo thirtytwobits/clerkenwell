@@ -4,6 +4,10 @@
 
 ### Breaking
 
+- Document proposals retain the proposer, base frontier, edit and decision. Accepting a proposal
+  records its generation and reviewer alongside the attributed commit. Session and Clapham
+  clients can read and resolve proposals. Direct agent edits can receive `proposal_required`.
+
 - The definition language accepts schema-derived collaboration fields and generated replica
   import mutations. Existing definitions retain their generated contracts.
 

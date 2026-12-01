@@ -379,6 +379,26 @@ impl ProjectionHost for Tasks {
         .then(|| self.service.clone())
     }
 
+    fn proposal_store(
+        &self,
+        principal: &Principal,
+        target: &clerkenwell_session::proposals::ProposalTarget,
+        access: clerkenwell_session::proposals::ProposalAccess,
+    ) -> Option<CollaborationService> {
+        (target.entity == TASK.name
+            && target.store.is_empty()
+            && may_read_task(&principal.id, &target.id)
+            && (access == clerkenwell_session::proposals::ProposalAccess::Read
+                || principal.id != "reader"))
+            .then(|| self.service.clone())
+    }
+
+    fn validate_proposal(&self, _entity: &str, candidate: &Value) -> Result<(), ProjectionRefusal> {
+        validate(candidate).map_err(|e| {
+            ProjectionRefusal::new(ProjectionErrorCode::ValidationFailed, e.message, e.data)
+        })
+    }
+
     fn authoring_states(&self) -> Option<&AuthoringStates> {
         Some(&self.authoring)
     }

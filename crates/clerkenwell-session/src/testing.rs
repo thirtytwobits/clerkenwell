@@ -71,7 +71,40 @@ pub fn wire_protocol() -> Value {
         schema::<history::WatchSubscription>(&mut generator),
         schema::<history::WatchSubscription>(&mut generator),
     );
+    use crate::proposals as p;
+    use clerkenwell_store::Proposal;
+    method(
+        p::PROPOSE,
+        schema::<p::ProposeRequest>(&mut generator),
+        schema::<Proposal>(&mut generator),
+    );
+    for name in [p::ACCEPT, p::WITHDRAW, p::GET] {
+        method(
+            name,
+            schema::<p::ProposalRequest>(&mut generator),
+            schema::<Proposal>(&mut generator),
+        );
+    }
+    method(
+        p::REJECT,
+        schema::<p::RejectRequest>(&mut generator),
+        schema::<Proposal>(&mut generator),
+    );
+    method(
+        p::LIST,
+        schema::<p::ProposalTarget>(&mut generator),
+        schema::<Vec<Proposal>>(&mut generator),
+    );
+    method(
+        p::WATCH,
+        schema::<p::ProposalTarget>(&mut generator),
+        schema::<p::ProposalSnapshot>(&mut generator),
+    );
     let mut notifications = Map::new();
+    notifications.insert(
+        p::UPDATE.into(),
+        json!({"params":schema::<p::ProposalUpdate>(&mut generator)}),
+    );
     notifications.insert(
         history::UPDATE.to_owned(),
         json!({"params":schema::<history::WatchUpdate>(&mut generator)}),
