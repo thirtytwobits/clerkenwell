@@ -47,6 +47,28 @@ operations it lacks. A refused edit
 carries the operations its writer lacks, which the writer takes before sending its edit
 again. `src/server.rs` holds the application; `tests/server.rs` runs two clients against it.
 
+### Watching the note list
+
+Subscribe to `notes.list` with empty parameters. The snapshot contains each note’s ID, title
+and status in resource ID order. When another writer retitles a note or changes its status,
+the store announces the commit and the server sends a reset patch containing the updated rows.
+The `note.delete` command removes a row through the same feed. A body edit leaves the list
+unchanged.
+
+Keep the rows and the `held` token from the last snapshot or patch. On reconnect, include
+that token in `projection.subscribe`. If the rows still match, the server replies with
+`up_to_date: true` and the client keeps its list. An edit made while the reader was offline
+that changes the rows produces a replacement snapshot. `projection.resync` requests a full
+snapshot on an active subscription, and `projection.unsubscribe` ends it.
+
+The server tests also follow a proposed title through withdrawal, rejection and acceptance.
+The accepted title reaches the list, and `document.watch` identifies its author and reviewer.
+The notes server shares all notes with its named writers and uses the same document validator
+for proposals and direct edits.
+
+`tests/session.rs` shows how a transport can serve the same list directly through
+`serve_request` and recover from a missed publication with `resync_all`.
+
 ## Files
 
 | Path | Holds |

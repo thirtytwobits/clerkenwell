@@ -106,14 +106,14 @@ impl Client {
         let frame: Value = serde_json::from_str(&text).expect("a JSON frame");
         let update = &frame["params"];
         match update["kind"].as_str() {
-            Some("snapshot") => {
+            Some("snapshot") if update["snapshot"]["projection"] == "notes.authoringState" => {
                 let state = &update["snapshot"]["value"];
                 self.held = Some(Held {
                     replica: replica(state),
                     frontier: frontier(state),
                 });
             }
-            Some("patch") => {
+            Some("patch") if update["patch"]["projection"] == "notes.authoringState" => {
                 let patch = &update["patch"]["value"];
                 match patch["kind"].as_str() {
                     Some("replace") => {
@@ -539,4 +539,232 @@ async fn a_generated_frontier_import_can_bootstrap_without_a_base_frontier() {
     );
     assert_eq!(ack["duplicate"], false);
     assert_eq!(client.subscribe(&id.resource_id).await["etag"], ack["etag"]);
+}
+
+#[tokio::test]
+async fn the_note_list_delivers_committed_edits_and_resumes_from_its_last_patch() {
+    let (url, server) = start().await;
+    let mut writer = Client::ipc(server, "ada");
+    let id = create(&mut writer, "Outline").await;
+    let state = writer.subscribe(&id).await;
+    let mut reader = Client::connect(&url, "grace").await;
+    let subscribe = json!({"projection":"notes.list"});
+    let accepted = reader.call("projection.subscribe", subscribe.clone()).await;
+    assert!(accepted["result"]["subscription_id"].is_u64(), "{accepted}");
+    let sub = &accepted["result"]["subscription_id"];
+    let initial = reader.frame().await;
+    let initial = &initial["params"];
+    assert_eq!(initial["subscription_id"], *sub);
+    assert_eq!(
+        initial["snapshot"],
+        json!({"projection":"notes.list","value":{
+            "notes":[{"note_id":id,"title":"Outline","status":"draft"}]
+        }})
+    );
+    let (_, reply) = edit(&mut writer, &id, &state, "retitle", |note| {
+        note["title"] = json!("Review draft");
+        note["status"] = json!("review");
+    })
+    .await;
+    assert!(reply.get("error").is_none(), "{reply}");
+    let updated = reader.frame().await;
+    let updated = &updated["params"];
+    assert_eq!(updated["subscription_id"], *sub);
+    assert_eq!(updated["from_revision"], initial["revision"]);
+    assert_eq!(
+        updated["patch"],
+        json!({"projection":"notes.list","value":{
+            "kind":"reset","notes":[{"note_id":id,"title":"Review draft","status":"review"}]
+        }})
+    );
+    assert!(updated["held"].is_string());
+    assert_ne!(updated["held"], initial["held"]);
+    drop(reader);
+
+    let resume = json!({"projection":"notes.list","held":updated["held"]});
+    let mut reader = Client::connect(&url, "grace").await;
+    let resumed = reader.call("projection.subscribe", resume.clone()).await;
+    assert_eq!(resumed["result"]["up_to_date"], true, "{resumed}");
+    let subscription = json!({"subscription_id":resumed["result"]["subscription_id"]});
+    let resync = reader.call("projection.resync", subscription.clone()).await;
+    let refreshed = reader.frame().await;
+    assert_eq!(
+        refreshed["params"]["revision"],
+        resync["result"]["revision"]
+    );
+    assert_eq!(
+        refreshed["params"]["snapshot"]["value"]["notes"],
+        updated["patch"]["value"]["notes"]
+    );
+    assert_eq!(refreshed["params"]["held"], updated["held"]);
+    let removed = reader.call("projection.unsubscribe", subscription).await;
+    assert_eq!(removed["result"]["removed"], true);
+    drop(reader);
+
+    let another = create(&mut writer, "Second note").await;
+    let mut reader = Client::connect(&url, "grace").await;
+    let stale = reader.call("projection.subscribe", resume).await;
+    assert_ne!(stale["result"]["up_to_date"], true);
+    let current = reader.frame().await;
+    assert_eq!(
+        current["params"]["snapshot"]["value"]["notes"],
+        json!([
+            {"note_id":id,"title":"Review draft","status":"review"},
+            {"note_id":another,"title":"Second note","status":"draft"}
+        ])
+    );
+    assert_ne!(current["params"]["held"], updated["held"]);
+}
+
+#[tokio::test]
+async fn the_note_list_follows_store_changes_and_deletions() {
+    let (url, server) = start().await;
+    let mut writer = Client::ipc(server.clone(), "ada");
+    let id = create(&mut writer, "Outline").await;
+    let mut reader = Client::connect(&url, "grace").await;
+    let reply = reader
+        .call("projection.subscribe", json!({"projection":"notes.list"}))
+        .await;
+    let initial = reader.frame().await;
+    let service = server.application().service();
+    let document = CollaborationDocumentId::new(NOTE.name, &id);
+    let change = |operation: &str, field: &str, value: &str| {
+        let read = service.read_document(NOTE, &document).unwrap().unwrap();
+        let mut edited = read.document;
+        edited[field] = json!(value);
+        service
+            .edit(
+                NOTE,
+                clerkenwell_store::CollaborationDocumentEdit {
+                    document: document.clone(),
+                    operation_id: operation.into(),
+                    edited,
+                    etag: read.summary.etag,
+                    actor: Principal::new("ada", ActorKind::Human),
+                    intent: None,
+                },
+                |_| Ok::<(), clerkenwell_store::StoreError>(()),
+            )
+            .unwrap();
+    };
+    change("body-edit", "body", "Private draft text");
+    change("status-edit", "status", "review");
+    let refreshed = reader.frame().await;
+    assert_eq!(
+        refreshed["params"]["subscription_id"],
+        reply["result"]["subscription_id"]
+    );
+    assert_eq!(
+        refreshed["params"]["from_revision"],
+        initial["params"]["revision"]
+    );
+    assert_eq!(
+        refreshed["params"]["patch"]["value"]["notes"],
+        json!([
+            {"note_id":id,"title":"Outline","status":"review"}
+        ])
+    );
+    let deleted = writer
+        .call(
+            "projection.command",
+            json!({
+                "command":"note.delete","params":{"note_id":id}
+            }),
+        )
+        .await;
+    assert_eq!(
+        deleted["result"]["result"]["value"]["deleted"], true,
+        "{deleted}"
+    );
+    let after = reader.frame().await;
+    assert_eq!(after["params"]["patch"]["value"]["notes"], json!([]));
+}
+
+#[tokio::test]
+async fn reviewing_a_proposed_title_updates_the_note_list_and_document_history() {
+    let (url, _) = start().await;
+    let mut writer = Client::connect(&url, "ada").await;
+    let mut reviewer = Client::connect(&url, "grace").await;
+    let mut reviews = Client::connect(&url, "jo").await;
+    let mut history = Client::connect(&url, "lee").await;
+    let id = create(&mut writer, "Outline").await;
+    let target = json!({"entity":"Note", "id":id});
+    let watched = history.call("document.watch", target.clone()).await;
+    assert!(watched["result"]["cursor"].is_object(), "{watched}");
+    let review_watch = reviews
+        .call("document.proposals.watch", target.clone())
+        .await;
+    assert_eq!(review_watch["result"]["proposals"], json!([]));
+    let mut reader = Client::connect(&url, "pat").await;
+    reader
+        .call("projection.subscribe", json!({"projection":"notes.list"}))
+        .await;
+    reader.frame().await;
+
+    let state = writer.subscribe(&id).await;
+    let mut edited = document(&replica(&state));
+    for (decision, title) in [
+        ("withdraw", "First idea"),
+        ("reject", "Second idea"),
+        ("accept", "Agreed title"),
+    ] {
+        edited["title"] = json!(title);
+        let mut draft = target.clone();
+        draft["draft"] = json!({"base_frontier_base64":frontier(&state),"edited":edited});
+        let proposed = writer.call("document.propose", draft).await;
+        let record = &proposed["result"];
+        assert_eq!(record["status"]["state"], "open", "{proposed}");
+        let announced = reviews.frame().await;
+        assert_eq!(announced["method"], "document.proposals.update");
+        assert!(announced["params"]["proposals"]
+            .as_array()
+            .unwrap()
+            .contains(record));
+        let mut request = target.clone();
+        request["proposal_id"] = record["id"].clone();
+        let found = writer.call("document.proposal", request.clone()).await;
+        assert_eq!(found["result"], *record);
+        let reply = match decision {
+            "withdraw" => writer.call("document.withdraw", request).await,
+            "reject" => {
+                request["reason"] = json!("Try a shorter title");
+                reviewer.call("document.reject", request).await
+            }
+            _ => reviewer.call("document.accept", request).await,
+        };
+        let decided = &reply["result"];
+        assert_eq!(decided["id"], record["id"], "{reply}");
+        let update = reviews.frame().await;
+        assert!(update["params"]["proposals"]
+            .as_array()
+            .unwrap()
+            .contains(decided));
+    }
+    let records = writer.call("document.proposals", target).await;
+    let mut decisions: Vec<_> = records["result"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|record| record["status"]["state"].as_str().unwrap())
+        .collect();
+    decisions.sort_unstable();
+    assert_eq!(decisions, ["accepted", "rejected", "withdrawn"]);
+    let change = history.frame().await;
+    assert_eq!(change["method"], "document.change");
+    assert_eq!(change["params"]["event"]["actorid"], "ada");
+    assert_eq!(
+        change["params"]["event"]["data"]["accepted_by"]["id"],
+        "grace"
+    );
+    for (client, watch) in [(&mut reviews, review_watch), (&mut history, watched)] {
+        let params = json!({"subscription_id":watch["result"]["subscription_id"]});
+        assert_eq!(
+            client.call("document.unwatch", params.clone()).await["result"],
+            params
+        );
+    }
+    assert_eq!(
+        reader.frame().await["params"]["patch"]["value"]["notes"][0]["title"],
+        "Agreed title"
+    );
 }

@@ -19,13 +19,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
 
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema, PartialEq, Eq)]
-pub enum NoteDocumentStatus {
-    #[serde(rename = "draft")]
-    Draft,
-    #[serde(rename = "review")]
-    Review,
-    #[serde(rename = "published")]
-    Published,
+pub enum NotesListPatchKind {
+    #[serde(rename = "reset")]
+    Reset,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema, PartialEq)]
@@ -51,6 +47,53 @@ pub struct NoteCreateParams {
 pub struct NoteMutationResult {
     pub note_id: String,
     pub etag: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema, PartialEq, Eq)]
+pub enum NoteDocumentStatus {
+    #[serde(rename = "draft")]
+    Draft,
+    #[serde(rename = "review")]
+    Review,
+    #[serde(rename = "published")]
+    Published,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct NoteSummary {
+    pub note_id: String,
+    pub title: String,
+    pub status: NoteDocumentStatus,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct NotesListParams {}
+
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct NotesListSnapshot {
+    pub notes: Vec<NoteSummary>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct NotesListPatch {
+    pub kind: NotesListPatchKind,
+    pub notes: Vec<NoteSummary>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct NoteDeleteParams {
+    pub note_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct NoteDeleteResult {
+    pub deleted: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema, PartialEq)]
@@ -110,13 +153,17 @@ pub const NAMESPACE: &str = "notes";
 
 pub const NOTE_ENTITY: &str = "Note";
 
+pub const NOTES_LIST_PROJECTION: &str = "notes.list";
 pub const NOTES_AUTHORING_STATE_PROJECTION: &str = "notes.authoringState";
 
 pub const NOTE_CREATE_MUTATION: &str = "note.create";
 pub const NOTE_IMPORT_UPDATE_MUTATION: &str = "note.importUpdate";
 
+pub const NOTE_DELETE_COMMAND: &str = "note.delete";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ProjectionName {
+    NotesList,
     NotesAuthoringState,
 }
 
@@ -124,6 +171,9 @@ pub enum ProjectionName {
 impl ProjectionName {
     pub const fn as_str(self) -> &'static str {
         match self {
+            Self::NotesList => {
+                NOTES_LIST_PROJECTION
+            },
             Self::NotesAuthoringState => {
                 NOTES_AUTHORING_STATE_PROJECTION
             },
@@ -132,6 +182,9 @@ impl ProjectionName {
 
     pub fn parse(value: &str) -> Option<Self> {
         match value {
+            NOTES_LIST_PROJECTION => {
+                Some(Self::NotesList)
+            },
             NOTES_AUTHORING_STATE_PROJECTION => {
                 Some(Self::NotesAuthoringState)
             },
@@ -173,27 +226,41 @@ impl MutationName {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum CommandName {}
+pub enum CommandName {
+    NoteDelete,
+}
 
+#[rustfmt::skip]
 impl CommandName {
     pub const fn as_str(self) -> &'static str {
-        match self {}
+        match self {
+            Self::NoteDelete => {
+                NOTE_DELETE_COMMAND
+            },
+        }
     }
 
-    pub fn parse(_value: &str) -> Option<Self> {
-        None
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            NOTE_DELETE_COMMAND => {
+                Some(Self::NoteDelete)
+            },
+            _ => None,
+        }
     }
 }
 
 pub const ENTITY_NAMES: &[&str] = &["Note"];
-pub const PROJECTION_NAMES: &[&str] = &["notes.authoringState"];
+pub const PROJECTION_NAMES: &[&str] = &["notes.list", "notes.authoringState"];
 pub const MUTATION_NAMES: &[&str] = &["note.create", "note.importUpdate"];
-pub const COMMAND_NAMES: &[&str] = &[];
+pub const COMMAND_NAMES: &[&str] = &["note.delete"];
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "projection", content = "value", deny_unknown_fields)]
 #[allow(clippy::large_enum_variant)]
 pub enum ProjectionTransportSnapshot {
+    #[serde(rename = "notes.list")]
+    NotesList(NotesListSnapshot),
     #[serde(rename = "notes.authoringState")]
     NotesAuthoringState(AuthoringState),
 }
@@ -201,6 +268,7 @@ pub enum ProjectionTransportSnapshot {
 impl GeneratedTransportValue for ProjectionTransportSnapshot {
     fn value(&self) -> serde_json::Result<JsonValue> {
         match self {
+            Self::NotesList(value) => serde_json::to_value(value),
             Self::NotesAuthoringState(value) => serde_json::to_value(value),
         }
     }
@@ -210,6 +278,8 @@ impl GeneratedTransportValue for ProjectionTransportSnapshot {
 #[serde(tag = "projection", content = "value", deny_unknown_fields)]
 #[allow(clippy::large_enum_variant)]
 pub enum ProjectionTransportPatch {
+    #[serde(rename = "notes.list")]
+    NotesList(NotesListPatch),
     #[serde(rename = "notes.authoringState")]
     NotesAuthoringState(AuthoringStatePatch),
 }
@@ -245,40 +315,62 @@ impl GeneratedTransportValue for ProjectionTransportMutationResult {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "command", content = "value", deny_unknown_fields)]
 #[allow(clippy::large_enum_variant)]
-pub enum ProjectionTransportCommandResult {}
+pub enum ProjectionTransportCommandResult {
+    #[serde(rename = "note.delete")]
+    NoteDelete(NoteDeleteResult),
+}
 
 impl ProjectionTransportCommandResult {
     pub const fn command_name(&self) -> CommandName {
-        match *self {}
+        match self {
+            Self::NoteDelete(_) => CommandName::NoteDelete,
+        }
     }
 }
 
 impl GeneratedTransportValue for ProjectionTransportCommandResult {
     fn value(&self) -> serde_json::Result<JsonValue> {
-        match *self {}
+        match self {
+            Self::NoteDelete(value) => serde_json::to_value(value),
+        }
     }
 }
 
+pub const NOTES_LIST_PROJECTION_PARAMS_SCHEMA: &str =
+    r#"{"type":"object","additionalProperties":false,"properties":{}}"#;
+pub const NOTES_LIST_PROJECTION_SNAPSHOT_SCHEMA: &str = r##"{"type":"object","additionalProperties":false,"required":["notes"],"properties":{"notes":{"type":"array","items":{"$ref":"#/$defs/NoteSummary"}}},"$defs":{"NoteDocumentStatus":{"type":"string","enum":["draft","review","published"]},"NoteSummary":{"type":"object","additionalProperties":false,"required":["note_id","title","status"],"properties":{"note_id":{"type":"string"},"title":{"type":"string"},"status":{"$ref":"#/$defs/NoteDocumentStatus"}}}}}"##;
 pub const NOTES_AUTHORING_STATE_PROJECTION_PARAMS_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"required":["note_id"],"properties":{"note_id":{"type":"string"}}}"#;
 pub const NOTES_AUTHORING_STATE_PROJECTION_SNAPSHOT_SCHEMA: &str = r##"{"type":"object","additionalProperties":false,"required":["schema_version","accepted_frontier_base64","update_base64","etag","exchange_modes","peer_block","replaces_held"],"properties":{"schema_version":{"type":"integer","minimum":0,"maximum":4294967295,"description":"The layout version the document's operations are written in."},"accepted_frontier_base64":{"type":"string","description":"The frontier of the accepted state this delivery leaves its client holding."},"update_base64":{"type":"string","description":"The accepted operations this delivery adds: every one in a snapshot, and in a patch those after the frontier its client held."},"etag":{"type":"string","description":"The accepted state's etag."},"exchange_modes":{"type":"array","items":{"$ref":"#/$defs/CollaborationExchangeMode"},"description":"How the store accepts an import of this document."},"peer_block":{"$ref":"#/$defs/AuthoringPeerBlock"},"replaces_held":{"type":"boolean","description":"Whether the client replaces what it holds with this delivery, because what it named holding is not of this document's history."}},"$defs":{"AuthoringPeerBlock":{"type":"object","additionalProperties":false,"required":["nonce","base","index_bits"],"description":"A block of peers allocated to the subscriber: every peer whose bits above the low index_bits are base's. An import names the block by its nonce.","properties":{"nonce":{"type":"string"},"base":{"type":"string","description":"The block's first peer, in decimal."},"index_bits":{"type":"integer","minimum":0,"maximum":4294967295}}},"CollaborationExchangeMode":{"type":"string","enum":["incremental","bootstrap"],"description":"Whether an import creates a document (bootstrap) or edits one (incremental)."}}}"##;
 pub const NOTE_CREATE_MUTATION_PARAMS_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"required":["title"],"properties":{"title":{"type":"string","minLength":1}}}"#;
 pub const NOTE_CREATE_MUTATION_RESULT_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"required":["note_id","etag"],"properties":{"note_id":{"type":"string"},"etag":{"type":"string"}}}"#;
 pub const NOTE_IMPORT_UPDATE_MUTATION_PARAMS_SCHEMA: &str = r##"{"type":"object","additionalProperties":false,"required":["note_id","operation_id","collaboration_schema_version","exchange_mode","fence","update_base64","peer_nonces"],"properties":{"note_id":{"type":"string"},"operation_id":{"type":"string","minLength":1},"collaboration_schema_version":{"type":"integer","minimum":1,"maximum":4294967295},"fence":{"$ref":"#/$defs/CollaborationImportFence"},"exchange_mode":{"$ref":"#/$defs/CollaborationExchangeMode"},"base_frontier_base64":{"type":"string","description":"Required for incremental imports under either fence."},"update_base64":{"type":"string","minLength":1},"peer_nonces":{"type":"array","description":"The nonce of every peer block the update's operations are written under.","items":{"type":"string"}},"intent":{"type":"string","description":"Why the writer made the change."}},"$defs":{"CollaborationImportFence":{"type":"object","oneOf":[{"type":"object","additionalProperties":false,"properties":{"kind":{"const":"frontier"}},"required":["kind"]},{"type":"object","additionalProperties":false,"required":["kind","expected_etag"],"properties":{"kind":{"const":"etag"},"expected_etag":{"type":"string","minLength":1}}}]},"CollaborationExchangeMode":{"type":"string","enum":["incremental","bootstrap"],"description":"Whether an import creates a document (bootstrap) or edits one (incremental)."}}}"##;
 pub const NOTE_IMPORT_UPDATE_MUTATION_RESULT_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"required":["note_id","operation_id","duplicate","collaboration_schema_version","etag","accepted_frontier_base64","missing_update_base64"],"properties":{"note_id":{"type":"string"},"operation_id":{"type":"string","minLength":1},"duplicate":{"type":"boolean"},"collaboration_schema_version":{"type":"integer","minimum":1,"maximum":4294967295},"etag":{"type":"string"},"accepted_frontier_base64":{"type":"string"},"missing_update_base64":{"type":"string"}}}"#;
+pub const NOTE_DELETE_COMMAND_PARAMS_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"required":["note_id"],"properties":{"note_id":{"type":"string"}}}"#;
+pub const NOTE_DELETE_COMMAND_RESULT_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"required":["deleted"],"properties":{"deleted":{"type":"boolean"}}}"#;
 
-pub static GENERATED_PROJECTION_SPECS: &[GeneratedProjectionSpec] = &[GeneratedProjectionSpec {
-    name: NOTES_AUTHORING_STATE_PROJECTION,
-    description: "The accepted state of one Note document, for keeping a replica of it.",
-    depends_on: &["Note"],
-    materialization: GeneratedMaterializationPlan::ReplaceOrRemove {
-        snapshot_mode: GeneratedSnapshotMode::Field("state"),
-        snapshot_omit_fields: &[],
-        remove_mode: GeneratedRemoveMode::NullSnapshot,
-        update_fields: None,
+pub static GENERATED_PROJECTION_SPECS: &[GeneratedProjectionSpec] = &[
+    GeneratedProjectionSpec {
+        name: NOTES_LIST_PROJECTION,
+        description: "Every note, with its title and status.",
+        depends_on: &["Note"],
+        materialization: GeneratedMaterializationPlan::Reset,
+        params_schema: NOTES_LIST_PROJECTION_PARAMS_SCHEMA,
+        snapshot_schema: NOTES_LIST_PROJECTION_SNAPSHOT_SCHEMA,
     },
-    params_schema: NOTES_AUTHORING_STATE_PROJECTION_PARAMS_SCHEMA,
-    snapshot_schema: NOTES_AUTHORING_STATE_PROJECTION_SNAPSHOT_SCHEMA,
-}];
+    GeneratedProjectionSpec {
+        name: NOTES_AUTHORING_STATE_PROJECTION,
+        description: "The accepted state of one Note document, for keeping a replica of it.",
+        depends_on: &["Note"],
+        materialization: GeneratedMaterializationPlan::ReplaceOrRemove {
+            snapshot_mode: GeneratedSnapshotMode::Field("state"),
+            snapshot_omit_fields: &[],
+            remove_mode: GeneratedRemoveMode::NullSnapshot,
+            update_fields: None,
+        },
+        params_schema: NOTES_AUTHORING_STATE_PROJECTION_PARAMS_SCHEMA,
+        snapshot_schema: NOTES_AUTHORING_STATE_PROJECTION_SNAPSHOT_SCHEMA,
+    },
+];
 
 pub static GENERATED_MUTATION_SPECS: &[GeneratedMutationSpec] = &[
     GeneratedMutationSpec {
@@ -298,7 +390,13 @@ pub static GENERATED_MUTATION_SPECS: &[GeneratedMutationSpec] = &[
     },
 ];
 
-pub static GENERATED_COMMAND_SPECS: &[GeneratedCommandSpec] = &[];
+pub static GENERATED_COMMAND_SPECS: &[GeneratedCommandSpec] = &[GeneratedCommandSpec {
+    name: NOTE_DELETE_COMMAND,
+    description: "Deletes a note and reports whether it existed.",
+    touches: &["Note"],
+    params_schema: NOTE_DELETE_COMMAND_PARAMS_SCHEMA,
+    result_schema: NOTE_DELETE_COMMAND_RESULT_SCHEMA,
+}];
 
 pub static GENERATED_ENTITY_AUTHORING_SPECS: &[GeneratedEntityAuthoringSpec] =
     &[GeneratedEntityAuthoringSpec {

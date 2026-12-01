@@ -35,7 +35,7 @@ export type NoteDocument = {
   "etag": string;
   "title": string;
   "body": string;
-  "status": "draft" | "review" | "published";
+  "status": NoteDocumentStatus;
 };
 
 export type NoteCreateParams = {
@@ -45,6 +45,33 @@ export type NoteCreateParams = {
 export type NoteMutationResult = {
   "note_id": string;
   "etag": string;
+};
+
+export type NoteDocumentStatus = "draft" | "review" | "published";
+
+export type NoteSummary = {
+  "note_id": string;
+  "title": string;
+  "status": NoteDocumentStatus;
+};
+
+export type NotesListParams = {};
+
+export type NotesListSnapshot = {
+  "notes": NoteSummary[];
+};
+
+export type NotesListPatch = {
+  "kind": "reset";
+  "notes": NoteSummary[];
+};
+
+export type NoteDeleteParams = {
+  "note_id": string;
+};
+
+export type NoteDeleteResult = {
+  "deleted": boolean;
 };
 
 export type CollaborationImportFence =
@@ -84,10 +111,13 @@ export type NoteAuthoringParams = {
 
 export const NOTE_ENTITY = "Note";
 
+export const NOTES_LIST_PROJECTION = "notes.list";
 export const NOTES_AUTHORING_STATE_PROJECTION = "notes.authoringState";
 
 export const NOTE_CREATE_MUTATION = "note.create";
 export const NOTE_IMPORT_UPDATE_MUTATION = "note.importUpdate";
+
+export const NOTE_DELETE_COMMAND = "note.delete";
 
 export const ENTITY_NAMES = [
   "Note",
@@ -95,6 +125,7 @@ export const ENTITY_NAMES = [
 export type EntityName = typeof ENTITY_NAMES[number];
 
 export const PROJECTION_NAMES = [
+  "notes.list",
   "notes.authoringState",
 ] as const;
 export type ProjectionName = typeof PROJECTION_NAMES[number];
@@ -105,18 +136,23 @@ export const MUTATION_NAMES = [
 ] as const;
 export type MutationName = typeof MUTATION_NAMES[number];
 
-export const COMMAND_NAMES = [] as const;
+export const COMMAND_NAMES = [
+  "note.delete",
+] as const;
 export type CommandName = typeof COMMAND_NAMES[number];
 
 export interface ProjectionParamsByName {
+  "notes.list": NotesListParams;
   "notes.authoringState": NoteAuthoringParams;
 }
 
 export interface ProjectionSnapshotByName {
+  "notes.list": NotesListSnapshot;
   "notes.authoringState": AuthoringState;
 }
 
 export interface ProjectionPatchByName {
+  "notes.list": NotesListPatch;
   "notes.authoringState": AuthoringStatePatch;
 }
 
@@ -130,9 +166,13 @@ export interface MutationResultByName {
   "note.importUpdate": ReplicaUpdateResult;
 }
 
-export interface CommandParamsByName {}
+export interface CommandParamsByName {
+  "note.delete": NoteDeleteParams;
+}
 
-export interface CommandResultByName {}
+export interface CommandResultByName {
+  "note.delete": NoteDeleteResult;
+}
 
 export type ProjectionTransportSnapshot = {
   [K in ProjectionName]: { projection: K; value: ProjectionSnapshotByName[K] };
@@ -176,6 +216,12 @@ export type GeneratedProjectionModel = {
 export type ProjectionCompositionPlan = ClerkenwellProjectionCompositionPlan<EntityName>;
 
 export const PROJECTION_COMPOSITION_PLANS = {
+  "notes.list": {
+    "strategy": "reset",
+    "dependsOn": [
+      "Note"
+    ]
+  },
   "notes.authoringState": {
     "strategy": "replaceOrRemove",
     "snapshotMode": "field",
@@ -196,7 +242,11 @@ export const MUTATION_EFFECT_PLANS = {
   ]
 } as const satisfies Record<MutationName, readonly EntityName[]>;
 
-export const COMMAND_EFFECT_PLANS = {} as const satisfies Record<CommandName, readonly EntityName[]>;
+export const COMMAND_EFFECT_PLANS = {
+  "note.delete": [
+    "Note"
+  ]
+} as const satisfies Record<CommandName, readonly EntityName[]>;
 
 export type GeneratedAuthoringPlan = AuthoringPlan<MutationName>;
 export const AUTHORING_PLANS = {
