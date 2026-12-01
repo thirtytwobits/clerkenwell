@@ -6,26 +6,28 @@ import React, { act, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 
-import type { ProjectionParams, ProjectionSnapshot, ProjectionTransport } from "@clerkenwell/client";
+import type { ProjectionParams, ProjectionSnapshot, ProjectionTransport, Timers } from "@clerkenwell/client";
 import { useWatchedProjection, type WatchedProjection } from "@clerkenwell/react";
+import { ManualTimers } from "../../client/tests/support/manual-timers.js";
 import { RefusedRequest, transportHarness } from "../../client/tests/support/projection-transport.js";
 import { TEST_COMPOSITION_PLANS, type TestProjectionModel as Model } from "../../client/tests/support/projections.js";
 
 type Params = ProjectionParams<Model, "notes.byId">;
 type State = WatchedProjection<ProjectionSnapshot<Model, "notes.byId">>;
 type Source = ReturnType<typeof transportHarness>;
+type Timing = { timers?: Timers; initialSnapshotTimeoutMs?: number };
 
 before(() => {
   const { window, document } = parseHTML("<html><body></body></html>");
   Object.assign(globalThis, { window, document, IS_REACT_ACT_ENVIRONMENT: true });
 });
 
-function Note({ client, params, record }: {
+function Note({ client, params, record, ...timing }: Timing & {
   client: ProjectionTransport<Model> | null;
   params: Params | null;
   record(state: State): void;
 }): React.ReactElement {
-  const state = useWatchedProjection({ client, params, plans: TEST_COMPOSITION_PLANS, projection: "notes.byId" });
+  const state = useWatchedProjection({ client, params, plans: TEST_COMPOSITION_PLANS, projection: "notes.byId", ...timing });
   record(state);
   return <p>{state.status === "ready" ? state.value.note?.title : state.status}</p>;
 }
@@ -38,8 +40,8 @@ function mount(t: TestContext, source: Source, strict = false) {
   t.after(unmount);
   return {
     container, states, unmount,
-    async render(params: Params | null, client: ProjectionTransport<Model> | null = source.client) {
-      const element = <Note client={client} params={params} record={state => states.push(state)} />;
+    async render(params: Params | null, client: ProjectionTransport<Model> | null = source.client, timing: Timing = {}) {
+      const element = <Note client={client} params={params} record={state => states.push(state)} {...timing} />;
       await act(() => root.render(strict ? <StrictMode>{element}</StrictMode> : element));
     }
   };
@@ -51,6 +53,53 @@ function snapshot(source: Source, id: number, revision: number, title: string, h
     snapshot: { projection: "notes.byId", value: { note: { title, body: "" } } }
   });
 }
+
+test("changing the timeout cancels the old deadline and the supplied clock expires the new watch", async t => {
+  const source = transportHarness();
+  const view = mount(t, source);
+  const timers = new ManualTimers();
+  const render = (initialSnapshotTimeoutMs: number) =>
+    view.render({ note_id: "a" }, source.client, { timers, initialSnapshotTimeoutMs });
+
+  await render(80);
+  await render(80);
+  assert.equal(source.pending.length, 1);
+  assert.deepEqual(timers.pendingDelays(), [80]);
+  await render(0);
+  assert.equal(source.pending.length, 2);
+  assert.deepEqual(timers.pendingDelays(), [0]);
+  assert.equal(view.container.textContent, "loading");
+  await act(() => timers.runNext());
+  const state = view.states.at(-1);
+  assert.ok(state?.status === "error" && state.error instanceof Error);
+  assert.match(state.error.message, /timed out/i);
+  await act(() => source.pending[0]!.resolve({ subscription_id: 1, revision: 1 }));
+  await act(() => source.pending[1]!.resolve({ subscription_id: 2, revision: 1 }));
+  assert.deepEqual(source.released, [1, 2]);
+});
+
+test("switching clocks starts a fresh store and unmount cancels its pending deadline", async t => {
+  const source = transportHarness();
+  const view = mount(t, source);
+  const before = new ManualTimers();
+  const after = new ManualTimers();
+  await view.render({ note_id: "a" }, source.client, { timers: before });
+  assert.deepEqual(before.pendingDelays(), [30_000]);
+  await act(() => {
+    source.pending[0]!.resolve({ subscription_id: 1, revision: 1 });
+    snapshot(source, 1, 1, "Previous");
+  });
+  assert.deepEqual(before.pendingDelays(), []);
+  assert.equal(view.container.textContent, "Previous");
+
+  const firstRender = view.states.length;
+  await view.render({ note_id: "a" }, source.client, { timers: after });
+  assert.deepEqual(view.states[firstRender], { status: "loading" });
+  assert.deepEqual(source.released, [1]);
+  assert.deepEqual(after.pendingDelays(), [30_000]);
+  await view.unmount();
+  assert.deepEqual(after.pendingDelays(), []);
+});
 
 test("switching parameters renders loading immediately and isolates the new subscription", async t => {
   const source = transportHarness();
