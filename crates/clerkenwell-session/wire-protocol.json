@@ -1,5 +1,14 @@
 {
   "$defs": {
+    "ActorKind": {
+      "enum": [
+        "human",
+        "agent",
+        "service",
+        "system"
+      ],
+      "type": "string"
+    },
     "AuthoringHeld": {
       "properties": {
         "etag": {
@@ -105,6 +114,372 @@
         "remove"
       ],
       "type": "string"
+    },
+    "ChangeCursor": {
+      "additionalProperties": false,
+      "properties": {
+        "entity": {
+          "type": "string"
+        },
+        "generation": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "incarnation": {
+          "type": "string"
+        },
+        "resource_id": {
+          "type": "string"
+        },
+        "store": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "store",
+        "entity",
+        "resource_id",
+        "incarnation",
+        "generation"
+      ],
+      "type": "object"
+    },
+    "ChangeData": {
+      "properties": {
+        "diff": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/ChangeDelta"
+          },
+          "type": "array"
+        },
+        "entity": {
+          "type": "string"
+        },
+        "etag_after": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "etag_before": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "frontier_after": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "frontier_before": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "incarnation": {
+          "default": "",
+          "type": "string"
+        },
+        "operation_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "resource_id": {
+          "type": "string"
+        },
+        "sequence": {
+          "default": 0,
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "entity",
+        "resource_id"
+      ],
+      "type": "object"
+    },
+    "ChangeDelta": {
+      "oneOf": [
+        {
+          "properties": {
+            "op": {
+              "const": "set",
+              "type": "string"
+            },
+            "value": true
+          },
+          "required": [
+            "op",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "op": {
+              "const": "remove",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "delete": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "insert": {
+              "type": "string"
+            },
+            "op": {
+              "const": "text",
+              "type": "string"
+            },
+            "start": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "op",
+            "start",
+            "delete",
+            "insert"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "delete": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "insert": {
+              "items": true,
+              "type": "array"
+            },
+            "length": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "op": {
+              "const": "splice",
+              "type": "string"
+            },
+            "start": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "op",
+            "length",
+            "start",
+            "delete",
+            "insert"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "index": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "op": {
+              "const": "insert_item",
+              "type": "string"
+            },
+            "value": true
+          },
+          "required": [
+            "op",
+            "index",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "index": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "op": {
+              "const": "move_item",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "index"
+          ],
+          "type": "object"
+        }
+      ],
+      "properties": {
+        "path": {
+          "items": {
+            "$ref": "#/$defs/ChangeSegment"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    },
+    "ChangeEvent": {
+      "properties": {
+        "actorid": {
+          "type": "string"
+        },
+        "actorkind": {
+          "$ref": "#/$defs/ActorKind"
+        },
+        "data": {
+          "$ref": "#/$defs/ChangeData"
+        },
+        "datacontenttype": {
+          "type": "string"
+        },
+        "generation": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "intent": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "proposalstate": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source": {
+          "type": "string"
+        },
+        "specversion": {
+          "type": "string"
+        },
+        "subject": {
+          "type": "string"
+        },
+        "time": {
+          "type": "string"
+        },
+        "traceparent": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "type": {
+          "$ref": "#/$defs/ChangeKind"
+        }
+      },
+      "required": [
+        "specversion",
+        "id",
+        "source",
+        "type",
+        "subject",
+        "time",
+        "datacontenttype",
+        "actorid",
+        "actorkind",
+        "data"
+      ],
+      "type": "object"
+    },
+    "ChangeKind": {
+      "oneOf": [
+        {
+          "const": "clerkenwell.document.committed",
+          "type": "string"
+        },
+        {
+          "const": "clerkenwell.document.deleted",
+          "type": "string"
+        },
+        {
+          "const": "clerkenwell.document.baseline",
+          "type": "string"
+        }
+      ]
+    },
+    "ChangeSegment": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "field": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "field"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "index": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "index"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "item": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "item"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "CollaborationExchangeMode": {
       "enum": [
@@ -443,6 +818,137 @@
         "subscription_id"
       ],
       "type": "object"
+    },
+    "WatchAccepted": {
+      "properties": {
+        "cursor": {
+          "$ref": "#/$defs/ChangeCursor"
+        },
+        "subscription_id": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "subscription_id",
+        "cursor"
+      ],
+      "type": "object"
+    },
+    "WatchRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "after": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ChangeCursor"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "entity": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "store": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "type": "object"
+        }
+      },
+      "required": [
+        "entity",
+        "id"
+      ],
+      "type": "object"
+    },
+    "WatchSubscription": {
+      "additionalProperties": false,
+      "properties": {
+        "subscription_id": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "subscription_id"
+      ],
+      "type": "object"
+    },
+    "WatchUpdate": {
+      "oneOf": [
+        {
+          "properties": {
+            "event": {
+              "$ref": "#/$defs/ChangeEvent"
+            },
+            "kind": {
+              "const": "record",
+              "type": "string"
+            },
+            "subscription_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "subscription_id",
+            "event"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "end",
+              "type": "string"
+            },
+            "subscription_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "subscription_id"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "details": true,
+            "kind": {
+              "const": "error",
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            },
+            "subscription_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "subscription_id",
+            "message"
+          ],
+          "type": "object"
+        }
+      ]
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -458,6 +964,22 @@
     }
   },
   "methods": {
+    "document.unwatch": {
+      "params": {
+        "$ref": "#/$defs/WatchSubscription"
+      },
+      "result": {
+        "$ref": "#/$defs/WatchSubscription"
+      }
+    },
+    "document.watch": {
+      "params": {
+        "$ref": "#/$defs/WatchRequest"
+      },
+      "result": {
+        "$ref": "#/$defs/WatchAccepted"
+      }
+    },
     "projection.command": {
       "params": {
         "$ref": "#/$defs/ProjectionCommandRequest"
@@ -500,6 +1022,11 @@
     }
   },
   "notifications": {
+    "document.change": {
+      "params": {
+        "$ref": "#/$defs/WatchUpdate"
+      }
+    },
     "projection.update": {
       "params": {
         "$ref": "#/$defs/ProjectionTransportEvent"

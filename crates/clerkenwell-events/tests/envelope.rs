@@ -15,6 +15,9 @@ fn event(resource_id: &str, generation: u64) -> ChangeEvent {
         Some(generation),
         &Principal::new("reviewer", ActorKind::Agent),
         ChangeData {
+            incarnation: "fixture".into(),
+            sequence: 1,
+            diff: vec![],
             entity: "Task".to_string(),
             resource_id: resource_id.to_string(),
             etag_before: None,

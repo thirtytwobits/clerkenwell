@@ -622,3 +622,114 @@ async fn only_an_operation_that_writes_nothing_is_a_query() {
     );
     assert_eq!(audited(&set).await, before + 1, "the export is audited");
 }
+
+#[tokio::test]
+async fn history_watch_and_blame_deliver_the_same_accepted_record() {
+    use clerkenwell_store::CollaborationDocumentId;
+    let server = server();
+    let set = composed(server.clone());
+    let doc = CollaborationDocumentId::new("Task", "task-1");
+    let initial = result(&set, "clerkenwell.document.history", task("task-1")).await;
+    assert_eq!(initial["records"].as_array().unwrap().len(), 1);
+    let after = initial["through"].clone();
+    let input = json!({"entity":"Task","id":"task-1","after":after});
+    let router = server.clone().router("/events", |_| {
+        Some(Principal::new("reader", ActorKind::Human))
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, router).await });
+    let (mut socket, _) = tokio_tungstenite::connect_async(format!("ws://{address}/events"))
+        .await
+        .unwrap();
+    let request = |id, params: Value| {
+        Message::Text(
+            json!({"jsonrpc":"2.0","id":id,"method":"document.watch","params":params})
+                .to_string()
+                .into(),
+        )
+    };
+    socket.send(request(1, task(PRIVATE_TASK))).await.unwrap();
+    assert!(next(&mut socket).await["error"].is_object());
+    socket.send(request(2, input.clone())).await.unwrap();
+    assert_eq!(next(&mut socket).await["result"]["cursor"], after);
+
+    server
+        .application()
+        .service()
+        .delete(&Principal::new("owner", ActorKind::Human), &doc)
+        .unwrap();
+    let history = result(&set, "clerkenwell.document.history", input.clone()).await;
+    let terminal = &history["records"][0];
+    let delivered = next(&mut socket).await;
+    assert_eq!(delivered["method"], "document.change");
+    assert_eq!(&delivered["params"]["event"], terminal);
+    assert_eq!(next(&mut socket).await["params"]["kind"], "end");
+    let (mut tx, requests) = futures_channel::mpsc::channel(4);
+    let (responses, mut rx) = futures_channel::mpsc::channel(4);
+    let frames = server
+        .clone()
+        .try_serve_frames(
+            requests.map(Ok::<_, std::convert::Infallible>),
+            responses,
+            Principal::new("reader", ActorKind::Human),
+        )
+        .unwrap();
+    let driver = tokio::spawn(frames);
+    tx.send(request(3, input.clone()).into_text().unwrap().to_string())
+        .await
+        .unwrap();
+    let mut ipc = Vec::new();
+    for _ in 0..3 {
+        let text = tokio::time::timeout(Duration::from_secs(5), rx.next())
+            .await
+            .unwrap()
+            .unwrap();
+        ipc.push(serde_json::from_str::<Value>(&text).unwrap());
+    }
+    assert_eq!(ipc[0]["result"]["cursor"], after);
+    assert_eq!(&ipc[1]["params"]["event"], terminal);
+    assert_eq!(ipc[2]["params"]["kind"], "end");
+    drop(tx);
+    driver.await.unwrap();
+    let mut blame = task("task-1");
+    blame["path"] = json!([{"field":"title"}]);
+    assert_eq!(
+        &result(&set, "clerkenwell.document.blame", blame).await,
+        terminal
+    );
+    let records = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let sink = records.clone();
+    set.call(
+        &set.all(),
+        person(),
+        "clerkenwell.document.watch",
+        input,
+        RecordSink::new(move |record| {
+            sink.lock().unwrap().push(record);
+            async { Ok(()) }
+        }),
+        Cancellation::new(),
+        false,
+    )
+    .await
+    .unwrap();
+    assert_eq!(*records.lock().unwrap(), vec![terminal.clone()]);
+    for name in ["history", "watch", "blame"] {
+        let mut params = task(PRIVATE_TASK);
+        if name == "blame" {
+            params["path"] = json!([]);
+        }
+        assert_eq!(
+            refusal(
+                &set,
+                person(),
+                &format!("clerkenwell.document.{name}"),
+                params
+            )
+            .await
+            .code,
+            "forbidden"
+        );
+    }
+}

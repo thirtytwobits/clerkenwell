@@ -25,6 +25,8 @@
 //! bytes.
 
 mod envelope;
+mod history;
+pub use history::{ChangePage, DocumentWatch};
 mod error;
 mod peers;
 mod residency;
@@ -545,6 +547,21 @@ pub trait CollaborationStoragePort: std::fmt::Debug + Send + Sync {
         expected: &str,
     ) -> StoreResult<bool>;
 
+    /// Durably stages a content-addressed journal block before its referencing head is published.
+    fn stage_history(
+        &self,
+        document: &CollaborationDocumentId,
+        digest: [u8; 32],
+        bytes: &[u8],
+    ) -> StoreResult<()>;
+
+    /// Reads an immutable journal block reachable from a published head.
+    fn history_block(
+        &self,
+        document: &CollaborationDocumentId,
+        digest: [u8; 32],
+    ) -> StoreResult<Vec<u8>>;
+
     /// Keeps `bytes`, read as `document`'s envelope, as evidence under
     /// `label`, and returns where, as the port names places.
     fn preserve(
@@ -592,6 +609,8 @@ pub struct CollaborationService {
     changes: Arc<ChangeFeed>,
     source: Arc<str>,
     residency: Arc<Residency>,
+    journal_wake: tokio::sync::watch::Sender<()>,
+    traceparent: Option<String>,
     #[cfg(test)]
     faults: CollaborationFaults,
 }
@@ -771,6 +790,8 @@ impl CollaborationService {
             plans,
             policy,
             key,
+            journal_wake: tokio::sync::watch::channel(()).0,
+            traceparent: None,
             residency: Arc::new(Residency::new(counters.clone())),
             counters,
             changes,
@@ -810,17 +831,22 @@ impl CollaborationService {
         &self.changes
     }
 
-    fn announce(
+    /// Binds the calling request's trace context to writes through this handle.
+    pub fn with_traceparent(&self, traceparent: impl Into<String>) -> Self {
+        Self {
+            traceparent: Some(traceparent.into()),
+            ..self.clone()
+        }
+    }
+
+    fn event(
         &self,
         kind: ChangeKind,
-        generation: Option<u64>,
+        document: &CollaborationDocumentId,
+        incarnation: &str,
         actor: &Principal,
-        intent: Option<&str>,
-        data: impl FnOnce() -> ChangeData,
-    ) {
-        if !self.changes.is_heard() {
-            return;
-        }
+        generation: Option<u64>,
+    ) -> ChangeEvent {
         let mut event = ChangeEvent::new(
             Uuid::new_v4().to_string(),
             self.source.as_ref(),
@@ -828,10 +854,110 @@ impl CollaborationService {
             format!("{:.3}", jiff::Timestamp::now()),
             generation,
             actor,
-            data(),
+            ChangeData {
+                entity: document.entity.clone(),
+                resource_id: document.resource_id.clone(),
+                incarnation: incarnation.to_owned(),
+                sequence: 0,
+                diff: Vec::new(),
+                etag_before: None,
+                etag_after: None,
+                frontier_before: None,
+                frontier_after: None,
+                operation_id: None,
+            },
         );
-        event.intent = intent.map(str::to_owned);
-        self.changes.announce(&event);
+        event.traceparent = self.traceparent.clone();
+        event
+    }
+
+    fn baseline(
+        &self,
+        doc: &CollaborationDocumentId,
+        envelope: &DurableCollaborationEnvelope,
+    ) -> StoreResult<ChangeEvent> {
+        let mut event = self.event(
+            ChangeKind::Baseline,
+            doc,
+            &envelope.incarnation,
+            &self.system(),
+            Some(envelope.generation),
+        );
+        event.data.etag_after = Some(envelope.etag());
+        if let Some(plan) = self
+            .plans
+            .iter()
+            .find(|p| p.name == doc.entity && p.schema_version == envelope.schema_version)
+        {
+            let replica = load_authoring_document(plan, doc, envelope)?;
+            event.data.frontier_after = Some(replica.accepted_frontier_base64());
+            let snapshot = replica
+                .materialized_document(&envelope.etag())
+                .map_err(|error| replica_error(doc, error))?;
+            event.data.diff = clerkenwell_doc::document_changes(plan, None, Some(&snapshot))
+                .map_err(|e| replica_error(doc, e))?;
+        }
+        Ok(event)
+    }
+
+    fn prior_head(
+        &self,
+        doc: &CollaborationDocumentId,
+        envelope: &DurableCollaborationEnvelope,
+    ) -> StoreResult<history::HistoryNode> {
+        match &envelope.history {
+            Some(node) => {
+                self.validate_live_head(
+                    doc,
+                    node,
+                    Some((&envelope.incarnation, envelope.generation)),
+                )?;
+                Ok(node.clone())
+            }
+            None => self.append_node(doc, None, self.baseline(doc, envelope)?),
+        }
+    }
+
+    /// Starts history at an existing document's accepted generation. Earlier attribution is unknown.
+    pub fn initialise_history(&self, doc: &CollaborationDocumentId) -> StoreResult<()> {
+        loop {
+            let read = self.read_envelope(doc)?.ok_or_else(|| missing_state(doc))?;
+            if read.envelope.history.is_some() {
+                return Ok(());
+            }
+            let mut envelope = read.envelope.clone();
+            envelope.history = Some(self.prior_head(doc, &envelope)?);
+            if self.swap(doc, Some(&read.version), &envelope)?.is_some() {
+                return Ok(());
+            }
+        }
+    }
+
+    fn terminal(
+        &self,
+        doc: &CollaborationDocumentId,
+        previous: &history::HistoryNode,
+        actor: &Principal,
+    ) -> StoreResult<ChangeEvent> {
+        let head = &previous.event;
+        let generation = head
+            .generation
+            .and_then(|g| g.checked_add(1))
+            .ok_or_else(|| corrupt_state(doc, "invalid terminal generation"))?;
+        let mut event = self.event(
+            ChangeKind::Deleted,
+            doc,
+            &head.data.incarnation,
+            actor,
+            Some(generation),
+        );
+        event.data.etag_before = head.data.etag_after.clone();
+        event.data.frontier_before = head.data.frontier_after.clone();
+        event.data.diff.push(clerkenwell_events::ChangeDelta {
+            path: vec![],
+            operation: clerkenwell_events::ChangeOperation::Remove,
+        });
+        Ok(event)
     }
 
     /// The accepted frontier `envelope` holds, when its plan can read it.
@@ -925,22 +1051,6 @@ impl CollaborationService {
                 return Ok(current);
             }
             if self.swap(&document, None, &envelope)?.is_some() {
-                let system = self.system();
-                self.announce(
-                    ChangeKind::Committed,
-                    Some(envelope.generation),
-                    &system,
-                    None,
-                    || ChangeData {
-                        entity: document.entity.clone(),
-                        resource_id: document.resource_id.clone(),
-                        etag_before: None,
-                        etag_after: Some(envelope.etag()),
-                        frontier_before: None,
-                        frontier_after: self.accepted_frontier(&envelope),
-                        operation_id: None,
-                    },
-                );
                 return Ok(envelope);
             }
         }
@@ -980,10 +1090,14 @@ impl CollaborationService {
             held.restamp(stamp);
             return Ok(Some(held));
         }
+        if self.deleted_head(source, &stored.bytes)?.is_some() {
+            self.residency.forget(source);
+            return Ok(None);
+        }
         let envelope = parse_envelope(document, source, &stored.bytes)?;
         let peers = match document {
-            Some(document) => validate_envelope(document, &envelope)?,
-            None => validate_envelope(
+            Some(document) => self.validate_envelope(document, &envelope)?,
+            None => self.validate_envelope(
                 &CollaborationDocumentId::new(
                     envelope.entity.clone(),
                     envelope.resource_id.clone(),
@@ -994,6 +1108,21 @@ impl CollaborationService {
         let resident = Arc::new(Resident::new(stored.version, stamp, envelope, peers));
         self.residency.hold(source, resident.clone());
         Ok(Some(resident))
+    }
+
+    fn validate_envelope(
+        &self,
+        document: &CollaborationDocumentId,
+        envelope: &DurableCollaborationEnvelope,
+    ) -> StoreResult<BTreeMap<u64, u64>> {
+        if let Some(node) = &envelope.history {
+            self.validate_live_head(
+                document,
+                node,
+                Some((&envelope.incarnation, envelope.generation)),
+            )?;
+        }
+        validate_checkpoint(document, envelope)
     }
 
     /// The replica of the document `resident` holds, built once.
@@ -1028,7 +1157,7 @@ impl CollaborationService {
         expected: Option<&str>,
         envelope: &DurableCollaborationEnvelope,
     ) -> StoreResult<Option<Arc<Resident>>> {
-        let peers = validate_envelope(document, envelope)?;
+        let peers = self.validate_envelope(document, envelope)?;
         let bytes = serde_json::to_vec_pretty(envelope)
             .map_err(|error| StoreError::internal(error.to_string()))?;
         let Some(version) = self.storage.compare_and_swap(document, expected, &bytes)? else {
@@ -1056,6 +1185,8 @@ impl CollaborationService {
         &self,
         current: Option<&Arc<Resident>>,
         commit: CollaborationCommit,
+        plan: &'static GeneratedCollaborationEntitySpec,
+        materialized: &Value,
     ) -> StoreResult<CollaborationCommitOutcome> {
         let document = commit.document.clone();
         let operation_id = commit.operation_id.clone();
@@ -1105,31 +1236,76 @@ impl CollaborationService {
                 })));
             }
         }
-        let envelope = self.next_envelope(current_envelope, &document, &commit);
-        let expected = current.map(|read| read.version.as_str());
-        Ok(match self.swap(&document, expected, &envelope)? {
-            Some(accepted) => {
-                self.announce(
-                    ChangeKind::Committed,
-                    Some(envelope.generation),
-                    &commit.actor,
-                    commit.intent.as_deref(),
-                    || ChangeData {
-                        entity: document.entity.clone(),
-                        resource_id: document.resource_id.clone(),
-                        etag_before: current_envelope.map(DurableCollaborationEnvelope::etag),
-                        etag_after: Some(envelope.etag()),
-                        frontier_before: commit.frontier_before,
-                        frontier_after: commit
-                            .frontier_after
-                            .or_else(|| self.accepted_frontier(&envelope)),
-                        operation_id: Some(operation_id.clone()),
-                    },
-                );
-                CollaborationCommitOutcome::Accepted(accepted)
+        let mut envelope = self.next_envelope(current_envelope, &document, &commit)?;
+        let mut expected = current.map(|read| read.version.clone());
+        let mut prior = current_envelope
+            .map(|e| self.prior_head(&document, e))
+            .transpose()?;
+        let mut closed = None;
+        let migrated = current_envelope.is_some_and(|e| e.incarnation != envelope.incarnation);
+        if let Some(head) = prior.as_ref().filter(|_| migrated) {
+            let terminal = self.append_node(
+                &document,
+                prior.as_ref(),
+                self.terminal(&document, head, &commit.actor)?,
+            )?;
+            closed = Some(terminal.event.clone());
+            prior = Some(terminal);
+        } else if current.is_none() {
+            let source = self.storage.source(&document);
+            if let Some(stored) = self.storage.read(&source)? {
+                let Some(tail) = self.deleted_head(&source, &stored.bytes)? else {
+                    return Ok(CollaborationCommitOutcome::Stale);
+                };
+                if commit.incarnation.is_some() {
+                    self.check_new_incarnation(&document, tail.clone(), &envelope.incarnation)?;
+                }
+                prior = Some(tail);
+                expected = Some(stored.version);
             }
-            None => CollaborationCommitOutcome::Stale,
-        })
+        }
+        let before = current
+            .filter(|_| !migrated)
+            .map(|r| Self::materialized(plan, &document, r))
+            .transpose()?;
+        let mut event = self.event(
+            ChangeKind::Committed,
+            &document,
+            &envelope.incarnation,
+            &commit.actor,
+            Some(envelope.generation),
+        );
+        event.intent = commit.intent;
+        event.data.operation_id = Some(operation_id);
+        event.data.etag_before = current_envelope
+            .filter(|_| !migrated)
+            .map(DurableCollaborationEnvelope::etag);
+        event.data.etag_after = Some(envelope.etag());
+        event.data.frontier_before = if before.is_some() {
+            commit.frontier_before
+        } else {
+            None
+        };
+        event.data.frontier_after = commit
+            .frontier_after
+            .or_else(|| self.accepted_frontier(&envelope));
+        event.data.diff =
+            clerkenwell_doc::document_changes(plan, before.as_deref(), Some(materialized))
+                .map_err(|e| replica_error(&document, e))?;
+        let head = self.append_node(&document, prior.as_ref(), event)?;
+        envelope.history = Some(head.clone());
+        Ok(
+            match self.swap(&document, expected.as_deref(), &envelope)? {
+                Some(accepted) => {
+                    if let Some(event) = closed {
+                        self.publish_change(&event)
+                    }
+                    self.publish_change(&head.event);
+                    CollaborationCommitOutcome::Accepted(accepted)
+                }
+                None => CollaborationCommitOutcome::Stale,
+            },
+        )
     }
 
     /// The envelope `document` has once `commit` is accepted over `current`,
@@ -1139,8 +1315,11 @@ impl CollaborationService {
         current: Option<&DurableCollaborationEnvelope>,
         document: &CollaborationDocumentId,
         commit: &CollaborationCommit,
-    ) -> DurableCollaborationEnvelope {
-        let sequence = current.map_or(1, |state| state.checkpoint_sequence.saturating_add(1));
+    ) -> StoreResult<DurableCollaborationEnvelope> {
+        let sequence = current
+            .map_or(0, |state| state.checkpoint_sequence)
+            .checked_add(1)
+            .ok_or_else(|| corrupt_state(document, "checkpoint sequence exhausted"))?;
         let schema_changed =
             current.is_some_and(|state| state.schema_version != commit.schema_version);
         let mut retained_operations = if schema_changed {
@@ -1172,7 +1351,8 @@ impl CollaborationService {
             .clone()
             .or_else(|| current.map(|state| state.incarnation.clone()))
             .unwrap_or_else(new_incarnation);
-        DurableCollaborationEnvelope {
+        Ok(DurableCollaborationEnvelope {
+            history: None,
             envelope_version: ENVELOPE_VERSION,
             entity: document.entity.clone(),
             resource_id: document.resource_id.clone(),
@@ -1180,7 +1360,8 @@ impl CollaborationService {
             schema_version: commit.schema_version,
             generation: current
                 .map_or(0, |state| state.generation)
-                .saturating_add(1),
+                .checked_add(1)
+                .ok_or_else(|| corrupt_state(document, "document generation exhausted"))?,
             checkpoint_sequence: sequence,
             compacted_through_sequence: retained_from.saturating_sub(1),
             checkpoint_update_base64: BASE64.encode(&commit.accepted_update),
@@ -1188,7 +1369,7 @@ impl CollaborationService {
             checkpoint_bytes: commit.accepted_update.len(),
             retained_operations,
             peers,
-        }
+        })
     }
 
     pub fn detail(
@@ -1616,6 +1797,7 @@ impl CollaborationService {
                         )
                         .map_err(|error| StoreError::internal(error.to_string()))?;
                     DurableCollaborationEnvelope {
+                        history: None,
                         envelope_version: ENVELOPE_VERSION,
                         entity: request.document.entity.clone(),
                         resource_id: request.document.resource_id.clone(),
@@ -1848,6 +2030,8 @@ impl CollaborationService {
                     frontier_before: Some(before_import.clone()),
                     frontier_after: Some(authoring.accepted_frontier_base64()),
                 },
+                plan,
+                &materialized,
             )?;
             let (accepted, duplicate) = match outcome {
                 CollaborationCommitOutcome::Stale => continue,
@@ -1929,35 +2113,109 @@ impl CollaborationService {
     ) -> StoreResult<Option<CollaborationVersion>> {
         let source = self.storage.source(document);
         while let Some(stored) = self.storage.read(&source)? {
-            if self.remove(document, &stored.version)? {
-                let deleted = parse_envelope(Some(document), &source, &stored.bytes).ok();
-                let removed = deleted.as_ref().and_then(|envelope| {
-                    validate_envelope(document, envelope)
-                        .ok()
-                        .map(|peers| CollaborationVersion {
-                            incarnation: envelope.incarnation.clone(),
-                            peers,
-                        })
-                });
-                self.announce(
-                    ChangeKind::Deleted,
-                    deleted.as_ref().map(|envelope| envelope.generation),
-                    actor,
-                    None,
-                    || ChangeData {
-                        entity: document.entity.clone(),
-                        resource_id: document.resource_id.clone(),
-                        etag_before: deleted.as_ref().map(DurableCollaborationEnvelope::etag),
-                        etag_after: None,
-                        frontier_before: None,
-                        frontier_after: None,
-                        operation_id: None,
-                    },
-                );
+            if self.has_valid_tombstone(&source, &stored.bytes) {
+                return Ok(None);
+            }
+            let (prior, removed) = self.deletion_predecessor(document, &stored.bytes);
+            if let Some(prior) = prior {
+                let node = self.append_node(
+                    document,
+                    Some(&prior),
+                    self.terminal(document, &prior, actor)?,
+                )?;
+                if self.write_tombstone(document, &stored.version, node)? {
+                    return Ok(removed);
+                }
+            } else if self.remove(document, &stored.version)? {
+                let deleted = self.event(ChangeKind::Deleted, document, "", actor, None);
+                self.publish_change(&deleted);
                 return Ok(removed);
             }
         }
         Ok(None)
+    }
+
+    /// The journal head that can accept a terminal event, and the version of
+    /// the checkpoint being removed. Recovery can read either independently.
+    fn deletion_predecessor(
+        &self,
+        document: &CollaborationDocumentId,
+        bytes: &[u8],
+    ) -> (Option<history::HistoryNode>, Option<CollaborationVersion>) {
+        #[derive(Deserialize)]
+        struct Journal {
+            history: history::HistoryNode,
+            #[serde(default)]
+            incarnation: Value,
+            #[serde(default)]
+            generation: Value,
+        }
+
+        let (head, removed) = match decode_envelope(bytes) {
+            Ok(mut envelope) => {
+                if envelope.entity != document.entity
+                    || envelope.resource_id != document.resource_id
+                {
+                    return (None, None);
+                }
+                let removed = validate_checkpoint(document, &envelope).ok().map(|peers| {
+                    CollaborationVersion {
+                        incarnation: envelope.incarnation.clone(),
+                        peers,
+                    }
+                });
+                let head = match envelope.history.take() {
+                    Some(node) => Some(node),
+                    None if removed.is_some() => self
+                        .baseline(document, &envelope)
+                        .ok()
+                        .map(history::HistoryNode::first),
+                    None => {
+                        let mut anchor = self.event(
+                            ChangeKind::Baseline,
+                            document,
+                            &envelope.incarnation,
+                            &self.system(),
+                            Some(envelope.generation),
+                        );
+                        anchor.data.etag_after = Some(envelope.etag());
+                        Some(history::HistoryNode::first(anchor))
+                    }
+                };
+                (
+                    head.filter(|node| {
+                        self.validate_live_head(
+                            document,
+                            node,
+                            Some((&envelope.incarnation, envelope.generation)),
+                        )
+                        .is_ok()
+                    }),
+                    removed,
+                )
+            }
+            Err(_) => {
+                let head = serde_json::from_slice::<Journal>(bytes)
+                    .ok()
+                    .and_then(|journal| {
+                        let accepted = journal
+                            .incarnation
+                            .as_str()
+                            .zip(journal.generation.as_u64());
+                        self.validate_live_head(document, &journal.history, accepted)
+                            .ok()?;
+                        Some(journal.history)
+                    });
+                (head, None)
+            }
+        };
+        // A fully consumed sequence or generation has no position for a deletion.
+        (
+            head.filter(|node| {
+                node.event.generation != Some(u64::MAX) && node.event.data.sequence < u64::MAX
+            }),
+            removed,
+        )
     }
 
     /// Redacted metadata for the stored documents, in entity and resource
@@ -1989,6 +2247,9 @@ impl CollaborationService {
                     .storage
                     .source(&CollaborationDocumentId::new(&entity_name, resource_id));
                 if let Some(stored) = self.storage.read(&source)? {
+                    if self.has_valid_tombstone(&source, &stored.bytes) {
+                        continue;
+                    }
                     inspections.push(self.inspect_stored(
                         &entity_name,
                         Some(resource_id),
@@ -2009,10 +2270,17 @@ impl CollaborationService {
         }
         sources.sort();
         let limit = limit.unwrap_or(sources.len());
-        let truncated = sources.len() > limit;
+        let mut truncated = false;
         let mut inspections = Vec::new();
-        for (entity_name, source) in sources.into_iter().take(limit) {
+        for (entity_name, source) in sources {
             if let Some(stored) = self.storage.read(&source)? {
+                if self.has_valid_tombstone(&source, &stored.bytes) {
+                    continue;
+                }
+                if inspections.len() == limit {
+                    truncated = true;
+                    break;
+                }
                 inspections.push(self.inspect_stored(&entity_name, None, &source, &stored.bytes));
             }
         }
@@ -2051,7 +2319,8 @@ impl CollaborationService {
             };
         let document =
             CollaborationDocumentId::new(envelope.entity.clone(), envelope.resource_id.clone());
-        let failure_code = validate_envelope(&document, &envelope)
+        let failure_code = self
+            .validate_envelope(&document, &envelope)
             .err()
             .map(|_| "collaboration_state_corrupt");
         inspection_from_envelope(
@@ -2065,13 +2334,14 @@ impl CollaborationService {
     pub fn verify(&self, document: &CollaborationDocumentId) -> CollaborationDocumentInspection {
         let source = self.storage.source(document);
         match self.storage.read(&source) {
-            Ok(Some(stored)) => self.inspect_stored(
-                &document.entity,
-                Some(&document.resource_id),
-                &source,
-                &stored.bytes,
-            ),
-            Ok(None) | Err(_) => CollaborationDocumentInspection {
+            Ok(Some(stored)) if !self.has_valid_tombstone(&source, &stored.bytes) => self
+                .inspect_stored(
+                    &document.entity,
+                    Some(&document.resource_id),
+                    &source,
+                    &stored.bytes,
+                ),
+            Ok(_) | Err(_) => CollaborationDocumentInspection {
                 entity: document.entity.clone(),
                 resource_id: document.resource_id.clone(),
                 schema_version: 0,
@@ -2094,9 +2364,15 @@ impl CollaborationService {
 
     /// `document`'s stored bytes, which need not be a readable envelope.
     fn stored(&self, document: &CollaborationDocumentId) -> StoreResult<StoredEnvelope> {
-        self.storage
-            .read(&self.storage.source(document))?
-            .ok_or_else(|| missing_state(document))
+        let source = self.storage.source(document);
+        let stored = self
+            .storage
+            .read(&source)?
+            .ok_or_else(|| missing_state(document))?;
+        if self.has_valid_tombstone(&source, &stored.bytes) {
+            return Err(missing_state(document));
+        }
+        Ok(stored)
     }
 
     pub fn export_for_recovery(
@@ -2163,11 +2439,28 @@ impl CollaborationService {
         let evidence = self
             .storage
             .preserve(document, &evidence_label(reason), &stored.bytes)?;
+        let prior = self.prior_head(document, &envelope)?;
         let etag_before = envelope.etag();
         let frontier_before = self.accepted_frontier(&envelope);
         envelope.retained_operations.clear();
         envelope.compacted_through_sequence = envelope.checkpoint_sequence;
-        envelope.generation = envelope.generation.saturating_add(1);
+        envelope.generation = envelope
+            .generation
+            .checked_add(1)
+            .ok_or_else(|| corrupt_state(document, "document generation exhausted"))?;
+        let mut event = self.event(
+            ChangeKind::Committed,
+            document,
+            &envelope.incarnation,
+            actor,
+            Some(envelope.generation),
+        );
+        event.data.etag_before = Some(etag_before);
+        event.data.etag_after = Some(envelope.etag());
+        event.data.frontier_before = frontier_before.clone();
+        event.data.frontier_after = frontier_before;
+        let head = self.append_node(document, Some(&prior), event)?;
+        envelope.history = Some(head.clone());
         if self
             .swap(document, Some(&stored.version), &envelope)?
             .is_none()
@@ -2182,21 +2475,7 @@ impl CollaborationService {
                 "resource_id": document.resource_id,
             })));
         }
-        self.announce(
-            ChangeKind::Committed,
-            Some(envelope.generation),
-            actor,
-            None,
-            || ChangeData {
-                entity: document.entity.clone(),
-                resource_id: document.resource_id.clone(),
-                etag_before: Some(etag_before),
-                etag_after: Some(envelope.etag()),
-                frontier_before,
-                frontier_after: self.accepted_frontier(&envelope),
-                operation_id: None,
-            },
-        );
+        self.publish_change(&head.event);
         Ok(evidence)
     }
 
@@ -2316,7 +2595,7 @@ impl CollaborationService {
             .materialized_document(&etag)
             .map_err(|error| replica_error(document, error))?;
         validate(&materialized)?;
-        let seeded = self.seed(plan, document, None, accepted_update)?;
+        let seeded = self.seed(plan, document, None, accepted_update, &materialized)?;
         Ok(CollaborationDocumentSummary::of(&seeded))
     }
 
@@ -2363,6 +2642,7 @@ impl CollaborationService {
             document,
             incarnation.map(str::to_owned),
             accepted_update,
+            &materialized,
         )?;
         Ok(CollaborationDocumentSummary::of(&seeded))
     }
@@ -2444,6 +2724,8 @@ impl CollaborationService {
                     frontier_before: None,
                     frontier_after: Some(migrated.accepted_frontier_base64()),
                 },
+                plan,
+                &materialized,
             )? {
                 CollaborationCommitOutcome::Accepted(migrated)
                 | CollaborationCommitOutcome::Duplicate(migrated) => {
@@ -2464,6 +2746,7 @@ impl CollaborationService {
         document: &CollaborationDocumentId,
         incarnation: Option<String>,
         accepted_update: Vec<u8>,
+        materialized: &Value,
     ) -> StoreResult<Arc<Resident>> {
         let operation_id = format!("seed:{}", sha256_hex(&accepted_update));
         let peers = CollaborationReplica::peers_in_update(&BASE64.encode(&accepted_update))
@@ -2488,6 +2771,8 @@ impl CollaborationService {
                     frontier_before: None,
                     frontier_after: None,
                 },
+                plan,
+                materialized,
             )? {
                 CollaborationCommitOutcome::Accepted(seeded)
                 | CollaborationCommitOutcome::Duplicate(seeded) => return Ok(seeded),
@@ -2773,7 +3058,7 @@ fn parse_envelope(
 
 /// Checks `envelope` is `document`'s and whole, and returns, for each peer
 /// its checkpoint holds operations of, the counter after its last one.
-fn validate_envelope(
+fn validate_checkpoint(
     document: &CollaborationDocumentId,
     envelope: &DurableCollaborationEnvelope,
 ) -> StoreResult<BTreeMap<u64, u64>> {

@@ -8,6 +8,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+clerkenwell-events = { path = "../clerkenwell-events" }
 base64.workspace = true
 clerkenwell-schema = { path = "../clerkenwell-schema" }
 loro.workspace = true

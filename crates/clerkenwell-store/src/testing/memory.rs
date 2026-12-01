@@ -11,10 +11,13 @@ use crate::{
 #[derive(Debug, Default)]
 struct MemoryState {
     next_version: u64,
+    blocks: BTreeMap<[u8; 32], Vec<u8>>,
     envelopes: BTreeMap<String, StoredEnvelope>,
     evidence: Vec<Vec<u8>>,
     audit: Vec<CollaborationAuditRecord>,
     reads: usize,
+    #[cfg(test)]
+    block_reads: usize,
     writes: usize,
     withhold_stamps: bool,
     lose_swaps: bool,
@@ -43,6 +46,11 @@ impl MemoryStorage {
         self.state().reads
     }
 
+    #[cfg(test)]
+    pub(crate) fn block_reads(&self) -> usize {
+        self.state().block_reads
+    }
+
     /// How many times the port has been asked to change what it keeps:
     /// every swap, removal, preservation and audit record, kept or not.
     pub fn writes(&self) -> usize {
@@ -62,6 +70,11 @@ impl MemoryStorage {
     /// Every envelope the port keeps, by source.
     pub fn envelopes(&self) -> BTreeMap<String, StoredEnvelope> {
         self.state().envelopes.clone()
+    }
+
+    /// The immutable history blocks held by a fixture, keyed by their digest.
+    pub fn history_blocks(&self) -> BTreeMap<[u8; 32], Vec<u8>> {
+        self.state().blocks.clone()
     }
 
     /// The bytes of every envelope preserved as evidence, oldest first.
@@ -154,6 +167,28 @@ impl CollaborationStoragePort for MemoryStorage {
         }
         state.envelopes.remove(&source);
         Ok(true)
+    }
+
+    fn stage_history(
+        &self,
+        _: &CollaborationDocumentId,
+        digest: [u8; 32],
+        bytes: &[u8],
+    ) -> StoreResult<()> {
+        self.state().blocks.insert(digest, bytes.to_vec());
+        Ok(())
+    }
+
+    fn history_block(&self, _: &CollaborationDocumentId, digest: [u8; 32]) -> StoreResult<Vec<u8>> {
+        #[cfg(test)]
+        {
+            self.state().block_reads += 1;
+        }
+        self.state()
+            .blocks
+            .get(&digest)
+            .cloned()
+            .ok_or_else(|| StoreError::internal("Missing history block."))
     }
 
     fn preserve(

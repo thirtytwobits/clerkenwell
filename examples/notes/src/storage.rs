@@ -15,6 +15,7 @@ use clerkenwell_store::{
 #[derive(Debug, Default)]
 struct Kept {
     next_version: u64,
+    blocks: BTreeMap<[u8; 32], Vec<u8>>,
     envelopes: BTreeMap<String, StoredEnvelope>,
     evidence: Vec<Vec<u8>>,
     audit: Vec<CollaborationAuditRecord>,
@@ -96,6 +97,24 @@ impl CollaborationStoragePort for MemoryStorage {
         }
         kept.envelopes.remove(&source);
         Ok(true)
+    }
+
+    fn stage_history(
+        &self,
+        _: &CollaborationDocumentId,
+        digest: [u8; 32],
+        bytes: &[u8],
+    ) -> StoreResult<()> {
+        self.kept().blocks.insert(digest, bytes.to_vec());
+        Ok(())
+    }
+
+    fn history_block(&self, _: &CollaborationDocumentId, digest: [u8; 32]) -> StoreResult<Vec<u8>> {
+        self.kept()
+            .blocks
+            .get(&digest)
+            .cloned()
+            .ok_or_else(|| clerkenwell_store::StoreError::internal("Missing history block."))
     }
 
     fn preserve(

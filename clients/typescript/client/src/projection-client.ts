@@ -15,6 +15,7 @@ import type {
   ProjectionName,
   ProjectionParams
 } from "./projection-model.js";
+import type { ChangeCursor, DocumentWatchRequest, DocumentWatchUpdate } from "./document-history.js";
 import type { ProjectionTransport } from "./projection-subscription.js";
 import {
   PROJECTION_COMMAND_METHOD,
@@ -55,6 +56,21 @@ export class ProjectionClient<M extends ProjectionModel = ProjectionModel> imple
       projection,
       params,
       ...(options.held === undefined ? {} : { held: options.held })
+    });
+  }
+
+  /** Starts an incarnation-scoped watch, optionally resuming from the last processed event. */
+  documentWatch(request: DocumentWatchRequest): Promise<{ subscription_id: number; cursor: ChangeCursor }> {
+    return this.socket.call("document.watch", request);
+  }
+
+  documentUnwatch(subscriptionId: number): Promise<{ subscription_id: number }> {
+    return this.socket.call("document.unwatch", { subscription_id: subscriptionId });
+  }
+
+  addDocumentWatchListener(listener: (update: DocumentWatchUpdate) => void): () => void {
+    return this.socket.addNotificationListener(({ method, params }) => {
+      if (method === "document.change") listener(params as DocumentWatchUpdate);
     });
   }
 

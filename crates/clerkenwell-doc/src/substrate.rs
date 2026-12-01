@@ -6,8 +6,6 @@ use clerkenwell_schema::{
 };
 use loro::{Container, LoroDoc, LoroList, LoroMap, LoroValue, ToJson, ValueOrContainer};
 use serde_json::{Map, Value};
-use similar::algorithms::{myers, Capture};
-use similar::DiffOp;
 
 use crate::{update_error, CollaborationReplicaError};
 
@@ -940,7 +938,7 @@ fn keyed_items<'a>(
         .collect()
 }
 
-fn value_at_path<'a>(value: &'a Value, path: &str) -> Option<&'a Value> {
+pub(crate) fn value_at_path<'a>(value: &'a Value, path: &str) -> Option<&'a Value> {
     path.split('.')
         .try_fold(value, |current, segment| current.get(segment))
 }
@@ -1090,38 +1088,13 @@ fn write_list(list: &LoroList, desired: &[LoroValue]) -> Result<(), loro::LoroEr
         LoroValue::List(values) => values.iter().cloned().collect::<Vec<_>>(),
         _ => Vec::new(),
     };
-    let mut edits = Capture::new();
-    let Ok(()) = myers::diff(
-        &mut edits,
-        current.as_slice(),
-        0..current.len(),
-        desired,
-        0..desired.len(),
-    );
-    let mut position = 0;
-    for edit in edits.into_ops() {
-        let (deleted, inserted) = match edit {
-            DiffOp::Equal { len, .. } => {
-                position += len;
-                continue;
-            }
-            DiffOp::Delete { old_len, .. } => (old_len, 0..0),
-            DiffOp::Insert {
-                new_index, new_len, ..
-            } => (0, new_index..new_index + new_len),
-            DiffOp::Replace {
-                old_len,
-                new_index,
-                new_len,
-                ..
-            } => (old_len, new_index..new_index + new_len),
-        };
+    for (deleted, inserted) in crate::changes::sequence_edits(&current, desired) {
+        let position = inserted.start;
         if deleted > 0 {
             list.delete(position, deleted)?;
         }
-        for value in &desired[inserted] {
-            list.insert(position, value.clone())?;
-            position += 1;
+        for index in inserted {
+            list.insert(index, desired[index].clone())?;
         }
     }
     Ok(())

@@ -641,6 +641,13 @@ fn pre_commit_faults_leave_the_previous_generation_atomically_visible() {
             .expect("baseline remains");
         assert_eq!(after.generation, before.generation);
         assert_eq!(after.checkpoint_sha256, before.checkpoint_sha256);
+        let page = open_service(&storage)
+            .history(&document, None, None, std::num::NonZeroUsize::MAX)
+            .unwrap();
+        assert_eq!(
+            page.records,
+            vec![before.history.as_ref().unwrap().event.clone()]
+        );
     }
 }
 
@@ -671,6 +678,13 @@ fn a_failed_port_write_leaves_the_previous_generation_visible() {
             .expect("baseline remains");
         assert_eq!(after.generation, before.generation);
         assert_eq!(after.checkpoint_sha256, before.checkpoint_sha256);
+        let page = open_service(&storage)
+            .history(&document, None, None, std::num::NonZeroUsize::MAX)
+            .unwrap();
+        assert_eq!(
+            page.records,
+            vec![before.history.as_ref().unwrap().event.clone()]
+        );
     }
 }
 
@@ -695,12 +709,33 @@ fn a_fault_after_the_commit_leaves_the_new_generation_accepted() {
         .faults
         .inject(CollaborationFaultPoint::AfterDurableCommit);
 
-    import(&service, request, &seed).expect_err("fault reports the interrupted commit");
+    import(&service, request.clone(), &seed).expect_err("fault reports the interrupted commit");
     let after = open_service(&storage)
         .load(&document)
         .expect("restart reads committed generation")
         .expect("committed envelope");
     assert!(after.generation > before.generation);
+    let restarted = open_service(&storage);
+    let read = || {
+        restarted
+            .history(
+                &document,
+                before.history.as_ref().unwrap().event.cursor().as_ref(),
+                None,
+                std::num::NonZeroUsize::MAX,
+            )
+            .unwrap()
+            .records
+    };
+    let events = read();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].generation, Some(after.generation));
+    assert_eq!(
+        events[0].data.operation_id.as_ref(),
+        Some(&request.operation_id)
+    );
+    assert!(import(&restarted, request, &seed).unwrap().duplicate);
+    assert_eq!(read(), events);
     let materialized = service
         .detail(&NOTE_PLAN, &document)
         .expect("materialize accepted generation")
@@ -739,6 +774,29 @@ fn two_services_over_one_store_serialise_concurrent_commits_and_converge() {
     let accepted_b = thread_b.join().expect("writer B thread").expect("writer B");
 
     assert_ne!(accepted_a.generation, accepted_b.generation);
+    let page = open_service(&storage)
+        .history(&document, None, None, std::num::NonZeroUsize::MAX)
+        .unwrap();
+    let [seeded, first, second] = page.records.as_slice() else {
+        panic!("one creation and two accepted edits")
+    };
+    assert_eq!(first.data.frontier_before, seeded.data.frontier_after);
+    assert_eq!(second.data.frontier_before, first.data.frontier_after);
+    for (result, field) in [(&accepted_a, "body"), (&accepted_b, "summary")] {
+        let event = page
+            .records
+            .iter()
+            .find(|e| e.generation == Some(result.generation))
+            .unwrap();
+        assert_eq!(event.data.operation_id.as_ref(), Some(&result.operation_id));
+        assert!(event.data.diff.iter().any(
+            |delta| delta.path == [clerkenwell_events::ChangeSegment::Field(field.to_owned())]
+        ));
+        let other = if field == "body" { "summary" } else { "body" };
+        assert!(!event.data.diff.iter().any(
+            |delta| delta.path == [clerkenwell_events::ChangeSegment::Field(other.to_owned())]
+        ));
+    }
     let converged_a = open_service(&storage)
         .detail(&NOTE_PLAN, &document)
         .expect("writer A projection")
@@ -880,6 +938,8 @@ fn a_commit_adding_operations_under_a_peer_bound_to_another_principal_is_refused
                 frontier_before: None,
                 frontier_after: None,
             },
+            &NOTE_PLAN,
+            &Value::Null,
         )
         .expect_err("the peers are the writer's");
 
@@ -908,6 +968,7 @@ fn opaque_envelope(
         .export(loro::ExportMode::all_updates())
         .expect("an empty document");
     DurableCollaborationEnvelope {
+        history: None,
         envelope_version: ENVELOPE_VERSION,
         entity: entity.to_string(),
         resource_id: resource_id.to_string(),
@@ -1271,4 +1332,116 @@ fn an_import_reply_carries_only_the_operations_the_importer_lacks() {
             "The reply brings the importer to the accepted document"
         );
     }
+}
+
+#[test]
+fn shifting_a_positional_list_attributes_changes_to_the_selected_descendant() {
+    use clerkenwell_events::ChangeSegment::{Field, Index};
+    static ATTACHMENTS: GeneratedCollaborationEntitySpec = plan(
+        "Note",
+        "note_id",
+        "note",
+        &[
+            naming("note_id", "note", "note_id"),
+            GeneratedCollaborationFieldSpec {
+                codec: GeneratedCollaborationValueCodec::StructuredJson,
+                ..field(
+                    "attachments",
+                    GeneratedCollaborationStorageKind::StructuredList,
+                    Some("attachments"),
+                    None,
+                    Merge,
+                )
+            },
+            field("etag", DerivedRevision, None, None, Immutable),
+        ],
+    );
+    static ATTACHMENT_PLANS: &[GeneratedCollaborationEntitySpec] = &[ATTACHMENTS];
+    let service = CollaborationService::new(
+        MemoryStorage::default(),
+        ATTACHMENT_PLANS,
+        POLICY,
+        test_key(),
+        "notes",
+    );
+    let doc = CollaborationDocumentId::new("Note", "test");
+    let seed = json!({"note_id":"test", "etag":"", "attachments":[
+        {"name":"first","meta":{"same":"stable","changed":"before","removed":null}},
+        {"name":"second","meta":{"same":"stable","changed":"after","added":null}}
+    ]});
+    service
+        .bootstrap(&ATTACHMENTS, &doc, &seed, accept)
+        .unwrap();
+    let initial = service.watch(&doc, None).unwrap().cursor().clone();
+    let mut read = service.read_document(&ATTACHMENTS, &doc).unwrap().unwrap();
+    read.document["attachments"]
+        .as_array_mut()
+        .unwrap()
+        .remove(0);
+    let shift = service
+        .edit(
+            &ATTACHMENTS,
+            CollaborationDocumentEdit {
+                document: doc.clone(),
+                edited: read.document,
+                etag: read.summary.etag,
+                actor: operator(),
+                operation_id: "shift".into(),
+                intent: None,
+            },
+            accept,
+        )
+        .unwrap();
+    for (field, before, after) in [
+        ("absent", None, None),
+        ("same", Some(initial.generation), Some(initial.generation)),
+        ("changed", Some(initial.generation), Some(shift.generation)),
+        ("added", None, Some(shift.generation)),
+        ("removed", Some(initial.generation), Some(shift.generation)),
+    ] {
+        let path = [
+            Field("attachments".into()),
+            Index(0),
+            Field("meta".into()),
+            Field(field.into()),
+        ];
+        for (at, expected) in [(Some(&initial), before), (None, after)] {
+            assert_eq!(
+                service
+                    .blame(&doc, &path, at)
+                    .unwrap()
+                    .and_then(|e| e.generation),
+                expected,
+                "{field}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_resumed_watch_reads_a_long_backlog_in_bounded_batches() {
+    let storage = MemoryStorage::default();
+    let (writer, doc, ..) = initialise(&storage);
+    let reader = open_service(&storage);
+    let initial = reader.watch(&doc, None).unwrap().cursor().clone();
+    let backlog = 512;
+    for _ in 0..backlog {
+        writer.repair(&operator(), &doc, "checkpoint").unwrap();
+    }
+    let start = storage.block_reads();
+    let mut watch = reader.watch(&doc, Some(&initial)).unwrap();
+    for offset in 1..=backlog {
+        let next = watch.next().await.unwrap().unwrap();
+        assert_eq!(next.generation, Some(initial.generation + offset));
+        if offset == 1 {
+            assert!(
+                storage.block_reads() - start < 128,
+                "the first delivery scanned the backlog"
+            );
+        }
+    }
+    assert!(
+        storage.block_reads() - start < 2 * backlog as usize,
+        "catch-up repeatedly scanned outstanding records"
+    );
 }

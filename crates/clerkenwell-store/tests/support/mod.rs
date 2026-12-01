@@ -223,6 +223,21 @@ impl CollaborationStoragePort for Renamed {
             .compare_and_remove(document, Self::inner_version(expected))
     }
 
+    fn stage_history(
+        &self,
+        document: &CollaborationDocumentId,
+        digest: [u8; 32],
+        bytes: &[u8],
+    ) -> StoreResult<()> {
+        self.0.stage_history(document, digest, bytes)
+    }
+    fn history_block(
+        &self,
+        document: &CollaborationDocumentId,
+        digest: [u8; 32],
+    ) -> StoreResult<Vec<u8>> {
+        self.0.history_block(document, digest)
+    }
     fn preserve(
         &self,
         document: &CollaborationDocumentId,

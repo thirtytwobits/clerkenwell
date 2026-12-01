@@ -14,7 +14,8 @@ use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use clapham::OAuthContext;
 use clapham_conformance::{Case, Fixture};
 use clerkenwell_axum::ProjectionServer;
-use clerkenwell_events::{ActorKind, Principal};
+use clerkenwell_events::{ActorKind, ChangeCursor, Principal};
+use clerkenwell_store::{testing::MemoryStorage, CollaborationStoragePort};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -35,10 +36,14 @@ pub const EVERY_SCOPE: &[&str] = &[
     "tasks:write",
 ];
 
-/// The stored envelope of each seeded task, by its id.
+const CLOSED_TASK: &str = "task-closed";
+
+/// The reproducible live tasks and a closed incarnation with history to replay.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Seed {
     pub envelopes: BTreeMap<String, String>,
+    blocks: Vec<([u8; 32], String)>,
+    before_deletion: ChangeCursor,
 }
 
 impl Seed {
@@ -46,7 +51,7 @@ impl Seed {
     pub fn mint() -> Self {
         let tasks = Tasks::seeded(SEEDED);
         let seeder = Principal::new("seeder", ActorKind::System);
-        let envelopes = SEEDED
+        let mut envelopes: BTreeMap<String, String> = SEEDED
             .iter()
             .map(|(id, _)| {
                 let envelope = tasks
@@ -56,7 +61,24 @@ impl Seed {
                 ((*id).to_owned(), BASE64.encode(envelope))
             })
             .collect();
-        Self { envelopes }
+        let storage = MemoryStorage::default();
+        let closed = Tasks::kept_in(storage.clone());
+        let doc = task(CLOSED_TASK);
+        closed.service().bootstrap(TASK,&doc,&json!({"task_id":CLOSED_TASK,"etag":"","title":"Archived","notes":"","status":"open"}),crate::validate).unwrap();
+        let before_deletion = closed.service().watch(&doc, None).unwrap().cursor().clone();
+        closed.service().delete(&seeder, &doc).unwrap();
+        let tombstone = storage.read(&storage.source(&doc)).unwrap().unwrap();
+        envelopes.insert(CLOSED_TASK.to_string(), BASE64.encode(tombstone.bytes));
+        let blocks = storage
+            .history_blocks()
+            .into_iter()
+            .map(|(key, bytes)| (key, BASE64.encode(bytes)))
+            .collect();
+        Self {
+            envelopes,
+            blocks,
+            before_deletion,
+        }
     }
 
     /// The seed kept in the file [`SEED_VARIABLE`] names, or a freshly minted
@@ -85,7 +107,19 @@ impl Seed {
                 (id.as_str(), bytes)
             })
             .collect();
-        Tasks::stored(envelopes.iter().map(|(id, bytes)| (*id, bytes.as_slice())))
+        let tasks = Tasks::stored(envelopes.iter().map(|(id, bytes)| (*id, bytes.as_slice())));
+        for (digest, block) in &self.blocks {
+            tasks
+                .service()
+                .storage()
+                .stage_history(
+                    &task(CLOSED_TASK),
+                    *digest,
+                    &BASE64.decode(block).expect("encoded history block"),
+                )
+                .unwrap();
+        }
+        tasks
     }
 }
 
@@ -140,6 +174,17 @@ pub fn fixture(seed: Seed) -> Fixture {
             json!({ "entity": "Task", "store": { "shard": "a" } }),
         ),
         case("clerkenwell.document.get", document("task-1")),
+        case("clerkenwell.document.history", document("task-1")),
+        case("clerkenwell.document.history", document(PRIVATE_TASK)),
+        case(
+            "clerkenwell.document.blame",
+            json!({"entity":"Task","id":"task-1","path":[{"field":"title"}]}),
+        ),
+        case("clerkenwell.document.watch", document(PRIVATE_TASK)),
+        case(
+            "clerkenwell.document.watch",
+            json!({"entity":"Task","id":CLOSED_TASK,"after":seed.before_deletion}),
+        ),
         case("clerkenwell.document.get", document("task-9")),
         case("clerkenwell.document.get", document(PRIVATE_TASK)),
         case(

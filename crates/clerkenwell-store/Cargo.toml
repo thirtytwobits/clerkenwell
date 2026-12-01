@@ -8,6 +8,8 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+tokio.workspace = true
+schemars.workspace = true
 base64.workspace = true
 clerkenwell-doc = { path = "../clerkenwell-doc" }
 clerkenwell-events = { path = "../clerkenwell-events" }
@@ -24,6 +26,7 @@ uuid = { version = "1", features = ["v4"] }
 testing = []
 
 [dev-dependencies]
+clerkenwell-notebook = { path = "../clerkenwell-notebook" }
 clerkenwell-store = { path = ".", features = ["testing"] }
 jiff.workspace = true
 loro.workspace = true

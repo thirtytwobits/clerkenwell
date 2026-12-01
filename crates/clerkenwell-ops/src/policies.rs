@@ -60,6 +60,21 @@ where
 {
     let check = Arc::new(check);
     vec![
+        policy::<crate::history::History, _, _>(
+            crate::history::HISTORY,
+            check.clone(),
+            crate::history::history_scope,
+        ),
+        policy::<crate::history::Watch, _, _>(
+            crate::history::WATCH,
+            check.clone(),
+            crate::history::watch_scope,
+        ),
+        policy::<crate::history::Blame, _, _>(
+            crate::history::BLAME,
+            check.clone(),
+            crate::history::blame_scope,
+        ),
         policy::<ListInput, _, _>(LIST, check.clone(), ListInput::scope),
         policy::<GetInput, _, _>(GET, check.clone(), GetInput::scope),
         policy::<EditInput, _, _>(EDIT, check.clone(), EditInput::scope),

@@ -65,6 +65,10 @@ pub const TASKS_STORE: &str = "tasks";
 /// The task only its owner reaches.
 pub const PRIVATE_TASK: &str = "task-private";
 
+fn may_read_task(subject: &str, id: &str) -> bool {
+    id != PRIVATE_TASK || subject == "owner"
+}
+
 /// Publications a connection may fall behind before it resynchronises.
 pub const PUBLICATION_WINDOW: NonZeroUsize = match NonZeroUsize::new(256) {
     Some(window) => window,
@@ -362,6 +366,17 @@ impl ProjectionHost for Tasks {
 
     fn registry(&self) -> &ProjectionRegistry {
         &REGISTRY
+    }
+
+    fn history_store(
+        &self,
+        principal: &Principal,
+        request: &clerkenwell_session::history::WatchRequest,
+    ) -> Option<CollaborationService> {
+        (request.entity == TASK.name
+            && request.store.is_empty()
+            && may_read_task(&principal.id, &request.id))
+        .then(|| self.service.clone())
     }
 
     fn authoring_states(&self) -> Option<&AuthoringStates> {

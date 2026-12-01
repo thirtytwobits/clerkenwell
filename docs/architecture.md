@@ -9,11 +9,11 @@
 | `clerkenwell-session` | the projection session protocol: wire contracts, registry, per-connection subscriptions and the number of the last modification each one's snapshot holds, the principal each connection is authenticated as, and what each update left its client holding, resuming a subscription from that, and serving each request against an application's host as that principal; it answers every collaborative entity's authoring state from the store keeping the document, with a block of peers allocated to the subscriber, and delivers each change a store announces to the subscriptions following it, and each change the application announces to the subscriptions it affects |
 | `clerkenwell-axum` | the session protocol as JSON-RPC 2.0 over ordered text frames or axum WebSocket connections (default feature `websocket`), each authenticated as a principal by the application, each mutation, command and application announcement published to every connection's subscriptions, the mutations and commands the application makes as a principal among them, and each store change to its authoring-state subscriptions, each command run while its connection serves its other requests, and a shutdown that answers every running command before it closes each connection |
 | `clerkenwell-events` | principals, and the change-event envelope: a CloudEvents 1.0 event naming a document, its generation, the frontiers a change took it between and the principal that made it, and the in-process feed that carries it; it depends on nothing collaborative |
-| `clerkenwell-store` | durable single-authority storage: a set of named stores over whatever storage ports the application registers, accepted documents held in memory and written through, envelopes, each document's version and the incarnation it belongs to, a replaceable storage port, fenced compare-and-swap commits, a principal's edits of a whole document or of one text field written as operations under a peer allocated to it, the peer blocks writers write under and the principal each peer is bound to, quarantine, repair, and an audit of every recovery request and refused import; each commit, repair and deletion is announced on the store's change feed |
+| `clerkenwell-store` | durable single-authority storage: a set of named stores over whatever storage ports the application registers, accepted documents held in memory and written through, envelopes, each document's version and the incarnation it belongs to, a replaceable storage port, fenced compare-and-swap commits, a principal's edits of a whole document or of one text field written as operations under a peer allocated to it, the peer blocks writers write under and the principal each peer is bound to, quarantine, repair, and an audit of every recovery request and refused import; each accepted generation has a durable, cursor-addressed change event |
 | `clerkenwell-codegen` | the definition language, the authoring-state projection it declares for each collaborative entity, its validation, and the Rust, TypeScript and fixture generator |
 | `clerkenwell-notebook` | the example definition the tests share, and its generated bindings |
 | `clerkenwell-conformance` | cross-language conformance: Rust and TypeScript replicas of one definition's entities exchange the generated fixture operations, concurrent edits and text consumption, and must converge on the wire document a replica holds of what was written; the TypeScript compiler checks each document TypeScript materialises against its entity's generated `CollaborationDocument`; TypeScript clients sync a note through the Rust notes server. An application runs it in its npm project, against the `@clerkenwell/client` installed there |
-| `clerkenwell-ops` | Clerkenwell's operations for Clapham: reading and editing an application's collaborative documents and recovering its stores' documents, and one operation per projection, mutation and command of its definition, run by its server; each runs under the caller's verified OAuth grant, as the principal the application maps it to, and each document operation names the resource policy the application registers for it |
+| `clerkenwell-ops` | Clerkenwell's operations for Clapham: history, watch, blame, reading and editing an application's collaborative documents and recovering its stores' documents, and one operation per projection, mutation and command of its definition, run by its server; each runs under the caller's verified OAuth grant, as the principal the application maps it to, and each document operation names the resource policy the application registers for it |
 | `walthamstow-kernel` | file-backed collaboration storage, fenced file publication, local records, leases and daemon lifecycle |
 | `walthamstow-workspace` | typed workspace documents, mounts, schema guidance and pending publications |
 | `walthamstow-logs` | ordered log documents, blobs, their storage ports and adapter conformance suites |
@@ -67,3 +67,28 @@ the member at each path where a replica may leave out a member the schema requir
 never materialises a `derivedIdentity` member outside keyed items, materialises a
 `derivedRevision` member only when its caller names a revision, and writes an object only
 beneath a field it writes.
+
+## Document history
+
+A store publishes the document and its newest change event in one fenced write. Each event
+identifies the accepting principal, incarnation, generation and per-document sequence. The diff
+takes the accepted predecessor to the successor. Text offsets count Unicode scalar values.
+Keyed-sequence paths name item identities and positional list splices use indices.
+
+A cursor names the store, entity, resource ID, incarnation and generation. A history page starts
+after its cursor. Pass the first page's `through` cursor on subsequent requests to read a fixed
+interval. Deletion has a terminal generation. A schema migration closes the old incarnation and
+starts the new one atomically. History survives checkpoint compaction and deletion.
+
+Use `CollaborationService::initialise_history` to anchor an existing document at its accepted
+generation. The first subsequent write also anchors a legacy predecessor. Earlier cursors report
+`history_unavailable`. Blame returns the last record to change the requested path and leaves
+attribution unknown at the baseline. In a blame path, use an `item` segment for a keyed
+sequence and an `index` segment for a positional list.
+
+A session host grants access to a document's history through `ProjectionHost::history_store`.
+The `document.watch` reply identifies the subscription and starting cursor. Each
+`document.change` notification carries a record, an end or an error. After a disconnect, send the
+last processed event's cursor in a new watch request. Without a cursor the watch starts at the
+head observed during admission. `document.unwatch` releases a subscription. Clapham's document
+policies govern its history, watch and blame operations, including requests for deleted documents.

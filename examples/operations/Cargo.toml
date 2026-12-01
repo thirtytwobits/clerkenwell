@@ -28,6 +28,8 @@ serde_json.workspace = true
 tokio = { version = "1.50.0", features = ["macros", "net", "rt", "io-util", "io-std", "process", "signal"] }
 
 [dev-dependencies]
+futures-channel = { version="0.3.32",features=["sink"] }
+walthamstow-kernel = { path = "../../crates/walthamstow-kernel" }
 tempfile.workspace = true
 clerkenwell-codegen = { path = "../../crates/clerkenwell-codegen" }
 futures-util = { version = "0.3.32", default-features = false, features = ["sink", "std"] }

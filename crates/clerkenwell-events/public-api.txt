@@ -1,25 +1,40 @@
 # The public API of clerkenwell_events. Written by `cargo run -p clerkenwell-public-api`.
-# Types named from: none
+# Types named from: serde_json
 
 enum clerkenwell_events::ActorKind
-derive clerkenwell_events::ActorKind: Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize
+derive clerkenwell_events::ActorKind: Clone, Copy, Debug, Deserialize, Eq, Hash, JsonSchema, PartialEq, Serialize
 variant clerkenwell_events::ActorKind::Agent
 variant clerkenwell_events::ActorKind::Human
 variant clerkenwell_events::ActorKind::Service
 variant clerkenwell_events::ActorKind::System
+struct clerkenwell_events::ChangeCursor
+derive clerkenwell_events::ChangeCursor: Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize
+field clerkenwell_events::ChangeCursor::entity: String
+field clerkenwell_events::ChangeCursor::generation: u64
+field clerkenwell_events::ChangeCursor::incarnation: String
+field clerkenwell_events::ChangeCursor::resource_id: String
+field clerkenwell_events::ChangeCursor::store: String
 struct clerkenwell_events::ChangeData
-derive clerkenwell_events::ChangeData: Clone, Debug, Deserialize, Eq, PartialEq, Serialize
+derive clerkenwell_events::ChangeData: Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize
+field clerkenwell_events::ChangeData::diff: Vec<ChangeDelta>
 field clerkenwell_events::ChangeData::entity: String
 field clerkenwell_events::ChangeData::etag_after: Option<String>
 field clerkenwell_events::ChangeData::etag_before: Option<String>
 field clerkenwell_events::ChangeData::frontier_after: Option<String>
 field clerkenwell_events::ChangeData::frontier_before: Option<String>
+field clerkenwell_events::ChangeData::incarnation: String
 field clerkenwell_events::ChangeData::operation_id: Option<String>
 field clerkenwell_events::ChangeData::resource_id: String
+field clerkenwell_events::ChangeData::sequence: u64
+struct clerkenwell_events::ChangeDelta
+derive clerkenwell_events::ChangeDelta: Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize
+field clerkenwell_events::ChangeDelta::operation: ChangeOperation
+field clerkenwell_events::ChangeDelta::path: Vec<ChangeSegment>
 struct clerkenwell_events::ChangeEvent
-derive clerkenwell_events::ChangeEvent: Clone, Debug, Deserialize, Eq, PartialEq, Serialize
+derive clerkenwell_events::ChangeEvent: Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize
 field clerkenwell_events::ChangeEvent::actorid: String
 field clerkenwell_events::ChangeEvent::actorkind: ActorKind
+fn clerkenwell_events::ChangeEvent::cursor(&self) -> Option<ChangeCursor>
 field clerkenwell_events::ChangeEvent::data: ChangeData
 field clerkenwell_events::ChangeEvent::datacontenttype: String
 field clerkenwell_events::ChangeEvent::generation: Option<u64>
@@ -40,12 +55,26 @@ fn clerkenwell_events::ChangeFeed::announce(&self, event: &ChangeEvent)
 fn clerkenwell_events::ChangeFeed::is_heard(&self) -> bool
 fn clerkenwell_events::ChangeFeed::listen(&self, listener: impl Fn(&ChangeEvent) + Send + Sync + 'static)
 enum clerkenwell_events::ChangeKind
-derive clerkenwell_events::ChangeKind: Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize
+derive clerkenwell_events::ChangeKind: Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize
+variant clerkenwell_events::ChangeKind::Baseline
 variant clerkenwell_events::ChangeKind::Committed
 variant clerkenwell_events::ChangeKind::Deleted
+enum clerkenwell_events::ChangeOperation
+derive clerkenwell_events::ChangeOperation: Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize
+variant clerkenwell_events::ChangeOperation::InsertItem { index: usize, value: serde_json::Value }
+variant clerkenwell_events::ChangeOperation::MoveItem { index: usize }
+variant clerkenwell_events::ChangeOperation::Remove
+variant clerkenwell_events::ChangeOperation::Set { value: serde_json::Value }
+variant clerkenwell_events::ChangeOperation::Splice { #[doc = " The list length after applying this splice."] length: usize, start: usize, delete: usize, insert: Vec<serde_json::Value> }
+variant clerkenwell_events::ChangeOperation::Text { start: usize, delete: usize, insert: String }
+enum clerkenwell_events::ChangeSegment
+derive clerkenwell_events::ChangeSegment: Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize
+variant clerkenwell_events::ChangeSegment::Field(String)
+variant clerkenwell_events::ChangeSegment::Index(usize)
+variant clerkenwell_events::ChangeSegment::Item(String)
 const clerkenwell_events::DATA_CONTENT_TYPE: &str
 struct clerkenwell_events::Principal
-derive clerkenwell_events::Principal: Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize
+derive clerkenwell_events::Principal: Clone, Debug, Deserialize, Eq, Hash, JsonSchema, PartialEq, Serialize
 field clerkenwell_events::Principal::id: String
 field clerkenwell_events::Principal::kind: ActorKind
 fn clerkenwell_events::Principal::new(id: impl Into<String>, kind: ActorKind) -> Self

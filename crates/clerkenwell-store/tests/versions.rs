@@ -339,6 +339,7 @@ fn an_empty_incarnation_is_refused() {
 fn a_migration_gives_the_document_a_new_incarnation() {
     let service = seeded();
     let before = version(&service);
+    let cursor = service.watch(&note(), None).unwrap().cursor().clone();
     let migrated_plan: &'static GeneratedCollaborationEntitySpec =
         Box::leak(Box::new(GeneratedCollaborationEntitySpec {
             schema_version: NOTE_PLAN.schema_version + 1,
@@ -364,6 +365,23 @@ fn a_migration_gives_the_document_a_new_incarnation() {
     assert_eq!(migrated.version, version(&service));
     assert_ne!(migrated.version.incarnation, before.incarnation);
     assert!(!migrated.version.covers(&before));
+    let old = service
+        .history(&note(), Some(&cursor), None, std::num::NonZeroUsize::MAX)
+        .unwrap();
+    let new = service
+        .history(&note(), None, None, std::num::NonZeroUsize::MAX)
+        .unwrap();
+    assert_eq!(old.records.len(), 1);
+    assert_eq!(old.records[0].kind, clerkenwell_events::ChangeKind::Deleted);
+    assert_eq!(new.records.len(), 1);
+    assert_eq!(
+        new.records[0].data.incarnation,
+        migrated.version.incarnation
+    );
+    assert_eq!(
+        new.records[0].data.sequence,
+        old.records[0].data.sequence + 1
+    );
 }
 
 #[test]

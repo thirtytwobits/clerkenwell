@@ -1,5 +1,5 @@
 # The public API of clerkenwell_doc. Written by `cargo run -p clerkenwell-public-api`.
-# Types named from: clerkenwell_schema, serde_json
+# Types named from: clerkenwell_events, clerkenwell_schema, serde_json
 
 struct clerkenwell_doc::CollaborationReplica { .. }
 derive clerkenwell_doc::CollaborationReplica: Debug
@@ -46,3 +46,4 @@ variant clerkenwell_doc::CollaborationReplicaError::UnsupportedSchemaVersion { e
 variant clerkenwell_doc::CollaborationReplicaError::Update(String)
 fn clerkenwell_doc::conflicting_field_paths(plan: &GeneratedCollaborationEntitySpec, base: &Value, client: &Value, current: &Value, kind: ActorKind) -> Vec<String>
 fn clerkenwell_doc::creation_conflicting_field_paths(plan: &GeneratedCollaborationEntitySpec, created: &Value, kind: ActorKind) -> Vec<String>
+fn clerkenwell_doc::document_changes(plan: &GeneratedCollaborationEntitySpec, before: Option<&Value>, after: Option<&Value>) -> Result<Vec<ChangeDelta>, CollaborationReplicaError>

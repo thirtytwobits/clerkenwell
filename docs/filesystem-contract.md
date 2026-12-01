@@ -328,7 +328,12 @@ An envelope is kept at `<root>/<entity directory>/<sha-256 of the resource id>.j
   letters, digits, `-` and `_` written as `-`. Reserved and device names are refused.
 - The directory's `entity` file names the entity it holds. A second entity that maps to the same
   directory is refused.
-- Writes take a lock file per document.
+- Writes take a lock file per document. An accepted envelope contains its newest change event
+  and the SHA-256 of the preceding history block. Earlier blocks are kept by digest with the
+  extension `.change` in the entity directory. Journal nodes record the first generation of
+  their incarnation and can link directly to an earlier block for paged reads. Each referenced
+  block is durable before the envelope is replaced. A deletion writes a tombstone holding the
+  terminal event.
 - The records are `audit.ndjson` and `quarantine/`. They are kept beside the envelopes, or under
   the records directory when one is given.
 

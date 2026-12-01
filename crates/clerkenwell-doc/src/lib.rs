@@ -5,8 +5,10 @@
 //! as the operations between two versions, prepares text edits at a captured
 //! frontier, and judges concurrent edits against each field's conflict policy.
 
+mod changes;
 mod policy;
 mod substrate;
+pub use changes::document_changes;
 
 pub use policy::{conflicting_field_paths, creation_conflicting_field_paths};
 
