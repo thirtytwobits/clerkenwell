@@ -541,14 +541,31 @@ export class CollaborationReplica<TDocument extends DocumentObject> {
     if (decodeImportBlobMeta(update, false).mode === "shallow-snapshot") {
       const before = this.doc.oplogVersion();
       const previous = this.doc;
-      this.doc = mergeSnapshot(this.entityName, previous, update);
-      if (before.compare(this.doc.oplogVersion()) === 0) return false;
+      const merged = mergeSnapshot(this.entityName, previous, update);
+      if (before.compare(merged.oplogVersion()) === 0) return false;
       this.documentDirty = true;
-      if (previous === this.doc) {
-        this.distribute(this.doc.export({ mode: "update", from: before }));
+      if (previous === merged) {
+        this.distribute(merged.export({ mode: "update", from: before }));
       } else {
-        this.shallowSeed = update;
-        this.distribute(this.doc.export({ mode: "snapshot" }));
+        const floor = merged.shallowSinceFrontiers();
+        const floorVersion = merged.frontiersToVV(floor);
+        const seed = new RuntimeDoc();
+        try {
+          if (this.shallowSeed) seed.import(this.shallowSeed);
+          const seedToFloor = seed.oplogVersion().compare(floorVersion);
+          // Keep a joined seed above the new floor: local captures descend from
+          // it even when the accepted snapshot and those captures are concurrent.
+          if (seedToFloor !== 0 && seedToFloor !== 1) {
+            const canExportFloor = seedToFloor === -1 && (before.compare(floorVersion) ?? -1) >= 0;
+            this.shallowSeed = canExportFloor
+              ? base64ToBytes(this.exportUpdateBase64(bytesToBase64(encodeFrontiers(floor))))
+              : update;
+          }
+        } finally {
+          seed.free();
+        }
+        this.doc = merged;
+        this.distribute(merged.export({ mode: "snapshot" }));
         previous.free();
       }
       return true;
@@ -926,13 +943,81 @@ export class CollaborationTextView {
   }
 }
 
+function applyTextRanges(text: LoroText, changes: readonly TextEdit[]): void {
+  for (const change of [...changes].reverse()) {
+    if (change.to > change.from) text.delete(change.from, change.to - change.from);
+    if (change.insert) text.insert(change.from, change.insert);
+  }
+}
+
+function eventTextRanges(text: LoroText, event: LoroEventBatch): TextEdit[] {
+  const changes: TextEdit[] = [];
+  for (const item of event.events) {
+    if (item.target !== text.id || item.diff.type !== "text") continue;
+    let offset = 0;
+    for (const part of item.diff.diff) {
+      if (part.retain !== undefined) offset += part.retain;
+      else if (part.delete !== undefined) {
+        changes.push({ from: offset, to: offset + part.delete, insert: "" });
+        offset += part.delete;
+      } else if (part.insert !== undefined) {
+        changes.push({ from: offset, to: offset, insert: part.insert });
+      }
+    }
+  }
+  return changes;
+}
+
+/** Find changed ranges across two snapshots by the identities of surviving characters. */
+function snapshotTextRanges(before: LoroText, after: LoroText): TextEdit[] {
+  const characterId = (text: LoroText, offset: number): string => {
+    const cursor = text.getCursor(offset, 0)!;
+    try {
+      const id = cursor.pos()!;
+      return `${id.peer}:${id.counter}`;
+    } finally {
+      cursor.free();
+    }
+  };
+  const original = new Map<string, number>();
+  let offset = 0;
+  for (const character of before.toString()) {
+    original.set(characterId(before, offset), offset);
+    offset += character.length;
+  }
+  const changes: TextEdit[] = [];
+  const next = after.toString();
+  let from = 0;
+  let insertedFrom = 0;
+  let at = 0;
+  const changed = (to: number): void => {
+    if (from !== to || insertedFrom !== at) changes.push({ from, to, insert: next.slice(insertedFrom, at) });
+  };
+  for (const character of next) {
+    const retained = original.get(characterId(after, at));
+    if (retained !== undefined) {
+      changed(retained);
+      from = retained + character.length;
+      insertedFrom = at + character.length;
+    }
+    at += character.length;
+  }
+  changed(before.length);
+  return changes;
+}
+
 /** Raw text and history objects stay inside this module. */
 class LoroFieldTextBinding implements TextBinding {
   revision = 0;
   available: boolean;
   readonly origin: string;
   private readonly listeners = new Set<(change: TextBindingChange) => void>();
-  private undoManager: UndoManager;
+  // Undo items and selection cursors belong to the document that recorded them.
+  // After a resync replaces the editing replica, keep this document in step
+  // with the field's text ranges. Its operations never leave the binding.
+  private readonly historyDoc: LoroDoc;
+  private readonly historyText: LoroText;
+  private readonly undoManager: UndoManager;
   private unsubscribe: () => void;
   private selectionCursors: Cursor[] = [];
   private restoredCursors: Cursor[] | null = null;
@@ -953,6 +1038,8 @@ class LoroFieldTextBinding implements TextBinding {
     this.publishedVersion = doc.version();
     this.origin = options.origin;
     this.available = options.available(doc);
+    this.historyDoc = doc;
+    this.historyText = text;
     this.undoManager = this.createUndoManager();
     this.unsubscribe = doc.subscribe((event) => this.receive(event));
   }
@@ -962,9 +1049,9 @@ class LoroFieldTextBinding implements TextBinding {
   }
 
   private createUndoManager(): UndoManager {
-    return new UndoManager(this.doc, {
+    return new UndoManager(this.historyDoc, {
       mergeInterval: 0,
-      excludeOriginPrefixes: ["document", "undo", "redo"],
+      excludeOriginPrefixes: ["document", "undo", "redo", "remote"],
       onPush: () => ({ value: this.selectionAffinity, cursors: this.selectionCursors }),
       onPop: (_undo, value) => {
         this.restoredCursors = value.cursors;
@@ -1019,24 +1106,16 @@ class LoroFieldTextBinding implements TextBinding {
     }
     if (decodeImportBlobMeta(update, false).mode === "shallow-snapshot") {
       const previous = this.doc;
-      const before = this.read();
       const merged = mergeSnapshot("text", previous, update);
       if (merged !== previous) {
-        const container = this.text.id;
-        this.endHistoryGroup();
+        const next = merged.getText(this.text.id);
+        const changes = snapshotTextRanges(this.text, next);
         this.unsubscribe();
-        this.undoManager.free();
         this.doc = merged;
-        this.text = merged.getText(container);
-        this.undoManager = this.createUndoManager();
+        this.text = next;
         this.unsubscribe = merged.subscribe(event => this.receive(event));
-        this.available = this.options.available(merged);
-        this.revision++;
-        const changes = [{ from: 0, to: before.length, insert: this.read() }];
-        for (const listener of this.listeners) {
-          listener({ revision: this.revision, available: this.available, changes, origin: "remote" });
-        }
-        previous.free();
+        this.changed(changes, "remote");
+        if (previous !== this.historyDoc) previous.free();
       }
     } else {
       this.doc.import(update);
@@ -1066,10 +1145,7 @@ class LoroFieldTextBinding implements TextBinding {
       this.historyGroup = input.group;
     }
     this.captureSelection(input.selectionBefore);
-    for (const change of [...input.changes].reverse()) {
-      if (change.to > change.from) this.text.delete(change.from, change.to - change.from);
-      if (change.insert) this.text.insert(change.from, change.insert);
-    }
+    applyTextRanges(this.text, input.changes);
     this.doc.commit({ origin: this.origin });
     this.publishSoon();
   }
@@ -1081,6 +1157,7 @@ class LoroFieldTextBinding implements TextBinding {
     this.endHistoryGroup();
     this.unsubscribe();
     this.undoManager.free();
+    if (this.doc !== this.historyDoc) this.historyDoc.free();
     this.listeners.clear();
     this.disposed = true;
   }
@@ -1090,7 +1167,7 @@ class LoroFieldTextBinding implements TextBinding {
   private captureSelection(selection: TextSelection): void {
     this.selectionAffinity = selection.affinity ?? 1;
     this.selectionCursors = [selection.anchor, selection.head].map((offset) => {
-      const cursor = this.text.getCursor(offset, this.selectionAffinity);
+      const cursor = this.historyText.getCursor(offset, this.selectionAffinity);
       if (!cursor) throw new Error(`Cannot anchor text selection at ${offset} of ${this.text.length}.`);
       return cursor;
     });
@@ -1102,43 +1179,46 @@ class LoroFieldTextBinding implements TextBinding {
     this.endHistoryGroup();
     this.captureSelection(selection);
     this.restoredCursors = null;
-    const changed = redo ? this.undoManager.redo() : this.undoManager.undo();
-    if (!changed) return null;
+    const ranges: TextEdit[] = [];
+    const stop = this.doc !== this.historyDoc
+      ? this.historyDoc.subscribe(event => ranges.push(...eventTextRanges(this.historyText, event)))
+      : undefined;
+    try {
+      if (!(redo ? this.undoManager.redo() : this.undoManager.undo())) return null;
+    } finally {
+      stop?.();
+    }
+    if (ranges.length > 0) {
+      applyTextRanges(this.text, ranges);
+      this.doc.commit({ origin: redo ? "redo" : "undo" });
+    }
     this.publishSoon();
     return this.resolveHistorySelection();
   }
   private resolveHistorySelection(): TextSelection {
     const cursors = this.restoredCursors;
     if (!cursors || cursors.length !== 2) throw new Error("Text history did not retain its selection.");
-    const positions = cursors.map((cursor) => this.doc.getCursorPos(cursor));
+    const positions = cursors.map((cursor) => this.historyDoc.getCursorPos(cursor));
     if (!positions[0] || !positions[1]) throw new Error("Text history selection could not be resolved.");
     return { anchor: positions[0].offset, head: positions[1].offset, affinity: this.selectionAffinity };
   }
   private receive(event: LoroEventBatch): void {
+    const origin = event.by === "import" ? "remote"
+      : event.origin === "undo" || event.origin === "redo" ? "history" : "local";
+    this.changed(eventTextRanges(this.text, event), origin);
+  }
+
+  private changed(changes: TextEdit[], origin: TextBindingChange["origin"]): void {
     const available = this.options.available(this.doc);
-    const changes: TextEdit[] = [];
-    for (const item of event.events) {
-      if (item.target !== this.text.id || item.diff.type !== "text") continue;
-      let offset = 0;
-      for (const part of item.diff.diff) {
-        if (part.retain !== undefined) offset += part.retain;
-        else if (part.delete !== undefined) {
-          changes.push({ from: offset, to: offset + part.delete, insert: "" });
-          offset += part.delete;
-        } else if (part.insert !== undefined) {
-          changes.push({ from: offset, to: offset, insert: part.insert });
-        }
-      }
-    }
     if (changes.length === 0 && available === this.available) return;
-    if (event.by === "import") this.endHistoryGroup();
+    if (origin === "remote") this.endHistoryGroup();
+    if (this.doc !== this.historyDoc && origin !== "history") {
+      applyTextRanges(this.historyText, changes);
+      this.historyDoc.commit({ origin });
+    }
     this.available = available;
     this.revision++;
-    const change: TextBindingChange = {
-      revision: this.revision, available, changes,
-      origin: event.by === "import" ? "remote"
-        : event.origin === "undo" || event.origin === "redo" ? "history" : "local"
-    };
+    const change = { revision: this.revision, available, changes, origin };
     for (const listener of this.listeners) listener(change);
   }
 }

@@ -742,7 +742,9 @@ where
             events.extend(
                 connection
                     .with_subscriptions(move |subscriptions| {
-                        subscriptions.deliver_patch(subscription_id, 0, patch, None)
+                        let event = subscriptions.deliver_patch(subscription_id, 0, patch, None)?;
+                        subscriptions.resync_frontiers.remove(&subscription_id);
+                        Some(event)
                     })
                     .await,
             );
@@ -756,6 +758,8 @@ where
         ) else {
             continue;
         };
+        let replacement_base =
+            (held.is_none() || state.replaces_held).then(|| state.accepted_frontier_base64.clone());
         let delivered = Held::Authoring(AuthoringHeld::from(&state));
         let Ok(patch) = authoring_patch::<H>(
             &subscription.projection,
@@ -766,7 +770,16 @@ where
         let from_revision = subscription.revision;
         let delivery = connection
             .with_subscriptions(move |subscriptions| {
-                subscriptions.deliver_following(subscription_id, from_revision, patch, delivered)
+                let event = subscriptions.deliver_following(
+                    subscription_id,
+                    from_revision,
+                    patch,
+                    delivered,
+                )?;
+                if let Some(base) = replacement_base {
+                    subscriptions.resync_frontiers.insert(subscription_id, base);
+                }
+                Ok::<_, crate::subscriptions::FollowingDelivery>(event)
             })
             .await;
         events.extend(delivery.ok());

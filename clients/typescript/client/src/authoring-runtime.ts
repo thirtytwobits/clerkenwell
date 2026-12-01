@@ -7,6 +7,7 @@
 
 import type { AuthoringResourceIdentity, AuthoringRuntimeListener, AuthoringRuntimeState, AuthoringSession, AuthoringSessionController, AuthoringTextStageConfirmation, AuthoringTextStageController, QueuedAuthoringOperation, RedactedAuthoringRuntimeDiagnostic, RedactedAuthoringSessionDiagnostic } from "./authoring-session.js";
 import { acknowledgeAuthoringOperation, adoptAuthoringBaseline, authoringSessionAcceptsDraft, authoringSessionId, authoringSessionRequiresDurableRestoration, beginAuthoringReplay, blockAuthoringSession, bootstrapAuthoringSession, discardAuthoringChanges, disconnectAuthoringSession, documentsEqual, modifyAuthoringSession, queueAuthoringOperation, reconnectAuthoringSession, rejectAuthoringOperation, replaceAuthoringHistory, startAuthoringSession, supersedeBlockedAuthoringOperations } from "./authoring-state-machine.js";
+import { AuthoringResyncRequired } from "./authoring-state.js";
 import type { TextBinding } from "./text-binding.js";
 
 /**
@@ -145,7 +146,7 @@ export class AuthoringSessionHandle<
 
   currentDraft(): TDocument {
     const controller = this.controller();
-    return controller.currentDraft === undefined
+    return this.owned.holdsUntakenDraft || controller.currentDraft === undefined
       ? structuredClone(this.state().draft)
       : structuredClone(controller.currentDraft());
   }
@@ -568,8 +569,25 @@ export class AuthoringRuntime {
       && (authoringSessionAcceptsDraft(session) || controller.replaceDraft === undefined)
       && controller.coversFrontierBase64(operations.baseFrontierBase64)
     ) {
-      controller.includePeerNonces(operations.peerNonces);
-      controller.importUpdateBase64(operations.updateBase64);
+      try {
+        controller.importUpdateBase64(operations.updateBase64);
+        controller.includePeerNonces(operations.peerNonces);
+      } catch (error) {
+        // Counters include trimmed operations. A snapshot that cannot read
+        // the saved base must be requested again with that base retained.
+        let readable = false;
+        if (controller.draftAt) {
+          try {
+            controller.draftAt(operations.baseFrontierBase64);
+            readable = true;
+          } catch { /* The saved base is below the snapshot boundary. */ }
+        }
+        if (!readable) {
+          controller.dispose?.();
+          throw new AuthoringResyncRequired(operations.baseFrontierBase64, error);
+        }
+        owned.holdsUntakenDraft = true;
+      }
     } else if (controller.replaceDraft !== undefined) {
       controller.replaceDraft(session.draft);
     } else if (

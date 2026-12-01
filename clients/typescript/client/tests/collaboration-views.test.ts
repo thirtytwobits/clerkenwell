@@ -6,13 +6,14 @@
  */
 import assert from "node:assert/strict";
 import test from "node:test";
+import { LoroDoc } from "loro-crdt";
 import { peerBlock } from "./support/peers.js";
 
 import type { TextBindingChange } from "@clerkenwell/client";
 import { CollaborationTextView } from "@clerkenwell/client/replica";
 
 import { boardDocument, NOTE_PLAN, noteDocument } from "./support/plans.js";
-import { BOARD_DRAFTS, noteReplica, type NoteReplica } from "./support/replicas.js";
+import { BOARD_DRAFTS, noteReplica, noteReplicaFromUpdate, type NoteReplica } from "./support/replicas.js";
 import { insert, replaceAll } from "./support/text.js";
 
 /** A view whose messages to and from its replica wait until they are pumped. */
@@ -270,3 +271,41 @@ test("a replica built from another's snapshot and linked both ways keeps in step
   mirror.dispose();
   origin.dispose();
 });
+
+for (const attached of [false, true]) {
+  test(`a replacement resync retains captured frontiers and undo selections in ${attached ? "an attached view" : "a binding"}`, async () => {
+    const authority = new LoroDoc();
+    authority.import(Buffer.from(noteReplica({ ...noteDocument(), body: "base" }).exportUpdateBase64(), "base64"));
+    const older = authority.fork();
+    const container = NOTE_PLAN.fields.body.storage.container;
+    authority.getText(container).insert(4, "!");
+    authority.commit();
+    const base = authority.oplogFrontiers();
+    const snapshot = () => Buffer.from(authority.export({ mode: "shallow-snapshot", frontiers: base })).toString("base64");
+    const writer = noteReplicaFromUpdate(snapshot());
+    const linked = attached ? link(writer) : undefined;
+    const field = linked?.view.binding ?? writer.bindText("body");
+    insert(field, 1, " mine ", "offline");
+    await linked?.pump();
+    const captured = writer.acceptedFrontierBase64();
+    const capturedText = field.read();
+    older.getText(container).insert(0, "remote ");
+    authority.import(older.export({ mode: "update" }));
+    writer.importVersionedUpdateBase64(NOTE_PLAN.schemaVersion, snapshot());
+    await linked?.pump();
+    assert.equal(field.read(), "remote " + capturedText);
+    assert.equal(writer.documentAt(captured).body, capturedText);
+    const historical = noteReplicaFromUpdate(writer.exportUpdateBase64(captured));
+    assert.equal(historical.acceptedFrontierBase64(), captured);
+    assert.equal(historical.currentDocument().body, capturedText);
+
+    const caret = (at: number) => ({ anchor: at, head: at, affinity: 1 as const });
+    assert.deepEqual(field.undo(caret(field.read().length)), caret("remote b".length));
+    await linked?.pump();
+    assert.equal(writer.currentDocument().body, "remote base!");
+    assert.deepEqual(field.redo(caret(0)), caret(("remote " + capturedText).length));
+    await linked?.pump();
+    assert.equal(writer.currentDocument().body, "remote " + capturedText);
+    linked?.detach();
+  });
+}

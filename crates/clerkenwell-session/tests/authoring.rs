@@ -820,6 +820,35 @@ fn a_deleted_document_is_removed_from_every_subscription_following_it() {
         &library.last_change(),
     ));
     assert!(again.is_empty(), "{again:?}");
+    library.create(WORKSPACE, NOTE, "note-1");
+    let recreated = block_on(deliver_change(
+        &library,
+        &connection,
+        &library.last_change(),
+    ));
+    let state = authoring_patch(&recreated[0]).state.unwrap();
+    let mut writer = replica(NOTE, &state);
+    let mut edit = writer.materialized_document("edit").unwrap();
+    edit["body"] = json!("Offline First.");
+    writer.replace_document(&edit).unwrap();
+    for body in ["First. Second.", "First. Second. Third."] {
+        library.commit(WORKSPACE, NOTE, "note-1", body);
+    }
+    let reply = block_on(serve(
+        &library,
+        &connection,
+        ProjectionRequest::Resync(ProjectionResyncRequest {
+            subscription_id: accepted.subscription_id,
+            authoring_frontier: None,
+        }),
+    ))
+    .unwrap();
+    let (fresh, _) = snapshot_state(&reply.events[0]);
+    assert!(!fresh.replaces_held);
+    writer
+        .adopt_versioned_update_base64(fresh.schema_version, &fresh.update_base64)
+        .unwrap();
+    assert_eq!(body(&writer), "Offline First. Second. Third.");
 }
 
 #[test]
