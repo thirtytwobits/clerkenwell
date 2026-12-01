@@ -1,6 +1,6 @@
 //! Copyright (c) Scott A Dixon
 //!
-//! Walthamstow's operations through every Clapham front end: in-process, the CLI against its
+//! Clerkenwell's filesystem operations through every Clapham front end: in-process, the CLI against its
 //! daemon over Streamable HTTP, found through the daemon's endpoint record, and over stdio, raw
 //! MCP over stdio and Streamable HTTP, and the MCP client bound to each. Every front end sees
 //! the in-process result.
@@ -26,7 +26,7 @@ async fn upgrade_revision() -> Value {
         .call(
             &set.all(),
             operator(),
-            "walthamstow.workspace.upgrade",
+            "filesystem.workspace.upgrade",
             json!({ "upgrade": UPGRADE }),
             RecordSink::default(),
             Cancellation::new(),
@@ -39,22 +39,22 @@ async fn upgrade_revision() -> Value {
 
 async fn cases() -> Vec<Case> {
     vec![
-        case("walthamstow.workspace.status", json!({})),
-        case("walthamstow.workspace.documents", json!({})),
+        case("filesystem.workspace.status", json!({})),
+        case("filesystem.workspace.documents", json!({})),
         case(
-            "walthamstow.workspace.upgrade",
+            "filesystem.workspace.upgrade",
             json!({ "upgrade": UPGRADE, "expected_revision": upgrade_revision().await }),
         ),
         case(
-            "walthamstow.workspace.upgrade",
+            "filesystem.workspace.upgrade",
             json!({ "upgrade": UPGRADE, "expected_revision": "stale" }),
         ),
         case(
-            "walthamstow.workspace.upgrade",
+            "filesystem.workspace.upgrade",
             json!({ "upgrade": "format-9" }),
         ),
-        case("walthamstow.workspace.recover", json!({})),
-        case("walthamstow.journals.list", json!({})),
+        case("filesystem.workspace.recover", json!({})),
+        case("filesystem.journals.list", json!({})),
     ]
 }
 

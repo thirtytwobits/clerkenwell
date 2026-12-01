@@ -21,15 +21,15 @@ pub const RECORDED: &[&str] = &[
     "clerkenwell-conformance",
     "clerkenwell-doc",
     "clerkenwell-events",
+    "clerkenwell-fs-kernel",
+    "clerkenwell-fs-logs",
+    "clerkenwell-fs-ops",
+    "clerkenwell-fs-upgrades",
+    "clerkenwell-fs-workspace",
     "clerkenwell-ops",
     "clerkenwell-schema",
     "clerkenwell-session",
     "clerkenwell-store",
-    "walthamstow-kernel",
-    "walthamstow-logs",
-    "walthamstow-ops",
-    "walthamstow-upgrades",
-    "walthamstow-workspace",
 ];
 
 /// The crates under `crates/` that hold generated bindings, which

@@ -642,6 +642,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "clerkenwell-example-fs-ops"
+version = "0.20.0"
+dependencies = [
+ "axum",
+ "clapham",
+ "clapham-cli",
+ "clapham-conformance",
+ "clapham-mcp-server",
+ "clerkenwell-events",
+ "clerkenwell-fs-kernel",
+ "clerkenwell-fs-ops",
+ "clerkenwell-ops",
+ "clerkenwell-session",
+ "clerkenwell-store",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "clerkenwell-example-notes"
 version = "0.20.0"
 dependencies = [
@@ -679,6 +698,7 @@ dependencies = [
  "clerkenwell-codegen",
  "clerkenwell-doc",
  "clerkenwell-events",
+ "clerkenwell-fs-kernel",
  "clerkenwell-ops",
  "clerkenwell-schema",
  "clerkenwell-session",
@@ -691,7 +711,98 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-tungstenite 0.30.0",
- "walthamstow-kernel",
+]
+
+[[package]]
+name = "clerkenwell-fs-kernel"
+version = "0.20.0"
+dependencies = [
+ "anyhow",
+ "cap-fs-ext",
+ "cap-std",
+ "clerkenwell-events",
+ "clerkenwell-store",
+ "fs2",
+ "jiff",
+ "rand 0.9.5",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
+ "winx",
+]
+
+[[package]]
+name = "clerkenwell-fs-logs"
+version = "0.20.0"
+dependencies = [
+ "cap-std",
+ "clerkenwell-events",
+ "clerkenwell-fs-kernel",
+ "jiff",
+ "percent-encoding",
+ "rand 0.9.5",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "uuid",
+]
+
+[[package]]
+name = "clerkenwell-fs-ops"
+version = "0.20.0"
+dependencies = [
+ "anyhow",
+ "cap-std",
+ "clapham",
+ "clerkenwell-fs-kernel",
+ "clerkenwell-fs-upgrades",
+ "clerkenwell-fs-workspace",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "clerkenwell-fs-upgrades"
+version = "0.20.0"
+dependencies = [
+ "anyhow",
+ "cap-fs-ext",
+ "cap-std",
+ "clerkenwell-fs-kernel",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "clerkenwell-fs-workspace"
+version = "0.20.0"
+dependencies = [
+ "anyhow",
+ "cap-fs-ext",
+ "cap-std",
+ "clerkenwell-doc",
+ "clerkenwell-events",
+ "clerkenwell-fs-kernel",
+ "clerkenwell-schema",
+ "clerkenwell-store",
+ "jsonschema",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]
@@ -4002,117 +4113,6 @@ checksum = "b42e295b7452c4604982280d8586001fcad9b8b201cac67bca9771e7a7475403"
 dependencies = [
  "same-file",
  "winapi-util",
-]
-
-[[package]]
-name = "walthamstow-kernel"
-version = "0.20.0"
-dependencies = [
- "anyhow",
- "cap-fs-ext",
- "cap-std",
- "clerkenwell-events",
- "clerkenwell-store",
- "fs2",
- "jiff",
- "rand 0.9.5",
- "rustix",
- "serde",
- "serde_json",
- "sha2 0.11.1",
- "tempfile",
- "tokio",
- "tokio-util",
- "tracing",
- "tracing-subscriber",
- "uuid",
- "winx",
-]
-
-[[package]]
-name = "walthamstow-logs"
-version = "0.20.0"
-dependencies = [
- "cap-std",
- "clerkenwell-events",
- "jiff",
- "percent-encoding",
- "rand 0.9.5",
- "serde",
- "serde_json",
- "tempfile",
- "uuid",
- "walthamstow-kernel",
-]
-
-[[package]]
-name = "walthamstow-ops"
-version = "0.20.0"
-dependencies = [
- "anyhow",
- "cap-std",
- "clapham",
- "schemars",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
- "uuid",
- "walthamstow-kernel",
- "walthamstow-upgrades",
- "walthamstow-workspace",
-]
-
-[[package]]
-name = "walthamstow-ops-example"
-version = "0.20.0"
-dependencies = [
- "axum",
- "clapham",
- "clapham-cli",
- "clapham-conformance",
- "clapham-mcp-server",
- "clerkenwell-events",
- "clerkenwell-ops",
- "clerkenwell-session",
- "clerkenwell-store",
- "serde_json",
- "tokio",
- "walthamstow-kernel",
- "walthamstow-ops",
-]
-
-[[package]]
-name = "walthamstow-upgrades"
-version = "0.20.0"
-dependencies = [
- "anyhow",
- "cap-fs-ext",
- "cap-std",
- "serde",
- "serde_json",
- "tempfile",
- "walthamstow-kernel",
-]
-
-[[package]]
-name = "walthamstow-workspace"
-version = "0.20.0"
-dependencies = [
- "anyhow",
- "cap-fs-ext",
- "cap-std",
- "clerkenwell-doc",
- "clerkenwell-events",
- "clerkenwell-schema",
- "clerkenwell-store",
- "jsonschema",
- "serde",
- "serde_json",
- "serde_yaml",
- "tempfile",
- "tokio",
- "walthamstow-kernel",
 ]
 
 [[package]]

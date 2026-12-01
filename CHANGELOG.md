@@ -4,6 +4,12 @@
 
 ### Breaking
 
+- The filesystem crates are `clerkenwell-fs-kernel`, `clerkenwell-fs-workspace`,
+  `clerkenwell-fs-logs`, `clerkenwell-fs-upgrades` and `clerkenwell-fs-ops`. Update Cargo
+  dependencies and Rust imports together. The operations provider is `WorkspaceOps`. Its
+  Clapham namespace is `filesystem` and its scopes are `filesystem:workspace:read`,
+  `filesystem:workspace:admin` and `filesystem:journals:read`.
+
 - Field conflict policies have four variants. Rust writer overrides use `GeneratedWriterPolicy`
   and TypeScript overrides use `CollaborationWriterPolicy`. For a `Propose` override,
   `conflict_for` returns the field’s conflict policy and `writer_conflict` returns the override.

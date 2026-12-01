@@ -1,6 +1,6 @@
 //! Copyright (c) Scott A Dixon
 //!
-//! Walthamstow's operations over a seeded workspace in memory, as a product composes them:
+//! Clerkenwell's filesystem operations over a seeded workspace in memory, as a product composes them:
 //! one entity of notes in two formats, the upgrade between them, and a journal of its own.
 //! Every call to [`contributions`] seeds the same workspace, so each front end Clapham's
 //! conformance harness drives starts from one state.
@@ -9,23 +9,23 @@ use clapham::{
     Bounds, ComposeOptions, ComposedSet, CompositionError, Contribution, ExecutionMode,
     OAuthContext, OAuthResource,
 };
+use clerkenwell_fs_kernel::journals::Journal;
+use clerkenwell_fs_kernel::local_store::{JournalKey, LocalStore, MemoryLocalStore};
+use clerkenwell_fs_ops::operations::{JOURNALS_READ, WORKSPACE_ADMIN, WORKSPACE_READ};
+use clerkenwell_fs_ops::{Entity, FormatStatus, Lease, MemoryLock, MemoryWorkspace, WorkspaceOps};
 use serde_json::{json, Value};
 use std::sync::Arc;
-use walthamstow_kernel::journals::Journal;
-use walthamstow_kernel::local_store::{JournalKey, LocalStore, MemoryLocalStore};
-use walthamstow_ops::operations::{JOURNALS_READ, WORKSPACE_ADMIN, WORKSPACE_READ};
-use walthamstow_ops::{Entity, FormatStatus, Lease, MemoryLock, MemoryWorkspace, WalthamstowOps};
 
 /// The issuer of the grants the example's callers hold.
 pub const ISSUER: &str = "https://issuer.test";
 /// The audience the example's daemon serves.
-pub const AUDIENCE: &str = "https://walthamstow.test/mcp";
+pub const AUDIENCE: &str = "https://filesystem.test/mcp";
 /// The upgrade from a note's first format to its second.
 pub const UPGRADE: &str = "format-2";
 /// The product's own journal.
 pub const PRODUCT_JOURNAL: Journal = Journal::new("product-records");
 
-/// An operator's grant, holding every Walthamstow scope.
+/// An operator's grant, holding every filesystem operation scope.
 pub fn operator() -> OAuthContext {
     OAuthContext::from_verified(
         ISSUER,
@@ -69,7 +69,7 @@ pub fn note(format: u64, text: &str) -> Vec<u8> {
 }
 
 /// The seeded workspace, its local store and their operations, run under `lease`.
-pub fn operations(lease: Lease) -> WalthamstowOps {
+pub fn operations(lease: Lease) -> WorkspaceOps {
     let workspace = MemoryWorkspace::new("memory").directory("note", "notes");
     workspace.write("notes/old.json", note(1, "old"));
     workspace.write("notes/current.json", note(2, "current"));
@@ -80,14 +80,14 @@ pub fn operations(lease: Lease) -> WalthamstowOps {
         .compare_and_swap(&key, None, b"held")
         .expect("a record in memory")
         .expect("an empty store");
-    WalthamstowOps::new(lease, Arc::new(workspace), Arc::new(store))
+    WorkspaceOps::new(lease, Arc::new(workspace), Arc::new(store))
         .entity(Entity::new("note", "notes", note_format))
         .upgrade(UPGRADE, to_format_2)
         .expect("a valid upgrade id")
         .journal(PRODUCT_JOURNAL)
 }
 
-/// A freshly seeded workspace's `walthamstow` contribution, run in-process under a lock in
+/// A freshly seeded workspace's `filesystem` contribution, run in-process under a lock in
 /// memory.
 pub fn contributions() -> Vec<Contribution> {
     vec![operations(Lease::in_process_memory(MemoryLock::new())).contribution()]
