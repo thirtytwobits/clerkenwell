@@ -22,7 +22,7 @@ those tests.
 
 `loro-release.json` records the approved Rust `loro` and npm `loro-crdt` pair: the version
 and checksum of each Loro crate on crates.io, and the version and integrity of the npm
-package. `Cargo.toml` pins `loro` to it and the TypeScript client depends on its npm package.
+package. `Cargo.toml` pins each Loro crate to it and the TypeScript client depends on its npm package.
 Loro is Clerkenwell's implementation: no public Rust or TypeScript signature names a Loro
 type, nothing public is named after Loro, and an application that uses Loro depends on it
 itself. Change the record, the manifests and the lockfiles together.

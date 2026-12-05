@@ -29,6 +29,11 @@
 - The notes example serves a resumable list of note titles and statuses and publishes list
   changes from the store’s change feed.
 
+### Fixed
+
+- A consumer that builds without Clerkenwell’s lockfile resolves the approved release of each
+  Loro crate. `clerkenwell-doc` pins them all.
+
 ## 0.20.0
 
 ### Breaking

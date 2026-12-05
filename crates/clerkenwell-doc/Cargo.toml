@@ -12,6 +12,13 @@ clerkenwell-events = { path = "../clerkenwell-events" }
 base64.workspace = true
 clerkenwell-schema = { path = "../clerkenwell-schema" }
 loro.workspace = true
+loro-common.workspace = true
+loro-delta.workspace = true
+loro-internal.workspace = true
+loro-kv-store.workspace = true
+loro-rle.workspace = true
+loro-thunderdome.workspace = true
+loro_fractional_index.workspace = true
 serde_json.workspace = true
 similar = "3.2"
 thiserror.workspace = true

@@ -1,5 +1,6 @@
 //! The Rust and npm Loro releases the workspace builds against are the pair
-//! `loro-release.json` approves.
+//! `loro-release.json` approves, and a crate that builds with Loro resolves that release
+//! without the workspace lockfile.
 
 use std::path::{Path, PathBuf};
 
@@ -34,21 +35,87 @@ fn release() -> Value {
     release
 }
 
+fn pinned_version(dependency: &toml::Value) -> Option<&str> {
+    match dependency {
+        toml::Value::String(version) => Some(version),
+        toml::Value::Table(table) => table.get("version")?.as_str(),
+        _ => None,
+    }
+}
+
+fn member_manifests() -> Vec<String> {
+    let mut manifests = Vec::new();
+    for group in ["crates", "examples", "tools"] {
+        for entry in std::fs::read_dir(root().join(group)).expect(group) {
+            let manifest = format!(
+                "{group}/{}/Cargo.toml",
+                entry.expect(group).file_name().to_string_lossy()
+            );
+            if root().join(&manifest).is_file() {
+                manifests.push(manifest);
+            }
+        }
+    }
+    manifests
+}
+
 #[test]
-fn the_manifest_pins_loro_to_the_approved_release_without_a_patch() {
+fn the_manifest_pins_each_approved_crate_without_a_patch() {
     let release = release();
-    let version = release["rust"]["crates"]["loro"]["version"]
-        .as_str()
-        .expect("loro version");
+    let crates = release["rust"]["crates"]
+        .as_object()
+        .expect("approved crates");
     let manifest = toml("Cargo.toml");
-    assert_eq!(
-        manifest["workspace"]["dependencies"]["loro"].as_str(),
-        Some(format!("={version}").as_str())
-    );
+    let dependencies = manifest["workspace"]["dependencies"]
+        .as_table()
+        .expect("workspace dependencies");
+    for (name, approved) in crates {
+        let version = approved["version"].as_str().expect("approved version");
+        assert_eq!(
+            dependencies.get(name).and_then(pinned_version),
+            Some(format!("={version}").as_str()),
+            "{name}"
+        );
+    }
+    for name in dependencies.keys() {
+        if name.starts_with("loro") {
+            assert!(
+                crates.contains_key(name),
+                "{name} is not an approved Loro crate"
+            );
+        }
+    }
     assert!(
         !manifest.contains_key("patch"),
         "a dependent workspace needs no patch to build these crates"
     );
+}
+
+#[test]
+fn each_crate_that_builds_with_loro_pins_every_approved_crate() {
+    let release = release();
+    let crates = release["rust"]["crates"]
+        .as_object()
+        .expect("approved crates");
+    for path in member_manifests() {
+        let manifest = toml(&path);
+        let Some(dependencies) = manifest.get("dependencies").and_then(|d| d.as_table()) else {
+            continue;
+        };
+        if !dependencies.contains_key("loro") {
+            continue;
+        }
+        for name in crates.keys() {
+            assert_eq!(
+                dependencies
+                    .get(name)
+                    .and_then(|dependency| dependency.get("workspace"))
+                    .and_then(toml::Value::as_bool),
+                Some(true),
+                "{path} takes {name} from the workspace pin"
+            );
+        }
+    }
 }
 
 #[test]

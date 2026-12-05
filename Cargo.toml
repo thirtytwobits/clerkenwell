@@ -9,7 +9,6 @@ license = "MIT"
 version = "0.20.0"
 repository = "https://github.com/thirtytwobits/clerkenwell"
 
-# The approved Rust/npm Loro release pair lives in loro-release.json.
 [workspace.dependencies]
 anyhow = "1.0.100"
 axum = "0.8.6"
@@ -26,6 +25,15 @@ indexmap = "2.12"
 jiff = { version = "1.0.2", default-features = false, features = ["std"] }
 jsonschema = { version = "0.61", default-features = false }
 loro = "=1.19.1"
+# `loro` accepts later releases of its own crates than it builds with, so each crate of the
+# approved release in loro-release.json is pinned.
+loro-common = { version = "=1.19.0", default-features = false }
+loro-delta = { version = "=1.19.0", default-features = false }
+loro-internal = { version = "=1.19.2", default-features = false }
+loro-kv-store = { version = "=1.19.1", default-features = false }
+loro-rle = { version = "=1.6.0", default-features = false }
+loro-thunderdome = { version = "=0.6.2", default-features = false }
+loro_fractional_index = { version = "=1.18.0", default-features = false }
 percent-encoding = "2.3.2"
 rand = { version = "0.9.2", features = ["small_rng"] }
 rustix = { version = "1.1.6", features = ["fs"] }
