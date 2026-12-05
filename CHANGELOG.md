@@ -9,6 +9,11 @@
   dependencies and Rust imports together. The operations provider is `WorkspaceOps`. Its
   Clapham namespace is `filesystem` and its scopes are `filesystem:workspace:read`,
   `filesystem:workspace:admin` and `filesystem:journals:read`.
+- Clerkenwell builds on Clapham 0.10.1. A host that also depends on Clapham takes the `v0.10.1`
+  tag; Cargo treats each Git tag as a separate `clapham` crate.
+- `clerkenwell-fs-ops` removes `EndpointRecord`, `Published` and the `endpoint` module. A daemon
+  serves clients on its machine through Clapham's `LocalListener`, and a CLI attaches with
+  `McpBackend::local`. `filesystem.journals.list` does not list a `daemon` journal.
 
 - Field conflict policies have four variants. Rust writer overrides use `GeneratedWriterPolicy`
   and TypeScript overrides use `CollaborationWriterPolicy`. For a `Propose` override,

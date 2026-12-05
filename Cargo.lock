@@ -465,8 +465,8 @@ checksum = "1c133bc6a41be0d194c306b5506d15e6feeea7b1d6604bd3f8310dfb2ca96486"
 
 [[package]]
 name = "clapham"
-version = "0.9.0"
-source = "git+https://github.com/thirtytwobits/clapham?tag=v0.9.0#2cd3c587e54132318692e445810c4b2dd60fb3c7"
+version = "0.10.1"
+source = "git+https://github.com/thirtytwobits/clapham?tag=v0.10.1#9aac244b383b065574a7eca555035ae2d41bd581"
 dependencies = [
  "base16ct",
  "futures-util",
@@ -480,8 +480,8 @@ dependencies = [
 
 [[package]]
 name = "clapham-cli"
-version = "0.9.0"
-source = "git+https://github.com/thirtytwobits/clapham?tag=v0.9.0#2cd3c587e54132318692e445810c4b2dd60fb3c7"
+version = "0.10.1"
+source = "git+https://github.com/thirtytwobits/clapham?tag=v0.10.1#9aac244b383b065574a7eca555035ae2d41bd581"
 dependencies = [
  "clap",
  "clap_complete",
@@ -498,8 +498,8 @@ dependencies = [
 
 [[package]]
 name = "clapham-conformance"
-version = "0.9.0"
-source = "git+https://github.com/thirtytwobits/clapham?tag=v0.9.0#2cd3c587e54132318692e445810c4b2dd60fb3c7"
+version = "0.10.1"
+source = "git+https://github.com/thirtytwobits/clapham?tag=v0.10.1#9aac244b383b065574a7eca555035ae2d41bd581"
 dependencies = [
  "clapham",
  "clapham-cli",
@@ -517,8 +517,8 @@ dependencies = [
 
 [[package]]
 name = "clapham-mcp-client"
-version = "0.9.0"
-source = "git+https://github.com/thirtytwobits/clapham?tag=v0.9.0#2cd3c587e54132318692e445810c4b2dd60fb3c7"
+version = "0.10.1"
+source = "git+https://github.com/thirtytwobits/clapham?tag=v0.10.1#9aac244b383b065574a7eca555035ae2d41bd581"
 dependencies = [
  "base16ct",
  "bytes",
@@ -540,12 +540,13 @@ dependencies = [
 
 [[package]]
 name = "clapham-mcp-server"
-version = "0.9.0"
-source = "git+https://github.com/thirtytwobits/clapham?tag=v0.9.0#2cd3c587e54132318692e445810c4b2dd60fb3c7"
+version = "0.10.1"
+source = "git+https://github.com/thirtytwobits/clapham?tag=v0.10.1#9aac244b383b065574a7eca555035ae2d41bd581"
 dependencies = [
  "axum",
  "bytes",
  "clapham",
+ "getrandom 0.4.3",
  "http",
  "http-body",
  "http-body-util",
@@ -664,6 +665,7 @@ dependencies = [
  "clerkenwell-session",
  "clerkenwell-store",
  "serde_json",
+ "tempfile",
  "tokio",
 ]
 
@@ -776,7 +778,6 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
- "uuid",
 ]
 
 [[package]]

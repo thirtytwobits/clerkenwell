@@ -3,14 +3,6 @@
 
 trait clerkenwell_fs_ops::DocumentFormat: Send + Sync
 fn clerkenwell_fs_ops::DocumentFormat::status(&self, path: &str, bytes: &[u8]) -> FormatStatus
-struct clerkenwell_fs_ops::EndpointRecord
-derive clerkenwell_fs_ops::EndpointRecord: Clone, Deserialize, Eq, PartialEq, Serialize
-impl fmt::Debug for clerkenwell_fs_ops::EndpointRecord
-fn clerkenwell_fs_ops::EndpointRecord::discover(store: &dyn LocalStore) -> KernelResult<Option<Self>>
-field clerkenwell_fs_ops::EndpointRecord::endpoint: String
-fn clerkenwell_fs_ops::EndpointRecord::publish(&self, store: &dyn LocalStore) -> KernelResult<Published>
-fn clerkenwell_fs_ops::EndpointRecord::resolve(explicit: Option<Self>, store: &dyn LocalStore) -> KernelResult<Option<Self>>
-field clerkenwell_fs_ops::EndpointRecord::token: String
 struct clerkenwell_fs_ops::Entity { .. }
 impl fmt::Debug for clerkenwell_fs_ops::Entity
 fn clerkenwell_fs_ops::Entity::new(name: impl Into<String>, directory: impl Into<String>, format: impl DocumentFormat + 'static) -> Self
@@ -50,9 +42,6 @@ fn clerkenwell_fs_ops::MemoryWorkspace::new(root: impl Into<String>) -> Self
 fn clerkenwell_fs_ops::MemoryWorkspace::read(&self, path: &str) -> Option<Vec<u8>>
 fn clerkenwell_fs_ops::MemoryWorkspace::write(&self, path: impl Into<String>, bytes: impl Into<Vec<u8>>)
 const clerkenwell_fs_ops::NAMESPACE: &str
-struct clerkenwell_fs_ops::Published { .. }
-derive clerkenwell_fs_ops::Published: Debug
-fn clerkenwell_fs_ops::Published::retire(self, store: &dyn LocalStore) -> KernelResult<bool>
 trait clerkenwell_fs_ops::Upgrade: Send + Sync
 fn clerkenwell_fs_ops::Upgrade::apply(&self, entity: &str, path: &str, bytes: &[u8]) -> Result<Vec<u8>, String>
 trait clerkenwell_fs_ops::Workspace: Send + Sync
@@ -78,13 +67,6 @@ const clerkenwell_fs_ops::codes::UPGRADE_UNKNOWN: &str
 const clerkenwell_fs_ops::codes::WORKSPACE_FAILURE: &str
 const clerkenwell_fs_ops::codes::WORKSPACE_HELD: &str
 fn clerkenwell_fs_ops::codes::category(code: &str) -> Option<Category>
-struct clerkenwell_fs_ops::endpoint::EndpointRecord
-derive clerkenwell_fs_ops::endpoint::EndpointRecord: Clone, Deserialize, Eq, PartialEq, Serialize
-field clerkenwell_fs_ops::endpoint::EndpointRecord::endpoint: String
-field clerkenwell_fs_ops::endpoint::EndpointRecord::token: String
-const clerkenwell_fs_ops::endpoint::JOURNAL: Journal
-struct clerkenwell_fs_ops::endpoint::Published { .. }
-derive clerkenwell_fs_ops::endpoint::Published: Debug
 trait clerkenwell_fs_ops::formats::DocumentFormat: Send + Sync
 fn clerkenwell_fs_ops::formats::DocumentFormat::status(&self, path: &str, bytes: &[u8]) -> FormatStatus
 enum clerkenwell_fs_ops::formats::FormatStatus
