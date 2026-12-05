@@ -1,50 +1,38 @@
 //! Copyright (c) Scott A Dixon
 //!
-//! A CLI and its daemon: the CLI finds the daemon through the endpoint record the daemon
-//! publishes, and a CLI running in-process is refused while a daemon holds the workspace.
+//! A CLI and its daemon: the CLI attaches to the running daemon through the endpoint file of
+//! the daemon's local attachment, and a CLI running in-process is refused while a daemon holds
+//! the workspace.
 
 use clapham::{Bounds, Cancellation, RecordSink};
 use clapham_cli::{Cli, CliError, McpBackend};
-use clapham_mcp_server::{Credential, HttpServer};
-use clerkenwell_fs_kernel::local_store::MemoryLocalStore;
-use clerkenwell_fs_ops::{codes, EndpointRecord, Lease, MemoryLock};
+use clapham_mcp_server::{Attachment, LocalListener, Server};
+use clerkenwell_fs_ops::{codes, Lease, MemoryLock};
 use ops_example::operator;
 use serde_json::json;
 
-const TOKEN: &str = "Bearer local-credential";
+/// The CLI's name, which is also the name it attaches to the daemon under.
+const CLI: &str = "clerkenwell";
 
 fn status_args() -> [&'static str; 4] {
-    ["clerkenwell", "filesystem", "workspace", "status"]
+    [CLI, "filesystem", "workspace", "status"]
 }
 
 #[tokio::test]
-async fn a_cli_naming_no_endpoint_finds_the_daemon_through_its_record() {
-    let store = MemoryLocalStore::new();
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let published = EndpointRecord {
-        endpoint: format!("http://{}/mcp", listener.local_addr().unwrap()),
-        token: TOKEN.trim_start_matches("Bearer ").into(),
-    }
-    .publish(&store)
-    .unwrap();
-    let server = HttpServer::new(
-        ops_example::composed().unwrap(),
-        |credential: &Credential| (credential.authorization()? == TOKEN).then(operator),
-    )
-    .unwrap();
+async fn a_cli_attaches_to_the_running_daemon_through_its_endpoint_file() {
+    let data = tempfile::tempdir().unwrap();
+    let endpoint = data.path().join("endpoint.json");
+    let listener = LocalListener::bind(&endpoint).await.unwrap();
+    let server = Server::new(ops_example::composed().unwrap(), operator()).unwrap();
     let stop = Cancellation::new();
-    let stopped = stop.clone();
-    let daemon = tokio::spawn(async move {
-        axum::serve(listener, server.into_router())
-            .with_graceful_shutdown(async move { stopped.cancelled().await })
-            .await
-    });
+    let daemon = tokio::spawn(listener.serve(
+        server,
+        |attachment: &Attachment| (attachment.name() == CLI).then(operator),
+        stop.clone(),
+    ));
 
-    let found = EndpointRecord::resolve(None, &store).unwrap().unwrap();
-    let backend = McpBackend::http(found.endpoint, found.token).await.unwrap();
-    let cli = Cli::connect("clerkenwell", backend, Bounds::default())
-        .await
-        .unwrap();
+    let backend = McpBackend::local(&endpoint, CLI).await.unwrap();
+    let cli = Cli::connect(CLI, backend, Bounds::default()).await.unwrap();
     let outcome = cli
         .run_from(
             status_args(),
@@ -72,8 +60,7 @@ async fn a_cli_naming_no_endpoint_finds_the_daemon_through_its_record() {
     drop(cli);
     stop.cancel();
     daemon.await.unwrap().unwrap();
-    assert!(published.retire(&store).unwrap());
-    assert_eq!(EndpointRecord::resolve(None, &store).unwrap(), None);
+    assert!(!endpoint.exists());
 }
 
 #[tokio::test]
@@ -84,7 +71,7 @@ async fn a_cli_running_in_process_is_refused_while_a_daemon_holds_the_workspace(
         Bounds::default(),
     )
     .unwrap();
-    let cli = Cli::new("clerkenwell", set, operator()).unwrap();
+    let cli = Cli::new(CLI, set, operator()).unwrap();
     let run = || {
         cli.run_from(
             status_args(),

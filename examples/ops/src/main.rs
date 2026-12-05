@@ -2,15 +2,12 @@
 //!
 //! The executable Clapham's conformance harness drives: a daemon serving Clerkenwell's
 //! operations over MCP stdio or Streamable HTTP, and the CLI assembled from them, which calls
-//! the daemon over MCP. Over Streamable HTTP, the daemon publishes its endpoint record and the
-//! CLI, naming no endpoint, finds it there. Authority is the harness's scripted grant.
+//! the daemon over MCP. Authority is the harness's scripted grant.
 
 use clapham::{Bounds, OAuthContext};
 use clapham_cli::{Cli, McpBackend};
 use clapham_conformance::scripted_access;
 use clapham_mcp_server::{Credential, HttpServer, Server};
-use clerkenwell_fs_kernel::local_store::MemoryLocalStore;
-use clerkenwell_fs_ops::EndpointRecord;
 use serde_json::{json, Value};
 use std::error::Error;
 use std::io::Write;
@@ -105,18 +102,11 @@ async fn run() -> Result<u8> {
     }
 }
 
-/// Serves a daemon on an ephemeral loopback listener, which publishes its endpoint record, and
-/// runs the CLI against the daemon the record names.
+/// Serves a daemon on an ephemeral loopback listener and runs the CLI against it.
 async fn cli_over_http() -> Result<u8> {
     let access = fixture_authority()?;
-    // The daemon's data directory.
-    let store = MemoryLocalStore::new();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
-    let published = EndpointRecord {
-        endpoint: format!("http://{}/mcp", listener.local_addr()?),
-        token: serde_json::to_string(&access)?,
-    }
-    .publish(&store)?;
+    let endpoint = format!("http://{}/mcp", listener.local_addr()?);
     let app = http_server()?.into_router();
     let stop = clapham::Cancellation::new();
     let stopped = stop.clone();
@@ -125,17 +115,13 @@ async fn cli_over_http() -> Result<u8> {
             .with_graceful_shutdown(async move { stopped.cancelled().await })
             .await
     });
-    let found = EndpointRecord::resolve(None, &store)?.ok_or("no daemon is running")?;
-    let backend = McpBackend::http(found.endpoint, found.token).await?;
+    let backend = McpBackend::http(endpoint, serde_json::to_string(&access)?).await?;
     let result = Cli::connect(NAME, backend, Bounds::default())
         .await?
         .run()
         .await;
     stop.cancel();
     daemon.await??;
-    if !published.retire(&store)? {
-        return Err("the daemon's endpoint record was replaced".into());
-    }
     Ok(result)
 }
 

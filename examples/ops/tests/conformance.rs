@@ -1,9 +1,8 @@
 //! Copyright (c) Scott A Dixon
 //!
 //! Clerkenwell's filesystem operations through every Clapham front end: in-process, the CLI against its
-//! daemon over Streamable HTTP, found through the daemon's endpoint record, and over stdio, raw
-//! MCP over stdio and Streamable HTTP, and the MCP client bound to each. Every front end sees
-//! the in-process result.
+//! daemon over Streamable HTTP and over stdio, raw MCP over stdio and Streamable HTTP, and the
+//! MCP client bound to each. Every front end sees the in-process result.
 
 use clapham::{Cancellation, OAuthContext, RecordSink, ScopeGate};
 use clapham_conformance::{

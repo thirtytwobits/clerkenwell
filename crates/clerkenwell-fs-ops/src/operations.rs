@@ -191,8 +191,7 @@ fn is_upgrade_id(id: &str) -> bool {
 
 impl WorkspaceOps {
     /// Operations over `workspace`, run under `lease`, and the local records `store` keeps.
-    /// `journals.list` lists the publication journal, the daemon's endpoint journal, and each
-    /// journal [`Self::journal`] adds.
+    /// `journals.list` lists the publication journal and each journal [`Self::journal`] adds.
     pub fn new(lease: Lease, workspace: Arc<dyn Workspace>, store: Arc<dyn LocalStore>) -> Self {
         Self {
             lease,
@@ -200,10 +199,7 @@ impl WorkspaceOps {
             store,
             entities: Vec::new(),
             upgrades: BTreeMap::new(),
-            journals: BTreeSet::from([
-                clerkenwell_fs_workspace::publications::JOURNAL,
-                crate::endpoint::JOURNAL,
-            ]),
+            journals: BTreeSet::from([clerkenwell_fs_workspace::publications::JOURNAL]),
         }
     }
 

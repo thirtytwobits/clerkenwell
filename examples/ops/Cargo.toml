@@ -31,3 +31,4 @@ clerkenwell-events = { path = "../../crates/clerkenwell-events" }
 clerkenwell-ops = { path = "../../crates/clerkenwell-ops" }
 clerkenwell-session = { path = "../../crates/clerkenwell-session" }
 clerkenwell-store = { path = "../../crates/clerkenwell-store" }
+tempfile.workspace = true
