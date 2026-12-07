@@ -33,6 +33,7 @@
 
 - A consumer that builds without Clerkenwell’s lockfile resolves the approved release of each
   Loro crate. `clerkenwell-doc` pins them all.
+- The lockfile takes `serde_json` 1.0.157, which fixes RUSTSEC-2026-0649 and RUSTSEC-2026-0650.
 
 ## 0.20.0
 
