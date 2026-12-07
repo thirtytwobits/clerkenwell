@@ -10,9 +10,6 @@ describes each one.
 | Conformance | `clerkenwell-conformance` as a crate, with `tsx` and the client installed in the npm project it runs in |
 | A checkout instead of a release | a Cargo `[patch]` with a path, and `npm link` to a package built with `npm run build` |
 
-When upgrading from Walthamstow 0.15.0, set every `walthamstow-*` dependency to the same
-Clerkenwell Git URL and tag as the `clerkenwell-*` dependencies. Update and commit the consumer lockfile.
-
 <!-- newsletter:begin consuming · maintained in thirtytwobits/london -->
 
 ## Taking a release

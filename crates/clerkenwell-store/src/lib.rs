@@ -511,7 +511,7 @@ pub struct StoredEnvelope {
 /// only from the version the writer read.
 ///
 /// For a file-backed store, register
-/// [`FileCollaborationStorage`](../walthamstow_kernel/collaboration_storage/struct.FileCollaborationStorage.html).
+/// [`FileCollaborationStorage`](../clerkenwell_fs_kernel/collaboration_storage/struct.FileCollaborationStorage.html).
 /// The [consumer example](https://github.com/thirtytwobits/london/blob/main/examples/micro/src/list.rs)
 /// registers the adapter and loads the workspace's peer key.
 pub trait CollaborationStoragePort: std::fmt::Debug + Send + Sync {

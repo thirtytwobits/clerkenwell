@@ -3,14 +3,14 @@ use clerkenwell_events::{ActorKind, ChangeKind, Principal};
 use clerkenwell_example_operations::{
     model::GENERATED_COLLABORATION_SPECS, peer_key, validate, COMMIT_POLICY, TASK, TASKS_STORE,
 };
-use clerkenwell_store::{CollaborationDocumentId, CollaborationService};
-use serde_json::json;
-use std::num::NonZeroUsize;
-use walthamstow_kernel::{
+use clerkenwell_fs_kernel::{
     clock::WallClock,
     collaboration_storage::{prepare_cache_root, FileCollaborationStorage},
     durability::WriteDurability,
 };
+use clerkenwell_store::{CollaborationDocumentId, CollaborationService};
+use serde_json::json;
+use std::num::NonZeroUsize;
 
 #[test]
 fn restarting_after_deletion_preserves_the_terminal_event_and_its_history_blocks() {

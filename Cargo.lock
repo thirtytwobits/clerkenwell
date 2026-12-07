@@ -465,8 +465,8 @@ checksum = "1c133bc6a41be0d194c306b5506d15e6feeea7b1d6604bd3f8310dfb2ca96486"
 
 [[package]]
 name = "clapham"
-version = "0.9.0"
-source = "git+https://github.com/thirtytwobits/clapham?tag=v0.9.0#2cd3c587e54132318692e445810c4b2dd60fb3c7"
+version = "0.10.1"
+source = "git+https://github.com/thirtytwobits/clapham?tag=v0.10.1#9aac244b383b065574a7eca555035ae2d41bd581"
 dependencies = [
  "base16ct",
  "futures-util",
@@ -480,8 +480,8 @@ dependencies = [
 
 [[package]]
 name = "clapham-cli"
-version = "0.9.0"
-source = "git+https://github.com/thirtytwobits/clapham?tag=v0.9.0#2cd3c587e54132318692e445810c4b2dd60fb3c7"
+version = "0.10.1"
+source = "git+https://github.com/thirtytwobits/clapham?tag=v0.10.1#9aac244b383b065574a7eca555035ae2d41bd581"
 dependencies = [
  "clap",
  "clap_complete",
@@ -498,8 +498,8 @@ dependencies = [
 
 [[package]]
 name = "clapham-conformance"
-version = "0.9.0"
-source = "git+https://github.com/thirtytwobits/clapham?tag=v0.9.0#2cd3c587e54132318692e445810c4b2dd60fb3c7"
+version = "0.10.1"
+source = "git+https://github.com/thirtytwobits/clapham?tag=v0.10.1#9aac244b383b065574a7eca555035ae2d41bd581"
 dependencies = [
  "clapham",
  "clapham-cli",
@@ -517,8 +517,8 @@ dependencies = [
 
 [[package]]
 name = "clapham-mcp-client"
-version = "0.9.0"
-source = "git+https://github.com/thirtytwobits/clapham?tag=v0.9.0#2cd3c587e54132318692e445810c4b2dd60fb3c7"
+version = "0.10.1"
+source = "git+https://github.com/thirtytwobits/clapham?tag=v0.10.1#9aac244b383b065574a7eca555035ae2d41bd581"
 dependencies = [
  "base16ct",
  "bytes",
@@ -540,12 +540,13 @@ dependencies = [
 
 [[package]]
 name = "clapham-mcp-server"
-version = "0.9.0"
-source = "git+https://github.com/thirtytwobits/clapham?tag=v0.9.0#2cd3c587e54132318692e445810c4b2dd60fb3c7"
+version = "0.10.1"
+source = "git+https://github.com/thirtytwobits/clapham?tag=v0.10.1#9aac244b383b065574a7eca555035ae2d41bd581"
 dependencies = [
  "axum",
  "bytes",
  "clapham",
+ "getrandom 0.4.3",
  "http",
  "http-body",
  "http-body-util",
@@ -563,7 +564,7 @@ dependencies = [
 
 [[package]]
 name = "clerkenwell-axum"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "axum",
  "clerkenwell-axum",
@@ -582,7 +583,7 @@ dependencies = [
 
 [[package]]
 name = "clerkenwell-codegen"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "clap",
  "clerkenwell-codegen",
@@ -600,7 +601,7 @@ dependencies = [
 
 [[package]]
 name = "clerkenwell-conformance"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -619,13 +620,20 @@ dependencies = [
 
 [[package]]
 name = "clerkenwell-doc"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "base64 0.23.1",
  "clerkenwell-events",
  "clerkenwell-notebook",
  "clerkenwell-schema",
  "loro",
+ "loro-common",
+ "loro-delta",
+ "loro-internal",
+ "loro-kv-store",
+ "loro-rle",
+ "loro-thunderdome",
+ "loro_fractional_index",
  "serde_json",
  "similar",
  "thiserror 2.0.21",
@@ -634,7 +642,7 @@ dependencies = [
 
 [[package]]
 name = "clerkenwell-events"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "schemars",
  "serde",
@@ -642,8 +650,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "clerkenwell-example-fs-ops"
+version = "0.21.0"
+dependencies = [
+ "axum",
+ "clapham",
+ "clapham-cli",
+ "clapham-conformance",
+ "clapham-mcp-server",
+ "clerkenwell-events",
+ "clerkenwell-fs-kernel",
+ "clerkenwell-fs-ops",
+ "clerkenwell-ops",
+ "clerkenwell-session",
+ "clerkenwell-store",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "clerkenwell-example-notes"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -667,7 +695,7 @@ dependencies = [
 
 [[package]]
 name = "clerkenwell-example-operations"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -679,6 +707,7 @@ dependencies = [
  "clerkenwell-codegen",
  "clerkenwell-doc",
  "clerkenwell-events",
+ "clerkenwell-fs-kernel",
  "clerkenwell-ops",
  "clerkenwell-schema",
  "clerkenwell-session",
@@ -691,12 +720,102 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-tungstenite 0.30.0",
- "walthamstow-kernel",
+]
+
+[[package]]
+name = "clerkenwell-fs-kernel"
+version = "0.21.0"
+dependencies = [
+ "anyhow",
+ "cap-fs-ext",
+ "cap-std",
+ "clerkenwell-events",
+ "clerkenwell-store",
+ "fs2",
+ "jiff",
+ "rand 0.9.5",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
+ "winx",
+]
+
+[[package]]
+name = "clerkenwell-fs-logs"
+version = "0.21.0"
+dependencies = [
+ "cap-std",
+ "clerkenwell-events",
+ "clerkenwell-fs-kernel",
+ "jiff",
+ "percent-encoding",
+ "rand 0.9.5",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "uuid",
+]
+
+[[package]]
+name = "clerkenwell-fs-ops"
+version = "0.21.0"
+dependencies = [
+ "anyhow",
+ "cap-std",
+ "clapham",
+ "clerkenwell-fs-kernel",
+ "clerkenwell-fs-upgrades",
+ "clerkenwell-fs-workspace",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
+name = "clerkenwell-fs-upgrades"
+version = "0.21.0"
+dependencies = [
+ "anyhow",
+ "cap-fs-ext",
+ "cap-std",
+ "clerkenwell-fs-kernel",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "clerkenwell-fs-workspace"
+version = "0.21.0"
+dependencies = [
+ "anyhow",
+ "cap-fs-ext",
+ "cap-std",
+ "clerkenwell-doc",
+ "clerkenwell-events",
+ "clerkenwell-fs-kernel",
+ "clerkenwell-schema",
+ "clerkenwell-store",
+ "jsonschema",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]
 name = "clerkenwell-notebook"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "clerkenwell-schema",
  "schemars",
@@ -706,7 +825,7 @@ dependencies = [
 
 [[package]]
 name = "clerkenwell-ops"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "base64 0.23.1",
  "clapham",
@@ -724,7 +843,7 @@ dependencies = [
 
 [[package]]
 name = "clerkenwell-public-api"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "clap",
  "proc-macro2",
@@ -734,7 +853,7 @@ dependencies = [
 
 [[package]]
 name = "clerkenwell-release"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "clap",
  "jsonc-parser",
@@ -748,7 +867,7 @@ dependencies = [
 
 [[package]]
 name = "clerkenwell-schema"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "clerkenwell-events",
  "jsonschema",
@@ -759,7 +878,7 @@ dependencies = [
 
 [[package]]
 name = "clerkenwell-session"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "clerkenwell-doc",
  "clerkenwell-events",
@@ -774,7 +893,7 @@ dependencies = [
 
 [[package]]
 name = "clerkenwell-store"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "base64 0.23.1",
  "clerkenwell-doc",
@@ -2443,9 +2562,9 @@ checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
 
 [[package]]
 name = "pin-project-lite"
-version = "0.2.17"
+version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd"
+checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "portable-atomic"
@@ -3212,9 +3331,9 @@ dependencies = [
 
 [[package]]
 name = "serde_json"
-version = "1.0.154"
+version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e7e9cc8b1b85264074fbcc02a88680c4096b1e47df8f739dceb03bf482f04bd6"
+checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
  "itoa",
  "memchr",
@@ -4002,117 +4121,6 @@ checksum = "b42e295b7452c4604982280d8586001fcad9b8b201cac67bca9771e7a7475403"
 dependencies = [
  "same-file",
  "winapi-util",
-]
-
-[[package]]
-name = "walthamstow-kernel"
-version = "0.20.0"
-dependencies = [
- "anyhow",
- "cap-fs-ext",
- "cap-std",
- "clerkenwell-events",
- "clerkenwell-store",
- "fs2",
- "jiff",
- "rand 0.9.5",
- "rustix",
- "serde",
- "serde_json",
- "sha2 0.11.1",
- "tempfile",
- "tokio",
- "tokio-util",
- "tracing",
- "tracing-subscriber",
- "uuid",
- "winx",
-]
-
-[[package]]
-name = "walthamstow-logs"
-version = "0.20.0"
-dependencies = [
- "cap-std",
- "clerkenwell-events",
- "jiff",
- "percent-encoding",
- "rand 0.9.5",
- "serde",
- "serde_json",
- "tempfile",
- "uuid",
- "walthamstow-kernel",
-]
-
-[[package]]
-name = "walthamstow-ops"
-version = "0.20.0"
-dependencies = [
- "anyhow",
- "cap-std",
- "clapham",
- "schemars",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
- "uuid",
- "walthamstow-kernel",
- "walthamstow-upgrades",
- "walthamstow-workspace",
-]
-
-[[package]]
-name = "walthamstow-ops-example"
-version = "0.20.0"
-dependencies = [
- "axum",
- "clapham",
- "clapham-cli",
- "clapham-conformance",
- "clapham-mcp-server",
- "clerkenwell-events",
- "clerkenwell-ops",
- "clerkenwell-session",
- "clerkenwell-store",
- "serde_json",
- "tokio",
- "walthamstow-kernel",
- "walthamstow-ops",
-]
-
-[[package]]
-name = "walthamstow-upgrades"
-version = "0.20.0"
-dependencies = [
- "anyhow",
- "cap-fs-ext",
- "cap-std",
- "serde",
- "serde_json",
- "tempfile",
- "walthamstow-kernel",
-]
-
-[[package]]
-name = "walthamstow-workspace"
-version = "0.20.0"
-dependencies = [
- "anyhow",
- "cap-fs-ext",
- "cap-std",
- "clerkenwell-doc",
- "clerkenwell-events",
- "clerkenwell-schema",
- "clerkenwell-store",
- "jsonschema",
- "serde",
- "serde_json",
- "serde_yaml",
- "tempfile",
- "tokio",
- "walthamstow-kernel",
 ]
 
 [[package]]

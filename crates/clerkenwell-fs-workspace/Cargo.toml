@@ -1,0 +1,27 @@
+[package]
+name = "clerkenwell-fs-workspace"
+description = "A file-backed workspace of typed collaborative documents: directories, document loading, schemas, mounts and publications"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+anyhow.workspace = true
+cap-fs-ext.workspace = true
+cap-std.workspace = true
+clerkenwell-doc = { path = "../clerkenwell-doc" }
+clerkenwell-events = { path = "../clerkenwell-events" }
+clerkenwell-schema = { path = "../clerkenwell-schema" }
+clerkenwell-store = { path = "../clerkenwell-store" }
+jsonschema = { workspace = true, features = ["idna", "resolve-file", "resolve-http", "tls-ring"] }
+clerkenwell-fs-kernel = { path = "../clerkenwell-fs-kernel" }
+serde.workspace = true
+serde_json.workspace = true
+serde_yaml.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

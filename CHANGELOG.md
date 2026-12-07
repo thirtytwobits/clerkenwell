@@ -7,8 +7,22 @@
 - Authoring bootstrap and resync deliver shallow snapshots. Use `CollaborationService::checkpoint`
   to copy a document’s complete history to another store. A subscription retains operations
   from its opening frontier for resync. A restored draft can request its earlier base.
-  Concurrent branches can move the snapshot boundary
-  back to their common history.
+  Concurrent branches can move the snapshot boundary back to their common history.
+
+## 0.21.0
+
+### Breaking
+
+- The filesystem crates are `clerkenwell-fs-kernel`, `clerkenwell-fs-workspace`,
+  `clerkenwell-fs-logs`, `clerkenwell-fs-upgrades` and `clerkenwell-fs-ops`. Update Cargo
+  dependencies and Rust imports together. The operations provider is `WorkspaceOps`. Its
+  Clapham namespace is `filesystem` and its scopes are `filesystem:workspace:read`,
+  `filesystem:workspace:admin` and `filesystem:journals:read`.
+- Clerkenwell builds on Clapham 0.10.1. A host that also depends on Clapham takes the `v0.10.1`
+  tag; Cargo treats each Git tag as a separate `clapham` crate.
+- `clerkenwell-fs-ops` removes `EndpointRecord`, `Published` and the `endpoint` module. A daemon
+  serves clients on its machine through Clapham's `LocalListener`, and a CLI attaches with
+  `McpBackend::local`. `filesystem.journals.list` does not list a `daemon` journal.
 
 - Field conflict policies have four variants. Rust writer overrides use `GeneratedWriterPolicy`
   and TypeScript overrides use `CollaborationWriterPolicy`. For a `Propose` override,
@@ -23,6 +37,12 @@
 
 - The notes example serves a resumable list of note titles and statuses and publishes list
   changes from the store’s change feed.
+
+### Fixed
+
+- A consumer that builds without Clerkenwell’s lockfile resolves the approved release of each
+  Loro crate. `clerkenwell-doc` pins them all.
+- The lockfile takes `serde_json` 1.0.157, which fixes RUSTSEC-2026-0649 and RUSTSEC-2026-0650.
 
 ## 0.20.0
 

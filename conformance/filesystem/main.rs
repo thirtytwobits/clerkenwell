@@ -9,7 +9,7 @@ use clerkenwell_store::{
     CollaborationDocumentEdit, CollaborationDocumentId, CollaborationStores, StoreError,
 };
 use serde_json::json;
-use walthamstow_kernel::{
+use clerkenwell_fs_kernel::{
     collaboration_storage::{peer_key, FileCollaborationStorage},
     durability::WriteDurability,
     files::open_dir,
@@ -17,11 +17,11 @@ use walthamstow_kernel::{
     local_store::FileLocalStore,
     DocumentId, WallClock,
 };
-use walthamstow_logs::{
+use clerkenwell_fs_logs::{
     DocumentLayout, FileLogConfig, FileLogStore, LogFiles, LogImage, LogStore, Position,
     StoredRecord, WriteId,
 };
-use walthamstow_upgrades::workspace::{authorise, recover};
+use clerkenwell_fs_upgrades::workspace::{authorise, recover};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args_os().skip(1);
@@ -78,7 +78,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             },
         )?;
         let changes = BTreeMap::from([(output.to_owned(), b"published".to_vec())]);
-        walthamstow_upgrades::workspace::stage(durability, &open_dir(&data)?, "upgrade", &changes)?;
+        clerkenwell_fs_upgrades::workspace::stage(durability, &open_dir(&data)?, "upgrade", &changes)?;
         authorise(
             durability,
             &open_dir(&data)?,

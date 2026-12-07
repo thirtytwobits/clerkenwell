@@ -3,7 +3,7 @@
 //! Hidden entries the kernel may create.
 //!
 //! Durable content belongs in a product's configured workspace paths and journals in the engine
-//! data directory (`walthamstow-kernel/src/journals.rs`). A hidden name is only for staging that
+//! data directory (`clerkenwell-fs-kernel/src/journals.rs`). A hidden name is only for staging that
 //! is gone once its operation ends; each one is listed here with the code that removes it. The
 //! kernel lists none: its atomic writes stage beside their file under a visible name.
 
@@ -22,7 +22,7 @@ fn workspace_storage_uses_the_declared_layout() -> Result<()> {
         if entry
             .file_name()
             .to_string_lossy()
-            .starts_with("walthamstow-")
+            .starts_with("clerkenwell-fs-")
         {
             visit(&entry.path().join("src"), &mut violations)?;
         }

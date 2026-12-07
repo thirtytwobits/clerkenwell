@@ -1,33 +1,33 @@
 //! Workspace crate dependency contracts.
 
-/// A crate, the Walthamstow crates it may build on, and the Clapham crates it may build on.
+/// A crate, the filesystem crates it may build on, and the Clapham crates it may build on.
 type Policy = (
     &'static str,
     &'static [&'static str],
     &'static [&'static str],
 );
 
-/// The crates Walthamstow releases, each with its policy.
+/// Dependency policies for the filesystem crates.
 const CRATES: &[Policy] = &[
-    ("walthamstow-kernel", &[], &[]),
-    ("walthamstow-logs", &["walthamstow-kernel"], &[]),
-    ("walthamstow-workspace", &["walthamstow-kernel"], &[]),
-    ("walthamstow-upgrades", &["walthamstow-kernel"], &[]),
+    ("clerkenwell-fs-kernel", &[], &[]),
+    ("clerkenwell-fs-logs", &["clerkenwell-fs-kernel"], &[]),
+    ("clerkenwell-fs-workspace", &["clerkenwell-fs-kernel"], &[]),
+    ("clerkenwell-fs-upgrades", &["clerkenwell-fs-kernel"], &[]),
     (
-        "walthamstow-ops",
+        "clerkenwell-fs-ops",
         &[
-            "walthamstow-kernel",
-            "walthamstow-workspace",
-            "walthamstow-upgrades",
+            "clerkenwell-fs-kernel",
+            "clerkenwell-fs-workspace",
+            "clerkenwell-fs-upgrades",
         ],
         &["clapham"],
     ),
 ];
 
-/// The examples, which Walthamstow does not release, each with its policy.
+/// Dependency policies for the filesystem examples.
 const EXAMPLES: &[Policy] = &[(
-    "walthamstow-ops-example",
-    &["walthamstow-kernel", "walthamstow-ops"],
+    "clerkenwell-example-fs-ops",
+    &["clerkenwell-fs-kernel", "clerkenwell-fs-ops"],
     &[
         "clapham",
         "clapham-cli",
@@ -36,7 +36,7 @@ const EXAMPLES: &[Policy] = &[(
     ],
 )];
 
-/// Crate families a Walthamstow crate never builds on: the products and frameworks above it.
+/// Crate families a filesystem crate never builds on: the products and frameworks above it.
 const FORBIDDEN_PREFIXES: &[&str] = &["primrose-", "battersea-"];
 
 /// Every direct dependency of each released crate, by name and kind.
@@ -68,7 +68,7 @@ fn workspace_crates_respect_their_dependency_boundaries() -> Result<(), Box<dyn 
                 .any(|prefix| dependency.starts_with(prefix))
             {
                 errors.push(format!("{name} must not build on {dependency}"));
-            } else if (dependency.starts_with("walthamstow-") && !allowed.contains(&dependency))
+            } else if (dependency.starts_with("clerkenwell-fs-") && !allowed.contains(&dependency))
                 || (dependency.starts_with("clapham") && !clapham.contains(&dependency))
             {
                 errors.push(format!("{name} may not build on {dependency}"));
@@ -77,7 +77,7 @@ fn workspace_crates_respect_their_dependency_boundaries() -> Result<(), Box<dyn 
     }
     for package in packages {
         let name = package["name"].as_str().unwrap_or_default();
-        if name.starts_with("clerkenwell-")
+        if !name.starts_with("clerkenwell-fs-")
             && package["manifest_path"].as_str().is_some_and(|path| {
                 std::path::Path::new(path)
                     .parent()
@@ -86,6 +86,9 @@ fn workspace_crates_respect_their_dependency_boundaries() -> Result<(), Box<dyn 
                     == Some(std::ffi::OsStr::new("crates"))
             })
         {
+            if !name.starts_with("clerkenwell-") {
+                errors.push(format!("{name} must use the clerkenwell- crate prefix"));
+            }
             for dependency in package["dependencies"]
                 .as_array()
                 .ok_or("No dependencies")?
@@ -93,12 +96,14 @@ fn workspace_crates_respect_their_dependency_boundaries() -> Result<(), Box<dyn 
                 let other = dependency["name"]
                     .as_str()
                     .ok_or("Missing dependency name")?;
-                if other.starts_with("walthamstow-") {
+                if other.starts_with("clerkenwell-fs-") {
                     errors.push(format!("{name} may not build on {other}"));
                 }
             }
         }
-        if name.starts_with("walthamstow-") && !policies.clone().any(|(known, ..)| *known == name) {
+        if name.starts_with("clerkenwell-fs-")
+            && !policies.clone().any(|(known, ..)| *known == name)
+        {
             errors.push(format!("{name} has no dependency policy in the workspace"));
         }
     }

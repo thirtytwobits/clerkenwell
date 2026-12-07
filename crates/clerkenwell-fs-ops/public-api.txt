@@ -1,0 +1,145 @@
+# The public API of clerkenwell_fs_ops. Written by `cargo run -p clerkenwell-public-api`.
+# Types named from: anyhow, clapham, clerkenwell_fs_kernel, clerkenwell_fs_upgrades, clerkenwell_fs_workspace
+
+trait clerkenwell_fs_ops::DocumentFormat: Send + Sync
+fn clerkenwell_fs_ops::DocumentFormat::status(&self, path: &str, bytes: &[u8]) -> FormatStatus
+struct clerkenwell_fs_ops::Entity { .. }
+impl fmt::Debug for clerkenwell_fs_ops::Entity
+fn clerkenwell_fs_ops::Entity::new(name: impl Into<String>, directory: impl Into<String>, format: impl DocumentFormat + 'static) -> Self
+struct clerkenwell_fs_ops::FileWorkspace { .. }
+derive clerkenwell_fs_ops::FileWorkspace: Debug
+impl Workspace for clerkenwell_fs_ops::FileWorkspace
+fn clerkenwell_fs_ops::FileWorkspace::directory(mut self, entity: impl Into<String>, directory: ConfiguredDirectory) -> Self
+fn clerkenwell_fs_ops::FileWorkspace::new(root: impl Into<PathBuf>, data_dir: impl AsRef<Path>, durability: WriteDurability) -> anyhow::Result<Self>
+enum clerkenwell_fs_ops::FormatStatus
+derive clerkenwell_fs_ops::FormatStatus: Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize
+variant clerkenwell_fs_ops::FormatStatus::Current
+variant clerkenwell_fs_ops::FormatStatus::Newer { format: String }
+variant clerkenwell_fs_ops::FormatStatus::Unreadable { message: String }
+variant clerkenwell_fs_ops::FormatStatus::Upgradable { upgrade: String }
+enum clerkenwell_fs_ops::Holder
+derive clerkenwell_fs_ops::Holder: Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, schemars::JsonSchema
+variant clerkenwell_fs_ops::Holder::Daemon
+variant clerkenwell_fs_ops::Holder::Process
+struct clerkenwell_fs_ops::Lease { .. }
+impl fmt::Debug for clerkenwell_fs_ops::Lease
+fn clerkenwell_fs_ops::Lease::daemon(held: impl Send + Sync + 'static) -> Self
+fn clerkenwell_fs_ops::Lease::holder(&self) -> Holder
+fn clerkenwell_fs_ops::Lease::in_process(root: impl Into<PathBuf>) -> Self
+fn clerkenwell_fs_ops::Lease::in_process_memory(lock: MemoryLock) -> Self
+struct clerkenwell_fs_ops::MemoryHold { .. }
+derive clerkenwell_fs_ops::MemoryHold: Debug
+impl Drop for clerkenwell_fs_ops::MemoryHold
+struct clerkenwell_fs_ops::MemoryLock { .. }
+derive clerkenwell_fs_ops::MemoryLock: Clone, Debug, Default
+fn clerkenwell_fs_ops::MemoryLock::acquire(&self) -> anyhow::Result<MemoryHold>
+fn clerkenwell_fs_ops::MemoryLock::new() -> Self
+struct clerkenwell_fs_ops::MemoryWorkspace { .. }
+derive clerkenwell_fs_ops::MemoryWorkspace: Debug
+impl Workspace for clerkenwell_fs_ops::MemoryWorkspace
+fn clerkenwell_fs_ops::MemoryWorkspace::directory(mut self, entity: impl Into<String>, directory: impl Into<String>) -> Self
+fn clerkenwell_fs_ops::MemoryWorkspace::new(root: impl Into<String>) -> Self
+fn clerkenwell_fs_ops::MemoryWorkspace::read(&self, path: &str) -> Option<Vec<u8>>
+fn clerkenwell_fs_ops::MemoryWorkspace::write(&self, path: impl Into<String>, bytes: impl Into<Vec<u8>>)
+const clerkenwell_fs_ops::NAMESPACE: &str
+trait clerkenwell_fs_ops::Upgrade: Send + Sync
+fn clerkenwell_fs_ops::Upgrade::apply(&self, entity: &str, path: &str, bytes: &[u8]) -> Result<Vec<u8>, String>
+trait clerkenwell_fs_ops::Workspace: Send + Sync
+fn clerkenwell_fs_ops::Workspace::documents(&self, entity: &str) -> anyhow::Result<Vec<(String, Vec<u8>)>>
+fn clerkenwell_fs_ops::Workspace::pending(&self) -> anyhow::Result<Vec<String>>
+fn clerkenwell_fs_ops::Workspace::publish(&self, operation_id: &str, sources: &BTreeMap<String, Vec<u8>>, changes: &BTreeMap<String, Vec<u8>>) -> anyhow::Result<()>
+fn clerkenwell_fs_ops::Workspace::recover(&self) -> anyhow::Result<Recovery>
+fn clerkenwell_fs_ops::Workspace::root(&self) -> String
+struct clerkenwell_fs_ops::WorkspaceOps { .. }
+impl fmt::Debug for clerkenwell_fs_ops::WorkspaceOps
+fn clerkenwell_fs_ops::WorkspaceOps::contribution(self) -> Contribution
+fn clerkenwell_fs_ops::WorkspaceOps::entity(mut self, entity: Entity) -> Self
+fn clerkenwell_fs_ops::WorkspaceOps::journal(mut self, journal: Journal) -> Self
+fn clerkenwell_fs_ops::WorkspaceOps::new(lease: Lease, workspace: Arc<dyn Workspace>, store: Arc<dyn LocalStore>) -> Self
+fn clerkenwell_fs_ops::WorkspaceOps::upgrade(mut self, id: impl Into<String>, upgrade: impl Upgrade + 'static) -> KernelResult<Self>
+const clerkenwell_fs_ops::codes::ALL: &[&str]
+const clerkenwell_fs_ops::codes::DOCUMENT_NEWER: &str
+const clerkenwell_fs_ops::codes::UPGRADE_FAILED: &str
+const clerkenwell_fs_ops::codes::UPGRADE_PATHS_COLLIDE: &str
+const clerkenwell_fs_ops::codes::UPGRADE_PENDING: &str
+const clerkenwell_fs_ops::codes::UPGRADE_STALE: &str
+const clerkenwell_fs_ops::codes::UPGRADE_UNKNOWN: &str
+const clerkenwell_fs_ops::codes::WORKSPACE_FAILURE: &str
+const clerkenwell_fs_ops::codes::WORKSPACE_HELD: &str
+fn clerkenwell_fs_ops::codes::category(code: &str) -> Option<Category>
+trait clerkenwell_fs_ops::formats::DocumentFormat: Send + Sync
+fn clerkenwell_fs_ops::formats::DocumentFormat::status(&self, path: &str, bytes: &[u8]) -> FormatStatus
+enum clerkenwell_fs_ops::formats::FormatStatus
+derive clerkenwell_fs_ops::formats::FormatStatus: Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize
+variant clerkenwell_fs_ops::formats::FormatStatus::Current
+variant clerkenwell_fs_ops::formats::FormatStatus::Newer { format: String }
+variant clerkenwell_fs_ops::formats::FormatStatus::Unreadable { message: String }
+variant clerkenwell_fs_ops::formats::FormatStatus::Upgradable { upgrade: String }
+trait clerkenwell_fs_ops::formats::Upgrade: Send + Sync
+fn clerkenwell_fs_ops::formats::Upgrade::apply(&self, entity: &str, path: &str, bytes: &[u8]) -> Result<Vec<u8>, String>
+enum clerkenwell_fs_ops::lease::Holder
+derive clerkenwell_fs_ops::lease::Holder: Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, schemars::JsonSchema
+variant clerkenwell_fs_ops::lease::Holder::Daemon
+variant clerkenwell_fs_ops::lease::Holder::Process
+struct clerkenwell_fs_ops::lease::Lease { .. }
+struct clerkenwell_fs_ops::lease::MemoryHold { .. }
+derive clerkenwell_fs_ops::lease::MemoryHold: Debug
+struct clerkenwell_fs_ops::lease::MemoryLock { .. }
+derive clerkenwell_fs_ops::lease::MemoryLock: Clone, Debug, Default
+struct clerkenwell_fs_ops::operations::Document
+derive clerkenwell_fs_ops::operations::Document: Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize
+field clerkenwell_fs_ops::operations::Document::entity: String
+field clerkenwell_fs_ops::operations::Document::format: FormatStatus
+field clerkenwell_fs_ops::operations::Document::path: String
+struct clerkenwell_fs_ops::operations::Documents
+derive clerkenwell_fs_ops::operations::Documents: Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize
+field clerkenwell_fs_ops::operations::Documents::documents: Vec<Document>
+struct clerkenwell_fs_ops::operations::Entity { .. }
+struct clerkenwell_fs_ops::operations::EntityStatus
+derive clerkenwell_fs_ops::operations::EntityStatus: Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize
+field clerkenwell_fs_ops::operations::EntityStatus::directory: String
+field clerkenwell_fs_ops::operations::EntityStatus::documents: usize
+field clerkenwell_fs_ops::operations::EntityStatus::name: String
+const clerkenwell_fs_ops::operations::JOURNALS_READ: &str
+struct clerkenwell_fs_ops::operations::JournalRecords
+derive clerkenwell_fs_ops::operations::JournalRecords: Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize
+field clerkenwell_fs_ops::operations::JournalRecords::journal: String
+field clerkenwell_fs_ops::operations::JournalRecords::records: Vec<Vec<String>>
+struct clerkenwell_fs_ops::operations::Journals
+derive clerkenwell_fs_ops::operations::Journals: Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize
+field clerkenwell_fs_ops::operations::Journals::journals: Vec<JournalRecords>
+const clerkenwell_fs_ops::operations::NAMESPACE: &str
+struct clerkenwell_fs_ops::operations::Nothing
+derive clerkenwell_fs_ops::operations::Nothing: Clone, Debug, Default, Deserialize, JsonSchema, Serialize
+struct clerkenwell_fs_ops::operations::RecoveryResult
+derive clerkenwell_fs_ops::operations::RecoveryResult: Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize
+field clerkenwell_fs_ops::operations::RecoveryResult::discarded: Vec<String>
+field clerkenwell_fs_ops::operations::RecoveryResult::finished: Vec<String>
+struct clerkenwell_fs_ops::operations::Status
+derive clerkenwell_fs_ops::operations::Status: Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize
+field clerkenwell_fs_ops::operations::Status::entities: Vec<EntityStatus>
+field clerkenwell_fs_ops::operations::Status::holder: Holder
+field clerkenwell_fs_ops::operations::Status::root: String
+struct clerkenwell_fs_ops::operations::UpgradeRequest
+derive clerkenwell_fs_ops::operations::UpgradeRequest: Clone, Debug, Deserialize, JsonSchema, Serialize
+field clerkenwell_fs_ops::operations::UpgradeRequest::expected_revision: Option<String>
+field clerkenwell_fs_ops::operations::UpgradeRequest::upgrade: String
+struct clerkenwell_fs_ops::operations::UpgradeResult
+derive clerkenwell_fs_ops::operations::UpgradeResult: Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize
+field clerkenwell_fs_ops::operations::UpgradeResult::changed: Vec<String>
+field clerkenwell_fs_ops::operations::UpgradeResult::operation_id: Option<String>
+field clerkenwell_fs_ops::operations::UpgradeResult::revision: String
+field clerkenwell_fs_ops::operations::UpgradeResult::upgrade: String
+const clerkenwell_fs_ops::operations::WORKSPACE_ADMIN: &str
+const clerkenwell_fs_ops::operations::WORKSPACE_READ: &str
+struct clerkenwell_fs_ops::operations::WorkspaceOps { .. }
+struct clerkenwell_fs_ops::workspace::FileWorkspace { .. }
+derive clerkenwell_fs_ops::workspace::FileWorkspace: Debug
+struct clerkenwell_fs_ops::workspace::MemoryWorkspace { .. }
+derive clerkenwell_fs_ops::workspace::MemoryWorkspace: Debug
+trait clerkenwell_fs_ops::workspace::Workspace: Send + Sync
+fn clerkenwell_fs_ops::workspace::Workspace::documents(&self, entity: &str) -> anyhow::Result<Vec<(String, Vec<u8>)>>
+fn clerkenwell_fs_ops::workspace::Workspace::pending(&self) -> anyhow::Result<Vec<String>>
+fn clerkenwell_fs_ops::workspace::Workspace::publish(&self, operation_id: &str, sources: &BTreeMap<String, Vec<u8>>, changes: &BTreeMap<String, Vec<u8>>) -> anyhow::Result<()>
+fn clerkenwell_fs_ops::workspace::Workspace::recover(&self) -> anyhow::Result<Recovery>
+fn clerkenwell_fs_ops::workspace::Workspace::root(&self) -> String

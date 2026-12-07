@@ -1,11 +1,11 @@
 //! Copyright (c) Scott A Dixon
 //!
-//! Walthamstow's and Clerkenwell's operations in one composed set: both pieces take one
-//! Clapham, so a process holding the workspace composes Walthamstow's operations with
-//! Clerkenwell's recovery operations.
+//! A process holding the workspace composes filesystem operations and collaboration recovery
+//! operations in one Clapham set.
 
 use clapham::{Bounds, Cancellation, OAuthContext, RecordSink};
 use clerkenwell_events::{ActorKind, Principal};
+use clerkenwell_fs_ops::{Lease, MemoryLock};
 use clerkenwell_ops::{Invalid, OperationsHost};
 use clerkenwell_session::AuthoringStates;
 use clerkenwell_store::{CollaborationStores, CommitPolicy, PeerKey};
@@ -14,7 +14,6 @@ use serde_json::{json, Value};
 use std::num::NonZeroU32;
 use std::sync::Arc;
 use std::time::Duration;
-use walthamstow_ops::{Lease, MemoryLock};
 
 /// The operator, as Clerkenwell's principal.
 struct Host;
@@ -56,14 +55,14 @@ async fn a_process_holding_the_workspace_composes_both_pieces_operations() {
         .operations()
         .filter_map(|operation| operation.name.namespace())
         .collect();
-    assert!(namespaces.contains(&"walthamstow"));
+    assert!(namespaces.contains(&"filesystem"));
     assert!(namespaces.contains(&"clerkenwell"));
 
     let outcome = set
         .call(
             &set.all(),
             operator(),
-            "walthamstow.workspace.status",
+            "filesystem.workspace.status",
             json!({}),
             RecordSink::default(),
             Cancellation::new(),

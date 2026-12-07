@@ -1,0 +1,321 @@
+# The public API of clerkenwell_fs_logs. Written by `cargo run -p clerkenwell-public-api`.
+# Types named from: cap_std, clerkenwell_events, clerkenwell_fs_kernel, jiff, serde, serde_json, uuid
+
+enum clerkenwell_fs_logs::BlobFault
+derive clerkenwell_fs_logs::BlobFault: Clone, Debug, Eq, PartialEq
+variant clerkenwell_fs_logs::BlobFault::Corrupt(BlobRef)
+variant clerkenwell_fs_logs::BlobFault::Missing(BlobRef)
+fn clerkenwell_fs_logs::BlobFault::blob(&self) -> &BlobRef
+fn clerkenwell_fs_logs::BlobFault::error(&self, document: &DocumentId) -> KernelError
+fn clerkenwell_fs_logs::BlobFault::of(error: &KernelError) -> Option<Self>
+fn clerkenwell_fs_logs::BlobFault::reason_code(&self) -> &'static str
+struct clerkenwell_fs_logs::BlobKind { .. }
+derive clerkenwell_fs_logs::BlobKind: Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd
+fn clerkenwell_fs_logs::BlobKind::extension(&self) -> &str
+fn clerkenwell_fs_logs::BlobKind::name(&self) -> &str
+fn clerkenwell_fs_logs::BlobKind::new(name: impl Into<String>, extension: impl Into<String>) -> KernelResult<Self>
+struct clerkenwell_fs_logs::BlobKinds { .. }
+derive clerkenwell_fs_logs::BlobKinds: Clone, Debug, Default
+fn clerkenwell_fs_logs::BlobKinds::get(&self, name: &str) -> KernelResult<&BlobKind>
+fn clerkenwell_fs_logs::BlobKinds::iter(&self) -> impl Iterator<Item = &BlobKind>
+fn clerkenwell_fs_logs::BlobKinds::new(kinds: impl IntoIterator<Item = BlobKind>) -> KernelResult<Self>
+struct clerkenwell_fs_logs::BlobRef { .. }
+derive clerkenwell_fs_logs::BlobRef: Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize
+impl FromStr for clerkenwell_fs_logs::BlobRef
+impl TryFrom<String> for clerkenwell_fs_logs::BlobRef
+impl fmt::Display for clerkenwell_fs_logs::BlobRef
+fn clerkenwell_fs_logs::BlobRef::kind(&self) -> &str
+fn clerkenwell_fs_logs::BlobRef::new(kind: impl Into<String>, sha256: impl Into<String>) -> KernelResult<Self>
+fn clerkenwell_fs_logs::BlobRef::sha256(&self) -> &str
+trait clerkenwell_fs_logs::BlobStore: Send + Sync + fmt::Debug
+fn clerkenwell_fs_logs::BlobStore::check(&self, document: &DocumentId, blobs: &[BlobRef]) -> KernelResult<Vec<BlobFault>>
+fn clerkenwell_fs_logs::BlobStore::get(&self, document: &DocumentId, blob: &BlobRef) -> KernelResult<Option<Vec<u8>>>
+fn clerkenwell_fs_logs::BlobStore::list(&self, document: &DocumentId, after: Option<&BlobRef>, limit: usize) -> KernelResult<Vec<BlobRef>>
+fn clerkenwell_fs_logs::BlobStore::put(&self, lease: &Lease, kind: &str, bytes: &[u8]) -> KernelResult<BlobRef>
+fn clerkenwell_fs_logs::BlobStore::remove(&self, lease: &Lease, blobs: &[BlobRef]) -> KernelResult<()>
+struct clerkenwell_fs_logs::DocumentLayout { .. }
+derive clerkenwell_fs_logs::DocumentLayout: Debug
+fn clerkenwell_fs_logs::DocumentLayout::create_document_dir(&self, durability: WriteDurability, document: &DocumentId) -> KernelResult<DocumentDir>
+fn clerkenwell_fs_logs::DocumentLayout::document_dir(&self, document: &DocumentId) -> KernelResult<Option<DocumentDir>>
+fn clerkenwell_fs_logs::DocumentLayout::document_path(&self, document: &DocumentId) -> KernelResult<PathBuf>
+fn clerkenwell_fs_logs::DocumentLayout::files(&self) -> impl Iterator<Item = &str>
+fn clerkenwell_fs_logs::DocumentLayout::open(root: &Path) -> KernelResult<Self>
+fn clerkenwell_fs_logs::DocumentLayout::root(&self) -> &Path
+fn clerkenwell_fs_logs::DocumentLayout::with_entity<I>(mut self, entity: &str, files: I) -> KernelResult<Self> where I: IntoIterator, I::Item: Into<String>,
+enum clerkenwell_fs_logs::FaultKind
+derive clerkenwell_fs_logs::FaultKind: Clone, Copy, Debug, Eq, Hash, PartialEq
+variant clerkenwell_fs_logs::FaultKind::Inaccessible
+variant clerkenwell_fs_logs::FaultKind::Invalid
+variant clerkenwell_fs_logs::FaultKind::Missing
+fn clerkenwell_fs_logs::FaultKind::reason_code(self) -> &'static str
+struct clerkenwell_fs_logs::FileBlobStore { .. }
+impl BlobStore for clerkenwell_fs_logs::FileBlobStore
+impl fmt::Debug for clerkenwell_fs_logs::FileBlobStore
+fn clerkenwell_fs_logs::FileBlobStore::new(layout: Arc<DocumentLayout>, durability: WriteDurability, leases: Arc<dyn Leases>, kinds: BlobKinds) -> KernelResult<Self>
+struct clerkenwell_fs_logs::FileLogConfig
+field clerkenwell_fs_logs::FileLogConfig::clock: WallClock
+field clerkenwell_fs_logs::FileLogConfig::data_dir: PathBuf
+field clerkenwell_fs_logs::FileLogConfig::durability: WriteDurability
+field clerkenwell_fs_logs::FileLogConfig::files: BTreeMap<String, LogFiles>
+field clerkenwell_fs_logs::FileLogConfig::layout: Arc<DocumentLayout>
+field clerkenwell_fs_logs::FileLogConfig::leases: Arc<dyn Leases>
+field clerkenwell_fs_logs::FileLogConfig::local: Arc<dyn LocalStore>
+field clerkenwell_fs_logs::FileLogConfig::settled: Duration
+struct clerkenwell_fs_logs::FileLogStore { .. }
+impl LogStore for clerkenwell_fs_logs::FileLogStore
+impl fmt::Debug for clerkenwell_fs_logs::FileLogStore
+fn clerkenwell_fs_logs::FileLogStore::open(config: FileLogConfig) -> KernelResult<(Self, LogRecovery)>
+fn clerkenwell_fs_logs::FileLogStore::verify(&self, entity: &str) -> KernelResult<Vec<Listed>>
+struct clerkenwell_fs_logs::Listed
+derive clerkenwell_fs_logs::Listed: Clone, Debug, Eq, PartialEq
+field clerkenwell_fs_logs::Listed::document: DocumentId
+field clerkenwell_fs_logs::Listed::state: Result<Revision, LogFault>
+struct clerkenwell_fs_logs::LogCommit
+derive clerkenwell_fs_logs::LogCommit: Clone, Debug, Eq, PartialEq
+field clerkenwell_fs_logs::LogCommit::head: Option<Value>
+field clerkenwell_fs_logs::LogCommit::id: WriteId
+field clerkenwell_fs_logs::LogCommit::records: Vec<NewRecord>
+enum clerkenwell_fs_logs::LogFault
+derive clerkenwell_fs_logs::LogFault: Clone, Debug, Eq, PartialEq
+variant clerkenwell_fs_logs::LogFault::Inaccessible { detail: String }
+variant clerkenwell_fs_logs::LogFault::Invalid { detail: String }
+variant clerkenwell_fs_logs::LogFault::Missing { parts: Vec<String> }
+fn clerkenwell_fs_logs::LogFault::error(&self, document: &DocumentId) -> KernelError
+fn clerkenwell_fs_logs::LogFault::kind(&self) -> FaultKind
+fn clerkenwell_fs_logs::LogFault::of(error: &KernelError) -> Option<Self>
+struct clerkenwell_fs_logs::LogFiles { .. }
+derive clerkenwell_fs_logs::LogFiles: Clone, Debug, Eq, PartialEq
+fn clerkenwell_fs_logs::LogFiles::head(&self) -> &str
+fn clerkenwell_fs_logs::LogFiles::log(&self) -> &str
+fn clerkenwell_fs_logs::LogFiles::new(head: impl Into<String>, log: impl Into<String>) -> KernelResult<Self>
+struct clerkenwell_fs_logs::LogImage
+derive clerkenwell_fs_logs::LogImage: Clone, Debug, Eq, PartialEq
+field clerkenwell_fs_logs::LogImage::format: u32
+field clerkenwell_fs_logs::LogImage::head: Value
+field clerkenwell_fs_logs::LogImage::id: WriteId
+field clerkenwell_fs_logs::LogImage::records: Vec<StoredRecord>
+struct clerkenwell_fs_logs::LogRecovery
+derive clerkenwell_fs_logs::LogRecovery: Clone, Debug, Default, Eq, PartialEq
+field clerkenwell_fs_logs::LogRecovery::discarded: Vec<String>
+field clerkenwell_fs_logs::LogRecovery::finished: Vec<DocumentId>
+field clerkenwell_fs_logs::LogRecovery::stale: Vec<DocumentId>
+trait clerkenwell_fs_logs::LogStore: Send + Sync + fmt::Debug
+fn clerkenwell_fs_logs::LogStore::commit(&self, lease: &Lease, base: &Revision, commit: &LogCommit) -> KernelResult<Revision>
+fn clerkenwell_fs_logs::LogStore::create(&self, lease: &Lease, image: &LogImage) -> KernelResult<Revision>
+fn clerkenwell_fs_logs::LogStore::head(&self, document: &DocumentId) -> KernelResult<Option<StoredHead>>
+fn clerkenwell_fs_logs::LogStore::list(&self, entity: &str, after: Option<&str>, limit: usize) -> KernelResult<Vec<Listed>>
+fn clerkenwell_fs_logs::LogStore::records(&self, document: &DocumentId, revision: &Revision, from: Position, limit: usize) -> KernelResult<Vec<StoredRecord>>
+fn clerkenwell_fs_logs::LogStore::remove(&self, lease: &Lease, base: &Revision, id: &WriteId) -> KernelResult<()>
+fn clerkenwell_fs_logs::LogStore::replace(&self, lease: &Lease, base: &Revision, image: &LogImage) -> KernelResult<Revision>
+fn clerkenwell_fs_logs::LogStore::rewind(&self, lease: &Lease, base: &Revision, from: Position, commit: &LogCommit) -> KernelResult<Revision>
+struct clerkenwell_fs_logs::MemoryBlobStore { .. }
+impl BlobStore for clerkenwell_fs_logs::MemoryBlobStore
+impl fmt::Debug for clerkenwell_fs_logs::MemoryBlobStore
+fn clerkenwell_fs_logs::MemoryBlobStore::new(leases: Arc<dyn Leases>, kinds: BlobKinds) -> Self
+struct clerkenwell_fs_logs::MemoryLogStore { .. }
+impl LogStore for clerkenwell_fs_logs::MemoryLogStore
+impl fmt::Debug for clerkenwell_fs_logs::MemoryLogStore
+fn clerkenwell_fs_logs::MemoryLogStore::new(leases: Arc<dyn Leases>, clock: WallClock) -> Self
+struct clerkenwell_fs_logs::NewRecord
+derive clerkenwell_fs_logs::NewRecord: Clone, Debug, Deserialize, Eq, PartialEq, Serialize
+field clerkenwell_fs_logs::NewRecord::author: Principal
+field clerkenwell_fs_logs::NewRecord::blobs: Vec<BlobRef>
+field clerkenwell_fs_logs::NewRecord::payload: Value
+struct clerkenwell_fs_logs::Position { .. }
+derive clerkenwell_fs_logs::Position: Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize
+impl fmt::Display for clerkenwell_fs_logs::Position
+const clerkenwell_fs_logs::Position::FIRST: Position
+const fn clerkenwell_fs_logs::Position::get(self) -> u64
+const fn clerkenwell_fs_logs::Position::new(position: u64) -> Self
+fn clerkenwell_fs_logs::Position::next(self) -> KernelResult<Position>
+struct clerkenwell_fs_logs::Revision { .. }
+derive clerkenwell_fs_logs::Revision: Clone, Debug, Eq, Hash, PartialEq
+impl<'de> impl Deserialize<'de> for clerkenwell_fs_logs::Revision
+impl FromStr for clerkenwell_fs_logs::Revision
+impl Serialize for clerkenwell_fs_logs::Revision
+impl fmt::Display for clerkenwell_fs_logs::Revision
+fn clerkenwell_fs_logs::Revision::incarnation(&self) -> Uuid
+fn clerkenwell_fs_logs::Revision::new(incarnation: Uuid, tag: impl Into<String>) -> KernelResult<Self>
+fn clerkenwell_fs_logs::Revision::tag(&self) -> &str
+struct clerkenwell_fs_logs::StoredHead
+derive clerkenwell_fs_logs::StoredHead: Clone, Debug, Eq, PartialEq
+field clerkenwell_fs_logs::StoredHead::format: u32
+field clerkenwell_fs_logs::StoredHead::head: Value
+field clerkenwell_fs_logs::StoredHead::next: Position
+field clerkenwell_fs_logs::StoredHead::revision: Revision
+struct clerkenwell_fs_logs::StoredRecord
+derive clerkenwell_fs_logs::StoredRecord: Clone, Debug, Deserialize, Eq, PartialEq, Serialize
+field clerkenwell_fs_logs::StoredRecord::author: Principal
+field clerkenwell_fs_logs::StoredRecord::blobs: Vec<BlobRef>
+field clerkenwell_fs_logs::StoredRecord::payload: Value
+field clerkenwell_fs_logs::StoredRecord::position: Position
+field clerkenwell_fs_logs::StoredRecord::recorded: Timestamp
+struct clerkenwell_fs_logs::WriteId { .. }
+derive clerkenwell_fs_logs::WriteId: Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize
+impl fmt::Display for clerkenwell_fs_logs::WriteId
+fn clerkenwell_fs_logs::WriteId::as_str(&self) -> &str
+fn clerkenwell_fs_logs::WriteId::new(id: impl Into<String>) -> Self
+#[cfg(any(test, feature = "conformance"))] macro clerkenwell_fs_logs::blob_store_conformance!
+struct clerkenwell_fs_logs::blobs::BlobKinds { .. }
+derive clerkenwell_fs_logs::blobs::BlobKinds: Clone, Debug, Default
+trait clerkenwell_fs_logs::blobs::BlobStore: Send + Sync + fmt::Debug
+fn clerkenwell_fs_logs::blobs::BlobStore::check(&self, document: &DocumentId, blobs: &[BlobRef]) -> KernelResult<Vec<BlobFault>>
+fn clerkenwell_fs_logs::blobs::BlobStore::get(&self, document: &DocumentId, blob: &BlobRef) -> KernelResult<Option<Vec<u8>>>
+fn clerkenwell_fs_logs::blobs::BlobStore::list(&self, document: &DocumentId, after: Option<&BlobRef>, limit: usize) -> KernelResult<Vec<BlobRef>>
+fn clerkenwell_fs_logs::blobs::BlobStore::put(&self, lease: &Lease, kind: &str, bytes: &[u8]) -> KernelResult<BlobRef>
+fn clerkenwell_fs_logs::blobs::BlobStore::remove(&self, lease: &Lease, blobs: &[BlobRef]) -> KernelResult<()>
+struct clerkenwell_fs_logs::blobs::FileBlobStore { .. }
+struct clerkenwell_fs_logs::blobs::MemoryBlobStore { .. }
+#[cfg(any(test, feature = "conformance"))] trait clerkenwell_fs_logs::conformance::Breaker: Harness
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::Breaker::break_document(&self, document: &DocumentId, kind: FaultKind)
+#[cfg(any(test, feature = "conformance"))] trait clerkenwell_fs_logs::conformance::Harness
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::Harness::store(&self, leases: Arc<dyn Leases>, clock: WallClock) -> Box<dyn LogStore>
+#[cfg(any(test, feature = "conformance"))] trait clerkenwell_fs_logs::conformance::blobs::BlobBreaker: BlobHarness
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::blobs::BlobBreaker::corrupt(&self, document: &DocumentId, blob: &BlobRef)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::blobs::BlobBreaker::delete(&self, document: &DocumentId, blob: &BlobRef)
+#[cfg(any(test, feature = "conformance"))] trait clerkenwell_fs_logs::conformance::blobs::BlobHarness
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::blobs::BlobHarness::store(&self, leases: Arc<dyn Leases>, kinds: BlobKinds) -> Box<dyn BlobStore>
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::blobs::a_corrupt_blob_is_refused_by_get_and_reported_by_check(breaker: &dyn BlobBreaker)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::blobs::a_deleted_blob_is_reported_and_never_restored(breaker: &dyn BlobBreaker)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::blobs::a_put_names_its_bytes_by_kind_and_digest(harness: &dyn BlobHarness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::blobs::a_put_or_removal_under_a_lost_lease_is_refused_and_changes_nothing(harness: &dyn BlobHarness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::blobs::a_put_repeated_changes_nothing(harness: &dyn BlobHarness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::blobs::a_removal_removes_the_blobs_it_names_and_nothing_else(harness: &dyn BlobHarness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::blobs::a_write_changes_only_the_leases_document(harness: &dyn BlobHarness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::blobs::an_absent_blob_is_none_to_get_and_missing_to_check(harness: &dyn BlobHarness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::blobs::an_empty_page_is_invalid(harness: &dyn BlobHarness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::blobs::an_unregistered_kind_is_refused_on_every_operation(harness: &dyn BlobHarness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::blobs::kinds() -> BlobKinds
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::blobs::list_pages_by_kind_then_digest(harness: &dyn BlobHarness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::blobs::reads_change_nothing(harness: &dyn BlobHarness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::blobs::the_same_bytes_under_two_kinds_are_two_blobs(harness: &dyn BlobHarness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::property::the_store_agrees_with_the_reference_model(harness: &dyn Harness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::rules::a_broken_document_is_listed_with_its_fault(breaker: &dyn Breaker)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::rules::a_commit_carrying_nothing_is_invalid(harness: &dyn Harness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::rules::a_commit_replaces_the_head_only_when_it_carries_one(harness: &dyn Harness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::rules::a_missing_document_names_each_absent_part(breaker: &dyn Breaker)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::rules::a_read_leaves_a_broken_document_broken(breaker: &dyn Breaker)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::rules::a_removal_and_another_write_never_retry_each_other(harness: &dyn Harness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::rules::a_removed_document_has_no_head_and_is_stale_to_writes_and_reads(harness: &dyn Harness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::rules::a_replace_keeps_the_next_position_unless_the_image_reaches_it(harness: &dyn Harness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::rules::a_retried_write_is_given_what_it_was_given_and_writes_nothing_twice(harness: &dyn Harness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::rules::a_retry_is_recognised_only_under_the_lease_that_wrote(harness: &dyn Harness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::rules::a_revision_is_never_given_twice_across_removal_and_creation(harness: &dyn Harness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::rules::a_rewind_from_the_next_position_or_beyond_is_invalid(harness: &dyn Harness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::rules::a_rewind_removes_records_from_its_position_and_never_gives_a_position_twice(harness: &dyn Harness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::rules::a_write_changes_only_the_document_its_lease_names(harness: &dyn Harness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::rules::a_write_is_checked_for_its_lease_then_a_retry_then_its_base_then_what_it_carries(harness: &dyn Harness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::rules::a_write_over_another_revision_is_stale_and_changes_nothing(harness: &dyn Harness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::rules::a_write_under_a_lost_lease_is_refused_and_changes_nothing(harness: &dyn Harness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::rules::a_write_with_a_new_id_over_a_spent_base_is_stale(harness: &dyn Harness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::rules::an_empty_page_is_invalid(harness: &dyn Harness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::rules::an_image_sets_the_next_position_one_past_its_highest(harness: &dyn Harness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::rules::an_image_whose_positions_do_not_increase_is_invalid(harness: &dyn Harness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::rules::blob_references_are_returned_as_stored(harness: &dyn Harness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::rules::create_is_stale_while_the_document_exists(harness: &dyn Harness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::rules::head_and_records_refuse_a_broken_document_with_its_fault(breaker: &dyn Breaker)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::rules::list_pages_an_entitys_documents_in_resource_order(harness: &dyn Harness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::rules::only_the_last_write_is_retried(harness: &dyn Harness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::rules::reads_change_nothing(harness: &dyn Harness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::rules::records_are_stale_once_the_document_moves_on(harness: &dyn Harness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::rules::records_page_from_a_position(harness: &dyn Harness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::rules::the_store_gives_positions_and_records_on_its_clock(harness: &dyn Harness)
+enum clerkenwell_fs_logs::fault::BlobFault
+derive clerkenwell_fs_logs::fault::BlobFault: Clone, Debug, Eq, PartialEq
+variant clerkenwell_fs_logs::fault::BlobFault::Corrupt(BlobRef)
+variant clerkenwell_fs_logs::fault::BlobFault::Missing(BlobRef)
+enum clerkenwell_fs_logs::fault::FaultKind
+derive clerkenwell_fs_logs::fault::FaultKind: Clone, Copy, Debug, Eq, Hash, PartialEq
+variant clerkenwell_fs_logs::fault::FaultKind::Inaccessible
+variant clerkenwell_fs_logs::fault::FaultKind::Invalid
+variant clerkenwell_fs_logs::fault::FaultKind::Missing
+enum clerkenwell_fs_logs::fault::LogFault
+derive clerkenwell_fs_logs::fault::LogFault: Clone, Debug, Eq, PartialEq
+variant clerkenwell_fs_logs::fault::LogFault::Inaccessible { detail: String }
+variant clerkenwell_fs_logs::fault::LogFault::Invalid { detail: String }
+variant clerkenwell_fs_logs::fault::LogFault::Missing { parts: Vec<String> }
+struct clerkenwell_fs_logs::file::FileLogConfig
+field clerkenwell_fs_logs::file::FileLogConfig::clock: WallClock
+field clerkenwell_fs_logs::file::FileLogConfig::data_dir: PathBuf
+field clerkenwell_fs_logs::file::FileLogConfig::durability: WriteDurability
+field clerkenwell_fs_logs::file::FileLogConfig::files: BTreeMap<String, LogFiles>
+field clerkenwell_fs_logs::file::FileLogConfig::layout: Arc<DocumentLayout>
+field clerkenwell_fs_logs::file::FileLogConfig::leases: Arc<dyn Leases>
+field clerkenwell_fs_logs::file::FileLogConfig::local: Arc<dyn LocalStore>
+field clerkenwell_fs_logs::file::FileLogConfig::settled: Duration
+struct clerkenwell_fs_logs::file::FileLogStore { .. }
+struct clerkenwell_fs_logs::file::LogFiles { .. }
+derive clerkenwell_fs_logs::file::LogFiles: Clone, Debug, Eq, PartialEq
+struct clerkenwell_fs_logs::file::LogRecovery
+derive clerkenwell_fs_logs::file::LogRecovery: Clone, Debug, Default, Eq, PartialEq
+field clerkenwell_fs_logs::file::LogRecovery::discarded: Vec<String>
+field clerkenwell_fs_logs::file::LogRecovery::finished: Vec<DocumentId>
+field clerkenwell_fs_logs::file::LogRecovery::stale: Vec<DocumentId>
+struct clerkenwell_fs_logs::layout::DocumentDir
+field clerkenwell_fs_logs::layout::DocumentDir::dir: Dir
+field clerkenwell_fs_logs::layout::DocumentDir::relative: PathBuf
+struct clerkenwell_fs_logs::layout::DocumentLayout { .. }
+derive clerkenwell_fs_logs::layout::DocumentLayout: Debug
+fn clerkenwell_fs_logs::layout::entity_directory_name(entity: &str) -> KernelResult<String>
+fn clerkenwell_fs_logs::layout::resource_directory_name(resource: &str) -> KernelResult<String>
+fn clerkenwell_fs_logs::layout::resource_of(name: &str) -> Option<String>
+#[cfg(any(test, feature = "conformance"))] macro clerkenwell_fs_logs::log_store_conformance!
+struct clerkenwell_fs_logs::memory::MemoryLogStore { .. }
+const clerkenwell_fs_logs::reason_codes::BLOB_CORRUPT: &str
+const clerkenwell_fs_logs::reason_codes::BLOB_MISSING: &str
+const clerkenwell_fs_logs::reason_codes::LOG_INACCESSIBLE: &str
+const clerkenwell_fs_logs::reason_codes::LOG_INVALID: &str
+const clerkenwell_fs_logs::reason_codes::LOG_MISSING: &str
+const clerkenwell_fs_logs::reason_codes::LOG_STALE: &str
+trait clerkenwell_fs_logs::store::LogStore: Send + Sync + fmt::Debug
+fn clerkenwell_fs_logs::store::LogStore::commit(&self, lease: &Lease, base: &Revision, commit: &LogCommit) -> KernelResult<Revision>
+fn clerkenwell_fs_logs::store::LogStore::create(&self, lease: &Lease, image: &LogImage) -> KernelResult<Revision>
+fn clerkenwell_fs_logs::store::LogStore::head(&self, document: &DocumentId) -> KernelResult<Option<StoredHead>>
+fn clerkenwell_fs_logs::store::LogStore::list(&self, entity: &str, after: Option<&str>, limit: usize) -> KernelResult<Vec<Listed>>
+fn clerkenwell_fs_logs::store::LogStore::records(&self, document: &DocumentId, revision: &Revision, from: Position, limit: usize) -> KernelResult<Vec<StoredRecord>>
+fn clerkenwell_fs_logs::store::LogStore::remove(&self, lease: &Lease, base: &Revision, id: &WriteId) -> KernelResult<()>
+fn clerkenwell_fs_logs::store::LogStore::replace(&self, lease: &Lease, base: &Revision, image: &LogImage) -> KernelResult<Revision>
+fn clerkenwell_fs_logs::store::LogStore::rewind(&self, lease: &Lease, base: &Revision, from: Position, commit: &LogCommit) -> KernelResult<Revision>
+struct clerkenwell_fs_logs::types::BlobKind { .. }
+derive clerkenwell_fs_logs::types::BlobKind: Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd
+struct clerkenwell_fs_logs::types::BlobRef { .. }
+derive clerkenwell_fs_logs::types::BlobRef: Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize
+struct clerkenwell_fs_logs::types::Listed
+derive clerkenwell_fs_logs::types::Listed: Clone, Debug, Eq, PartialEq
+field clerkenwell_fs_logs::types::Listed::document: DocumentId
+field clerkenwell_fs_logs::types::Listed::state: Result<Revision, LogFault>
+struct clerkenwell_fs_logs::types::LogCommit
+derive clerkenwell_fs_logs::types::LogCommit: Clone, Debug, Eq, PartialEq
+field clerkenwell_fs_logs::types::LogCommit::head: Option<Value>
+field clerkenwell_fs_logs::types::LogCommit::id: WriteId
+field clerkenwell_fs_logs::types::LogCommit::records: Vec<NewRecord>
+struct clerkenwell_fs_logs::types::LogImage
+derive clerkenwell_fs_logs::types::LogImage: Clone, Debug, Eq, PartialEq
+field clerkenwell_fs_logs::types::LogImage::format: u32
+field clerkenwell_fs_logs::types::LogImage::head: Value
+field clerkenwell_fs_logs::types::LogImage::id: WriteId
+field clerkenwell_fs_logs::types::LogImage::records: Vec<StoredRecord>
+struct clerkenwell_fs_logs::types::NewRecord
+derive clerkenwell_fs_logs::types::NewRecord: Clone, Debug, Deserialize, Eq, PartialEq, Serialize
+field clerkenwell_fs_logs::types::NewRecord::author: Principal
+field clerkenwell_fs_logs::types::NewRecord::blobs: Vec<BlobRef>
+field clerkenwell_fs_logs::types::NewRecord::payload: Value
+struct clerkenwell_fs_logs::types::Position { .. }
+derive clerkenwell_fs_logs::types::Position: Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize
+struct clerkenwell_fs_logs::types::Revision { .. }
+derive clerkenwell_fs_logs::types::Revision: Clone, Debug, Eq, Hash, PartialEq
+struct clerkenwell_fs_logs::types::StoredHead
+derive clerkenwell_fs_logs::types::StoredHead: Clone, Debug, Eq, PartialEq
+field clerkenwell_fs_logs::types::StoredHead::format: u32
+field clerkenwell_fs_logs::types::StoredHead::head: Value
+field clerkenwell_fs_logs::types::StoredHead::next: Position
+field clerkenwell_fs_logs::types::StoredHead::revision: Revision
+struct clerkenwell_fs_logs::types::StoredRecord
+derive clerkenwell_fs_logs::types::StoredRecord: Clone, Debug, Deserialize, Eq, PartialEq, Serialize
+field clerkenwell_fs_logs::types::StoredRecord::author: Principal
+field clerkenwell_fs_logs::types::StoredRecord::blobs: Vec<BlobRef>
+field clerkenwell_fs_logs::types::StoredRecord::payload: Value
+field clerkenwell_fs_logs::types::StoredRecord::position: Position
+field clerkenwell_fs_logs::types::StoredRecord::recorded: Timestamp
+struct clerkenwell_fs_logs::types::WriteId { .. }
+derive clerkenwell_fs_logs::types::WriteId: Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize

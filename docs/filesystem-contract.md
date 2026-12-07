@@ -1,11 +1,11 @@
 # Contract and threat model
 
-What Walthamstow guarantees, to whom, and under which assumptions. A failure to meet this
+What Clerkenwell guarantees, to whom, and under which assumptions. A failure to meet this
 document is a defect, fixed with a test. Anything else is an issue, or a change to this document.
 
 ## Trust
 
-The **product** is the engine built on Walthamstow, and it is trusted. Walthamstow checks what the
+The **product** is the engine built on Clerkenwell, and it is trusted. Clerkenwell checks what the
 product configures for mistakes, not for hostility. That configuration is:
 
 - the data directory
@@ -18,7 +18,7 @@ product configures for mistakes, not for hostility. That configuration is:
 **Clerkenwell** is trusted. It passes back to the storage port only the sources that `source` and
 `sources` returned.
 
-**Input** is untrusted. It reaches Walthamstow through the product:
+**Input** is untrusted. It reaches Clerkenwell through the product:
 
 - resource ids
 - operation ids
@@ -27,7 +27,7 @@ product configures for mistakes, not for hostility. That configuration is:
 - authored updates
 - the files people edit in the workspace
 
-Walthamstow refuses input that it cannot store, name or read safely. It never lets input move a
+Clerkenwell refuses input that it cannot store, name or read safely. It never lets input move a
 read or a write outside the directory it belongs in.
 
 ## Ownership
@@ -37,9 +37,9 @@ root against a second engine for as long as it is open. Within one engine, proce
 and each record of a data directory's local store. Two engines sharing a workspace or a data
 directory are outside this contract.
 
-The data directory and the workspace belong to whoever runs the engine. Walthamstow checks a path
+The data directory and the workspace belong to whoever runs the engine. Clerkenwell checks a path
 when it opens, resolves or names it. After that, a change the owner makes is the owner's: for
-example, a directory replaced by a link while the engine runs. Walthamstow does not defend
+example, a directory replaced by a link while the engine runs. Clerkenwell does not defend
 against it.
 
 ## The file system
@@ -47,13 +47,13 @@ against it.
 Configured paths are used as given, links in them included. On macOS, `/var` and `/tmp` are
 links.
 
-Each root Walthamstow owns, the data directory, the workspace root, the collaboration root and its
+Each root Clerkenwell owns, the data directory, the workspace root, the collaboration root and its
 records directory, and each mount, is opened as a `cap-std` directory, and everything under it is
 reached through that handle. A path or a link that would leave the root fails by construction.
 Within a root, a link whose target is relative and stays within it is followed; a link whose
 target is absolute leads out of the root, whatever it names.
 
-Where the contract refuses a link outright, Walthamstow opens the entry without following one:
+Where the contract refuses a link outright, Clerkenwell opens the entry without following one:
 
 - `journals/`, each journal, and every entry in a journal
 - `staging/` and each staging directory
@@ -62,13 +62,13 @@ Where the contract refuses a link outright, Walthamstow opens the entry without 
 - publication marks
 - each upgrade's operation directory, its `prepared/` and its `original/`
 
-A file Walthamstow reads as state must be a regular file. A link, FIFO, socket or device found
+A file Clerkenwell reads as state must be a regular file. A link, FIFO, socket or device found
 there is refused unopened.
 
 A configured workspace directory is resolved through the workspace root's handle, created when it
 does not exist, and held open, so a link changed later does not move it. Its documents are named
 by where it lies relative to the root, with every link resolved. The handle refuses one
-that would leave the root, or where a part of it that exists is not a directory. Walthamstow
+that would leave the root, or where a part of it that exists is not a directory. Clerkenwell
 checks the names:
 
 - it is a normalised relative path in ASCII
@@ -83,11 +83,11 @@ a root or a prefix, or leads out of the mount through a link.
 Discovery walks a configured directory's handle and never follows a link. It refuses a link to a
 document, to a directory or out of the directory, and a document that is not a regular file.
 
-Every path Walthamstow turns into text is UTF-8: the collaboration root, its records directory,
+Every path Clerkenwell turns into text is UTF-8: the collaboration root, its records directory,
 and each workspace-relative path. Anything else is refused, so text always names the file it
 came from.
 
-Linux, macOS and Windows on NTFS are supported. Names Walthamstow generates or compares assume a
+Linux, macOS and Windows on NTFS are supported. Names Clerkenwell generates or compares assume a
 file system that may fold case.
 
 ## Durability
@@ -201,7 +201,7 @@ Reads:
 - A record's blob references are returned as stored. A log read never consults a blob store.
 
 `MemoryLogStore` keeps log documents in memory, and `FileLogStore` as files people can read and
-edit. Every adapter passes `walthamstow_logs::conformance`, behind the `conformance` feature.
+edit. Every adapter passes `clerkenwell_fs_logs::conformance`, behind the `conformance` feature.
 
 ## Blobs
 
@@ -252,7 +252,7 @@ file log store:
   refused unopened. A file a put staged and did not finish is passed over.
 
 `MemoryBlobStore` keeps blobs in memory. Every adapter passes the blob section of
-`walthamstow_logs::conformance`.
+`clerkenwell_fs_logs::conformance`.
 
 ## File log documents
 
@@ -411,9 +411,8 @@ UTF-8.
 
 ## Operations
 
-`walthamstow-ops` contributes Walthamstow's operations to Clapham under the `walthamstow`
-namespace. Operations reach Walthamstow through the product's gate, which has decided whether the
-principal may run them. Walthamstow does not judge principals.
+`clerkenwell-fs-ops` contributes the `filesystem` namespace to Clapham. The product's gate
+authorises the principal before dispatch.
 
 Every operation runs against the workspace under its lease:
 
@@ -422,7 +421,7 @@ Every operation runs against the workspace under its lease:
   `workspace_held` while another engine holds it.
 - Within one engine, operations on the workspace run one at a time.
 
-A refusal's code is the reason code Walthamstow names it with, under the category every
+A refusal's code is the reason code Clerkenwell names it with, under the category every
 operation declares for it.
 
 `workspace.upgrade` runs one registered upgrade over each document whose format, as the product
@@ -442,16 +441,12 @@ tells it, that upgrade upgrades:
 Over files, a document is named by its path relative to the root, its components joined by `/`.
 A document whose name holds a backslash is refused, since that path would name another file.
 
-`journals.list` lists the records of the publication journal, the daemon's journal and each
-journal the product names.
+`journals.list` lists the records of the publication journal and each journal the product names.
 
-The daemon publishes its endpoint record, its MCP endpoint and a local credential, in the `daemon`
-journal of its local store when it starts, over any record a stopped daemon left there. It
-retires the record when it stops, removing only the record it published: each publication is
-stored with an id of its own, so a later publication of the same endpoint is never retired. A CLI calls the
-endpoint a flag or the environment names, and otherwise the one the record names.
-`FileLocalStore` keeps the record under `journals/daemon/`. An engine with no disk is configured
-with its endpoint.
+A daemon serves MCP clients on its machine through Clapham's local attachment: its
+`LocalListener` writes an endpoint file at a path the product names, and a CLI attaches with
+`McpBackend::local`. An endpoint file in the data directory stays out of `journals/`, since
+`FileLocalStore` refuses any other entry in a journal's directory.
 
 ## Schema guidance
 
