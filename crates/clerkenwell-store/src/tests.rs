@@ -430,6 +430,69 @@ fn import(
 }
 
 #[test]
+fn bootstrap_size_tracks_visible_state_while_the_checkpoint_retains_old_edits() {
+    fn sizes(edits: usize) -> (usize, usize) {
+        let seed = note_seed();
+        let mut document = seed.clone();
+        let mut author = CollaborationReplica::from_document(&NOTE_PLAN, &seed, 7).unwrap();
+        let initial = author.accepted_frontier_base64();
+        for revision in 0..edits {
+            document["title"] = json!(format!("Revision {revision}"));
+            author.replace_document(&document).unwrap();
+        }
+        author.replace_document(&seed).unwrap();
+        let service = open_service(&MemoryStorage::default());
+        let id = CollaborationDocumentId::new("Note", seed["note_id"].as_str().unwrap());
+        service
+            .bootstrap_update(
+                &NOTE_PLAN,
+                &id,
+                NOTE_PLAN.schema_version,
+                &author.export_update_base64().unwrap(),
+                None,
+                accept,
+            )
+            .unwrap();
+        let snapshot = service.authoring_state(&NOTE_PLAN, &id, None).unwrap();
+        let checkpoint = service.checkpoint(&NOTE_PLAN, &id).unwrap();
+        let snapshot_bytes = BASE64.decode(&snapshot.update_base64).unwrap();
+        assert_eq!(
+            loro::LoroDoc::decode_import_blob_meta(&snapshot_bytes, true)
+                .unwrap()
+                .mode,
+            loro::EncodedBlobMode::ShallowSnapshot
+        );
+        let reopened = CollaborationReplica::from_versioned_update_base64(
+            &NOTE_PLAN,
+            snapshot.schema_version,
+            &snapshot.update_base64,
+        )
+        .unwrap();
+        assert_eq!(
+            reopened.materialized_document("test").unwrap(),
+            author.materialized_document("test").unwrap()
+        );
+        let delta = service
+            .authoring_state(&NOTE_PLAN, &id, Some(CollaborationHeld::Frontier(&initial)))
+            .unwrap();
+        assert!(!delta.replaces_held);
+        assert_eq!(delta.version, snapshot.version);
+        assert_eq!(snapshot.etag, checkpoint.etag);
+        (
+            snapshot_bytes.len(),
+            BASE64.decode(checkpoint.update_base64).unwrap().len(),
+        )
+    }
+    let (short_snapshot, short_checkpoint) = sizes(100);
+    let (long_snapshot, long_checkpoint) = sizes(10_000);
+    assert!(long_checkpoint > short_checkpoint * 10);
+    assert!(
+        long_snapshot < short_snapshot * 2,
+        "{short_snapshot} then {long_snapshot} bytes"
+    );
+}
+
+#[test]
 fn a_peer_holding_an_accepted_frontier_receives_only_the_operations_after_it() {
     let storage = MemoryStorage::default();
     let (service, document, seed, held) = initialise(&storage);

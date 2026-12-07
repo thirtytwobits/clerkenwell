@@ -93,6 +93,7 @@ pub struct ProjectionSubscriptions<P, D> {
     principal: Principal,
     next_subscription_id: u64,
     subscriptions: HashMap<u64, ProjectionSubscription<D>>,
+    pub(crate) resync_frontiers: HashMap<u64, String>,
     pub(crate) presence: HashMap<u64, clerkenwell_store::DocumentPresence>,
     counters: Counters,
     patches: PhantomData<P>,
@@ -106,6 +107,7 @@ impl<P, D> ProjectionSubscriptions<P, D> {
             principal,
             next_subscription_id: 1,
             subscriptions: HashMap::new(),
+            resync_frontiers: HashMap::new(),
             presence: HashMap::new(),
             counters: Counters::default(),
             patches: PhantomData,
@@ -159,6 +161,7 @@ impl<P, D> ProjectionSubscriptions<P, D> {
     }
 
     pub fn remove(&mut self, subscription_id: u64) -> bool {
+        self.resync_frontiers.remove(&subscription_id);
         self.presence.remove(&subscription_id);
         self.subscriptions.remove(&subscription_id).is_some()
     }

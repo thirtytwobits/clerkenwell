@@ -10,6 +10,7 @@ fn clerkenwell_doc::CollaborationReplica::assess_update(&self, base_frontier_bas
 fn clerkenwell_doc::CollaborationReplica::branch(&self, frontier_base64: &str, peer: u64) -> Result<Self, CollaborationReplicaError>
 fn clerkenwell_doc::CollaborationReplica::debug(&self) -> CollaborationReplicaDebug
 fn clerkenwell_doc::CollaborationReplica::export_incremental_update_base64(&self, accepted_frontier_base64: &str) -> Result<String, CollaborationReplicaError>
+fn clerkenwell_doc::CollaborationReplica::export_shallow_snapshot_base64(&self, base: Option<&str>) -> Result<String, CollaborationReplicaError>
 fn clerkenwell_doc::CollaborationReplica::export_update_base64(&self) -> Result<String, CollaborationReplicaError>
 fn clerkenwell_doc::CollaborationReplica::export_update_since_version_base64(&self, version: &BTreeMap<u64, u64>) -> Result<String, CollaborationReplicaError>
 fn clerkenwell_doc::CollaborationReplica::from_document(plan: &'static GeneratedCollaborationEntitySpec, document: &Value, peer: u64) -> Result<Self, CollaborationReplicaError>
@@ -27,6 +28,7 @@ fn clerkenwell_doc::CollaborationReplica::prepare_text_replacement_at_frontier(&
 fn clerkenwell_doc::CollaborationReplica::replace_document(&mut self, document: &Value) -> Result<(), CollaborationReplicaError>
 fn clerkenwell_doc::CollaborationReplica::require_frontier_base64(&self, accepted_frontier_base64: &str) -> Result<(), CollaborationReplicaError>
 fn clerkenwell_doc::CollaborationReplica::require_related_history(&self, update_base64: &str) -> Result<(), CollaborationReplicaError>
+fn clerkenwell_doc::CollaborationReplica::require_untrimmed_update(update: &[u8]) -> Result<(), CollaborationReplicaError>
 fn clerkenwell_doc::CollaborationReplica::set_peer(&self, peer: u64) -> Result<(), CollaborationReplicaError>
 fn clerkenwell_doc::CollaborationReplica::text_at_frontier(&self, field_path: &str, identities: &HashMap<String, String>, frontier_base64: &str) -> Result<String, CollaborationReplicaError>
 fn clerkenwell_doc::CollaborationReplica::version_of_update(update_base64: &str) -> Result<BTreeMap<u64, u64>, CollaborationReplicaError>

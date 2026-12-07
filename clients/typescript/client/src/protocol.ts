@@ -35,6 +35,7 @@ export interface ProjectionSubscribeRequest {
 
 export interface ProjectionResyncRequest {
   subscription_id: number;
+  authoring_frontier?: string;
 }
 
 export interface ProjectionUnsubscribeRequest {

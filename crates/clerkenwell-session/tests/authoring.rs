@@ -820,6 +820,35 @@ fn a_deleted_document_is_removed_from_every_subscription_following_it() {
         &library.last_change(),
     ));
     assert!(again.is_empty(), "{again:?}");
+    library.create(WORKSPACE, NOTE, "note-1");
+    let recreated = block_on(deliver_change(
+        &library,
+        &connection,
+        &library.last_change(),
+    ));
+    let state = authoring_patch(&recreated[0]).state.unwrap();
+    let mut writer = replica(NOTE, &state);
+    let mut edit = writer.materialized_document("edit").unwrap();
+    edit["body"] = json!("Offline First.");
+    writer.replace_document(&edit).unwrap();
+    for body in ["First. Second.", "First. Second. Third."] {
+        library.commit(WORKSPACE, NOTE, "note-1", body);
+    }
+    let reply = block_on(serve(
+        &library,
+        &connection,
+        ProjectionRequest::Resync(ProjectionResyncRequest {
+            subscription_id: accepted.subscription_id,
+            authoring_frontier: None,
+        }),
+    ))
+    .unwrap();
+    let (fresh, _) = snapshot_state(&reply.events[0]);
+    assert!(!fresh.replaces_held);
+    writer
+        .adopt_versioned_update_base64(fresh.schema_version, &fresh.update_base64)
+        .unwrap();
+    assert_eq!(body(&writer), "Offline First. Second. Third.");
 }
 
 #[test]
@@ -949,7 +978,7 @@ fn a_resynchronised_subscription_takes_the_whole_accepted_state() {
     let library = Library::new(&[]);
     library.create(WORKSPACE, NOTE, "note-1");
     let connection = subscriptions_of_a_client();
-    let (accepted, _) = subscribe(
+    let (accepted, events) = subscribe(
         &library,
         &connection,
         "notes.authoringState",
@@ -957,19 +986,87 @@ fn a_resynchronised_subscription_takes_the_whole_accepted_state() {
         None,
     )
     .expect("subscribe");
-    library.commit(WORKSPACE, NOTE, "note-1", "Second.");
+    let (start, _) = snapshot_state(&events[0]);
+    let mut writer = replica(NOTE, &start);
+    let mut edited = writer.materialized_document("local").unwrap();
+    edited["body"] = json!("Offline First.");
+    writer.replace_document(&edited).unwrap();
+    for body in ["First. Second.", "First. Second. Third."] {
+        library.commit(WORKSPACE, NOTE, "note-1", body);
+    }
 
     let reply = block_on(serve(
         &library,
         &connection,
         ProjectionRequest::Resync(ProjectionResyncRequest {
+            authoring_frontier: None,
             subscription_id: accepted.subscription_id,
         }),
     ))
     .expect("resync");
 
     let (state, _) = snapshot_state(&reply.events[0]);
-    assert_eq!(body(&replica(NOTE, &state)), "Second.");
+    assert_eq!(body(&replica(NOTE, &state)), "First. Second. Third.");
+    writer
+        .adopt_versioned_update_base64(state.schema_version, &state.update_base64)
+        .unwrap();
+    assert_eq!(body(&writer), "Offline First. Second. Third.");
+}
+
+#[test]
+fn a_new_subscription_can_resync_from_a_restored_drafts_base() {
+    let library = Library::new(&[]);
+    library.create(WORKSPACE, NOTE, "note-1");
+    let subscribe_note = |connection| {
+        subscribe(
+            &library,
+            connection,
+            "notes.authoringState",
+            note("note-1"),
+            None,
+        )
+        .unwrap()
+    };
+    let original_connection = subscriptions_of_a_client();
+    let (_, old_events) = subscribe_note(&original_connection);
+    let (old, _) = snapshot_state(&old_events[0]);
+    let mut draft = replica(NOTE, &old);
+    let mut edited = draft.materialized_document("draft").unwrap();
+    edited["body"] = json!("Offline First.");
+    draft.replace_document(&edited).unwrap();
+    let unsent = draft
+        .export_incremental_update_base64(&old.accepted_frontier_base64)
+        .unwrap();
+    for body in ["First. Second.", "First. Second. Third."] {
+        library.commit(WORKSPACE, NOTE, "note-1", body);
+    }
+    let connection = subscriptions_of_a_client();
+    let (accepted, events) = subscribe_note(&connection);
+    let (fresh, _) = snapshot_state(&events[0]);
+    assert!(draft
+        .adopt_versioned_update_base64(fresh.schema_version, &fresh.update_base64)
+        .is_err());
+    assert_eq!(
+        draft
+            .export_incremental_update_base64(&old.accepted_frontier_base64)
+            .unwrap(),
+        unsent
+    );
+
+    let reply = block_on(serve(
+        &library,
+        &connection,
+        ProjectionRequest::Resync(ProjectionResyncRequest {
+            subscription_id: accepted.subscription_id,
+            authoring_frontier: Some(old.accepted_frontier_base64),
+        }),
+    ))
+    .unwrap();
+    let (recovered, _) = snapshot_state(&reply.events[0]);
+    draft
+        .adopt_versioned_update_base64(recovered.schema_version, &recovered.update_base64)
+        .unwrap();
+    assert_eq!(body(&draft), "Offline First. Second. Third.");
 }
 
 #[test]

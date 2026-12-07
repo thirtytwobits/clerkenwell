@@ -36,6 +36,8 @@ impl CollaborationVersion {
 pub enum CollaborationHeld<'a> {
     /// Every operation up to an accepted frontier the peer read.
     Frontier(&'a str),
+    /// A self-contained resync retaining the operations since this accepted frontier.
+    SnapshotFrom(&'a str),
     /// Every operation a version names.
     Version(&'a CollaborationVersion),
 }

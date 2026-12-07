@@ -267,7 +267,7 @@ fn adopting_a_history_with_its_incarnation_reproduces_its_version() {
     edit(&origin, "Edited.");
     let held = version(&origin);
     let whole = origin
-        .authoring_state(&NOTE_PLAN, &note(), None)
+        .checkpoint(&NOTE_PLAN, &note())
         .expect("authoring state");
 
     let adopter = service();
@@ -291,7 +291,7 @@ fn a_history_created_without_an_incarnation_gets_a_new_one() {
     let origin = seeded();
     let held = version(&origin);
     let whole = origin
-        .authoring_state(&NOTE_PLAN, &note(), None)
+        .checkpoint(&NOTE_PLAN, &note())
         .expect("authoring state");
 
     let created = service()
@@ -313,7 +313,7 @@ fn a_history_created_without_an_incarnation_gets_a_new_one() {
 fn an_empty_incarnation_is_refused() {
     let origin = seeded();
     let whole = origin
-        .authoring_state(&NOTE_PLAN, &note(), None)
+        .checkpoint(&NOTE_PLAN, &note())
         .expect("authoring state");
     let adopter = service();
 

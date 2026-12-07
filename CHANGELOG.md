@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Breaking
+
+- Authoring bootstrap and resync deliver shallow snapshots. Use `CollaborationService::checkpoint`
+  to copy a document’s complete history to another store. A subscription retains operations
+  from its opening frontier for resync. A restored draft can request its earlier base.
+  Concurrent branches can move the snapshot boundary back to their common history.
+
 ## 0.21.0
 
 ### Breaking

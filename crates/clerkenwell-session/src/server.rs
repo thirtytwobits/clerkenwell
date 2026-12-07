@@ -25,6 +25,7 @@ use serde_json::{json, Value};
 
 use clerkenwell_events::{ChangeEvent, ChangeKind, Principal};
 use clerkenwell_schema::AuthoringStatePatch;
+use clerkenwell_store::CollaborationHeld;
 
 use crate::announcements::{Announced, AnnouncementFeed};
 use crate::authoring::{AuthoringHeld, AuthoringStates, Held};
@@ -652,20 +653,27 @@ where
             subscriptions
                 .all()
                 .iter()
-                .map(|(subscription_id, subscription)| (*subscription_id, subscription.clone()))
+                .map(|(id, subscription)| {
+                    (
+                        *id,
+                        subscription.clone(),
+                        subscriptions.resync_frontiers.get(id).cloned(),
+                    )
+                })
                 .collect::<Vec<_>>()
         })
         .await;
-    subscriptions.sort_by_key(|(subscription_id, _)| *subscription_id);
+    subscriptions.sort_by_key(|(subscription_id, _, _)| *subscription_id);
     let principal = principal_of(connection).await;
     let mut events = Vec::new();
-    for (subscription_id, subscription) in subscriptions {
-        let Ok((snapshot, delivered)) = snapshot_for(
+    for (subscription_id, subscription, base) in subscriptions {
+        let Ok(read) = snapshot_for(
             host,
             &principal,
             &subscription.projection,
             &subscription.params,
             None,
+            base.as_deref(),
         )
         .await
         else {
@@ -674,7 +682,7 @@ where
         let reason = reason.to_owned();
         let resynced = connection
             .with_subscriptions(move |subscriptions| {
-                subscriptions.resync(subscription_id, snapshot, delivered, &reason)
+                read.resync(subscriptions, subscription_id, &reason)
             })
             .await;
         events.extend(resynced.map(|(_, event)| event));
@@ -734,16 +742,24 @@ where
             events.extend(
                 connection
                     .with_subscriptions(move |subscriptions| {
-                        subscriptions.deliver_patch(subscription_id, 0, patch, None)
+                        let event = subscriptions.deliver_patch(subscription_id, 0, patch, None)?;
+                        subscriptions.resync_frontiers.remove(&subscription_id);
+                        Some(event)
                     })
                     .await,
             );
             continue;
         }
         let held = subscription.delivered.as_ref().and_then(Held::authoring);
-        let Ok(state) = authoring.state(&document, held, &principal) else {
+        let Ok(state) = authoring.state(
+            &document,
+            held.map(|h| CollaborationHeld::Frontier(&h.frontier)),
+            &principal,
+        ) else {
             continue;
         };
+        let replacement_base =
+            (held.is_none() || state.replaces_held).then(|| state.accepted_frontier_base64.clone());
         let delivered = Held::Authoring(AuthoringHeld::from(&state));
         let Ok(patch) = authoring_patch::<H>(
             &subscription.projection,
@@ -754,7 +770,16 @@ where
         let from_revision = subscription.revision;
         let delivery = connection
             .with_subscriptions(move |subscriptions| {
-                subscriptions.deliver_following(subscription_id, from_revision, patch, delivered)
+                let event = subscriptions.deliver_following(
+                    subscription_id,
+                    from_revision,
+                    patch,
+                    delivered,
+                )?;
+                if let Some(base) = replacement_base {
+                    subscriptions.resync_frontiers.insert(subscription_id, base);
+                }
+                Ok::<_, crate::subscriptions::FollowingDelivery>(event)
             })
             .await;
         events.extend(delivery.ok());
@@ -774,6 +799,31 @@ async fn principal_of<P: Send, D: Send>(connection: &impl ProjectionConnection<P
         .await
 }
 
+struct SubscriptionSnapshot<S, D> {
+    snapshot: NumberedSnapshot<S>,
+    delivered: Option<Held<D>>,
+    /// The oldest base needed to reconcile writes made on this subscription.
+    resync_frontier: Option<String>,
+}
+
+impl<S, D: Serialize> SubscriptionSnapshot<S, D> {
+    fn resync<P>(
+        self,
+        subscriptions: &mut ProjectionSubscriptions<P, Held<D>>,
+        id: u64,
+        reason: &str,
+    ) -> Option<(
+        crate::transport::ProjectionResyncAccepted,
+        ProjectionTransportEvent<S, P>,
+    )> {
+        let event = subscriptions.resync(id, self.snapshot, self.delivered, reason)?;
+        if let Some(frontier) = self.resync_frontier {
+            subscriptions.resync_frontiers.insert(id, frontier);
+        }
+        Some(event)
+    }
+}
+
 /// A subscription's snapshot for a client that holds `held`, served to
 /// `principal`, and what it leaves the client holding.
 async fn snapshot_for<H: ProjectionHost>(
@@ -782,14 +832,32 @@ async fn snapshot_for<H: ProjectionHost>(
     projection: &str,
     params: &Value,
     held: Option<&Held<H::Delivery>>,
-) -> Result<(NumberedSnapshot<H::Snapshot>, Option<Held<H::Delivery>>), H::Failure> {
+    resync_frontier: Option<&str>,
+) -> Result<SubscriptionSnapshot<H::Snapshot, H::Delivery>, H::Failure> {
     let authoring = host.authoring_states();
     if let Some(document) = authoring.and_then(|authoring| authoring.follow(projection, params)) {
         let document = document.map_err(H::Failure::refused)?;
         let state = authoring
             .expect("a followed document is an authoring state's")
-            .state(&document, held.and_then(Held::authoring), principal)
+            .state(
+                &document,
+                resync_frontier
+                    .map(CollaborationHeld::SnapshotFrom)
+                    .or_else(|| {
+                        held.and_then(Held::authoring)
+                            .map(|h| CollaborationHeld::Frontier(&h.frontier))
+                    }),
+                principal,
+            )
             .map_err(H::Failure::refused)?;
+        let starting = if state.replaces_held {
+            None
+        } else {
+            resync_frontier.or_else(|| held.and_then(Held::authoring).map(|h| h.frontier.as_str()))
+        };
+        let base = starting
+            .unwrap_or(&state.accepted_frontier_base64)
+            .to_owned();
         let delivered = Held::Authoring(AuthoringHeld::from(&state));
         // An authoring state takes the operations its store announces, judged
         // by the frontier its client holds, so no modification is numbered.
@@ -797,7 +865,11 @@ async fn snapshot_for<H: ProjectionHost>(
             snapshot: typed::<H, H::Snapshot>(json!({ "projection": projection, "value": state }))?,
             through: 0,
         };
-        return Ok((snapshot, Some(delivered)));
+        return Ok(SubscriptionSnapshot {
+            snapshot,
+            delivered: Some(delivered),
+            resync_frontier: Some(base),
+        });
     }
     let held = match held {
         Some(Held::Host(held)) => Some(held),
@@ -805,7 +877,11 @@ async fn snapshot_for<H: ProjectionHost>(
     };
     let snapshot = host.snapshot(projection, params, held).await?;
     let delivered = host.delivered(&snapshot.snapshot).map(Held::Host);
-    Ok((snapshot, delivered))
+    Ok(SubscriptionSnapshot {
+        snapshot,
+        delivered,
+        resync_frontier: None,
+    })
 }
 
 /// `patch` to `projection`, as the host's type for it.
@@ -868,12 +944,13 @@ where
         }
     });
     let principal = principal_of(connection).await;
-    let (snapshot, delivered) = snapshot_for(
+    let read = snapshot_for(
         host,
         &principal,
         &request.projection,
         &params,
         held.as_ref(),
+        None,
     )
     .await?;
     let presence = host.authoring_states().and_then(|states| {
@@ -886,8 +963,18 @@ where
     let projection = request.projection;
     let (accepted, events) = connection
         .with_subscriptions(move |subscriptions| {
-            let (accepted, events) =
-                subscriptions.accept_subscription(projection, params, held, snapshot, delivered);
+            let (accepted, events) = subscriptions.accept_subscription(
+                projection,
+                params,
+                held,
+                read.snapshot,
+                read.delivered,
+            );
+            if let Some(frontier) = read.resync_frontier {
+                subscriptions
+                    .resync_frontiers
+                    .insert(accepted.subscription_id, frontier);
+            }
             if let Some(presence) = presence {
                 subscriptions
                     .presence
@@ -913,22 +1000,31 @@ where
     C: ProjectionConnection<H::Patch, Held<H::Delivery>>,
 {
     let subscription_id = request.subscription_id;
-    let subscription = connection
-        .with_subscriptions(move |subscriptions| subscriptions.get(subscription_id).cloned())
+    let (subscription, base) = connection
+        .with_subscriptions(move |subscriptions| {
+            Some((
+                subscriptions.get(subscription_id)?.clone(),
+                subscriptions
+                    .resync_frontiers
+                    .get(&subscription_id)
+                    .cloned(),
+            ))
+        })
         .await
         .ok_or_else(|| subscription_not_found::<H>(subscription_id))?;
     let principal = principal_of(connection).await;
-    let (snapshot, delivered) = snapshot_for(
+    let read = snapshot_for(
         host,
         &principal,
         &subscription.projection,
         &subscription.params,
         None,
+        request.authoring_frontier.as_deref().or(base.as_deref()),
     )
     .await?;
     let (accepted, event) = connection
         .with_subscriptions(move |subscriptions| {
-            subscriptions.resync(subscription_id, snapshot, delivered, "clientRequested")
+            read.resync(subscriptions, subscription_id, "clientRequested")
         })
         .await
         .ok_or_else(|| subscription_not_found::<H>(subscription_id))?;

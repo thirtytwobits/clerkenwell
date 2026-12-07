@@ -145,7 +145,7 @@ impl AuthoringStates {
     pub(crate) fn state(
         &self,
         document: &FollowedDocument,
-        held: Option<&AuthoringHeld>,
+        held: Option<CollaborationHeld<'_>>,
         principal: &Principal,
     ) -> Result<AuthoringState, ProjectionRefusal> {
         let service = self.stores.store(&document.store).ok_or_else(|| {
@@ -159,11 +159,7 @@ impl AuthoringStates {
             )
         })?;
         let read = service
-            .authoring_state(
-                document.plan,
-                &document.id,
-                held.map(|held| CollaborationHeld::Frontier(&held.frontier)),
-            )
+            .authoring_state(document.plan, &document.id, held)
             .map_err(ProjectionRefusal::from)?;
         Ok(read.into_authoring_state(service.allocate_peers(principal, &document.id)))
     }

@@ -391,6 +391,7 @@ field clerkenwell_session::transport::ProjectionResyncAccepted::revision: u64
 field clerkenwell_session::transport::ProjectionResyncAccepted::subscription_id: u64
 struct clerkenwell_session::transport::ProjectionResyncRequest
 derive clerkenwell_session::transport::ProjectionResyncRequest: Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize
+field clerkenwell_session::transport::ProjectionResyncRequest::authoring_frontier: Option<String>
 field clerkenwell_session::transport::ProjectionResyncRequest::subscription_id: u64
 struct clerkenwell_session::transport::ProjectionSubscribeAccepted
 derive clerkenwell_session::transport::ProjectionSubscribeAccepted: Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize
