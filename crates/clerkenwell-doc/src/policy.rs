@@ -121,7 +121,7 @@ pub(super) fn judged_field_paths(
             let refused = match conflict {
                 GeneratedCollaborationConflict::Immutable => {
                     held.is_some()
-                        || writer.is_some()
+                        || matches!(writer, Some(GeneratedWriterPolicy::Conflict(_)))
                         || current_values
                             .get(&key)
                             .is_some_and(|accepted| accepted != client_value)

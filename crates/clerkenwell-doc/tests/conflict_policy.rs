@@ -517,3 +517,88 @@ fn a_kind_of_writer_adds_a_keyed_item_only_as_it_may_create_a_document() {
         limited
     );
 }
+
+/// `BOARD` with an agent's change to an archived column's `immutable` title
+/// needing approval.
+fn board_whose_agents_propose_an_archived_title() -> &'static GeneratedCollaborationEntitySpec {
+    use clerkenwell_notebook::GeneratedWriterConflict;
+    let fields: Vec<GeneratedCollaborationFieldSpec> = BOARD
+        .fields
+        .iter()
+        .map(|field| GeneratedCollaborationFieldSpec {
+            writers: if field.path == "archive.*.title" {
+                &[GeneratedWriterConflict {
+                    kind: ActorKind::Agent,
+                    conflict: GeneratedWriterPolicy::Propose,
+                }]
+            } else {
+                field.writers
+            },
+            ..*field
+        })
+        .collect();
+    Box::leak(Box::new(GeneratedCollaborationEntitySpec {
+        fields: fields.leak(),
+        ..*BOARD
+    }))
+}
+
+#[test]
+fn a_kind_that_proposes_an_immutable_field_sets_it_on_a_keyed_item_it_adds_with_approval() {
+    let plan = board_whose_agents_propose_an_archived_title();
+    let base = wire_document(BOARD);
+    let server = seed(plan, &base);
+    let base_frontier = server.accepted_frontier_base64();
+    let seeded = server.export_update_base64().expect("export seed");
+    let assess = |edited: &Value, kind: ActorKind| {
+        let mut replica = hydrate(plan, &seeded);
+        replica.replace_document(edited).expect("edit client");
+        let update = replica
+            .export_incremental_update_base64(&base_frontier)
+            .expect("export edit");
+        server
+            .assess_update(&base_frontier, plan.schema_version, &update, kind)
+            .expect("assess")
+    };
+    let mut column = added_column("Added");
+    column
+        .as_object_mut()
+        .expect("a column")
+        .remove("wip_limit");
+    let added = appended(&base, "/archive", column);
+
+    let by_an_agent = assess(&added, ActorKind::Agent);
+    assert_eq!(by_an_agent.requires_proposal, ["archive[added].title"]);
+    assert!(
+        by_an_agent.conflicts.is_empty(),
+        "{:?}",
+        by_an_agent.conflicts
+    );
+
+    let by_a_person = assess(&added, ActorKind::Human);
+    assert!(
+        by_a_person.requires_proposal.is_empty(),
+        "{:?}",
+        by_a_person.requires_proposal
+    );
+    assert!(
+        by_a_person.conflicts.is_empty(),
+        "{:?}",
+        by_a_person.conflicts
+    );
+
+    let held = base["archive"][0]["column_id"].as_str().expect("a column");
+    let retitled = assess(
+        &with(&base, "/archive/0/title", json!("Retitled")),
+        ActorKind::Agent,
+    );
+    assert_eq!(
+        retitled.requires_proposal,
+        [format!("archive[{held}].title")]
+    );
+    assert_eq!(
+        retitled.conflicts,
+        [format!("archive[{held}].title")],
+        "approval does not let a kind change an immutable field"
+    );
+}
