@@ -10,16 +10,6 @@ field clerkenwell_fs_workspace::collaboration::AcceptedCollaborationDocument::va
 struct clerkenwell_fs_workspace::collaboration::AcceptedRead
 field clerkenwell_fs_workspace::collaboration::AcceptedRead::value: Value
 field clerkenwell_fs_workspace::collaboration::AcceptedRead::version: CollaborationVersion
-struct clerkenwell_fs_workspace::collaboration::CollaborationUpdate
-derive clerkenwell_fs_workspace::collaboration::CollaborationUpdate: Clone, Debug
-field clerkenwell_fs_workspace::collaboration::CollaborationUpdate::base_frontier_base64: String
-field clerkenwell_fs_workspace::collaboration::CollaborationUpdate::exchange_mode: CollaborationExchangeMode
-field clerkenwell_fs_workspace::collaboration::CollaborationUpdate::fence: ImportFence
-field clerkenwell_fs_workspace::collaboration::CollaborationUpdate::intent: Option<String>
-field clerkenwell_fs_workspace::collaboration::CollaborationUpdate::operation_id: String
-field clerkenwell_fs_workspace::collaboration::CollaborationUpdate::peer_nonces: Vec<String>
-field clerkenwell_fs_workspace::collaboration::CollaborationUpdate::schema_version: u32
-field clerkenwell_fs_workspace::collaboration::CollaborationUpdate::update_base64: String
 struct clerkenwell_fs_workspace::collaboration::CollaborativeDocuments { .. }
 derive clerkenwell_fs_workspace::collaboration::CollaborativeDocuments: Clone, Debug
 fn clerkenwell_fs_workspace::collaboration::CollaborativeDocuments::accepted(&self) -> KernelResult<Vec<AcceptedCollaborationDocument>>
@@ -29,7 +19,7 @@ fn clerkenwell_fs_workspace::collaboration::CollaborativeDocuments::bootstrap(&s
 fn clerkenwell_fs_workspace::collaboration::CollaborativeDocuments::bootstrap_from_file(&self, resource_id: &str, seed: &Value, check: impl Fn(&Value) -> KernelResult<()>) -> KernelResult<()>
 fn clerkenwell_fs_workspace::collaboration::CollaborativeDocuments::bootstrap_update(&self, resource_id: &str, schema_version: u32, update_base64: &str, incarnation: Option<&str>, check: impl Fn(&Value) -> KernelResult<()>) -> KernelResult<()>
 fn clerkenwell_fs_workspace::collaboration::CollaborativeDocuments::document(&self, resource_id: &str) -> KernelResult<Option<Value>>
-fn clerkenwell_fs_workspace::collaboration::CollaborativeDocuments::import(&self, resource_id: &str, actor: &Principal, update: CollaborationUpdate, check: impl Fn(&Value) -> KernelResult<()>) -> KernelResult<CollaborationImportResult>
+fn clerkenwell_fs_workspace::collaboration::CollaborativeDocuments::import(&self, resource_id: &str, actor: &Principal, update: impl Into<CollaborationImportUpdate>, check: impl Fn(&Value) -> KernelResult<()>) -> KernelResult<CollaborationImportResult>
 fn clerkenwell_fs_workspace::collaboration::CollaborativeDocuments::new(service: CollaborationService, resource: &'static CollaborativeResource, publications: Option<PublicationJournal>) -> Self
 fn clerkenwell_fs_workspace::collaboration::CollaborativeDocuments::publication_pending(&self, resource_id: &str) -> bool
 fn clerkenwell_fs_workspace::collaboration::CollaborativeDocuments::published(&self, resource_id: &str, version: Option<&CollaborationVersion>) -> KernelResult<()>

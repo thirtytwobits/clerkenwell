@@ -40,7 +40,9 @@ use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use clerkenwell_doc::{CollaborationReplica, CollaborationReplicaError};
 use clerkenwell_events::{ActorKind, ChangeData, ChangeEvent, ChangeFeed, ChangeKind, Principal};
 use clerkenwell_schema::{
-    AuthoringPeerBlock, AuthoringState, CollaborationExchangeMode, GeneratedCollaborationEntitySpec,
+    AuthoringPeerBlock, AuthoringState, CollaborationExchangeMode,
+    CollaborationImportAcknowledgement, CollaborationImportUpdate,
+    GeneratedCollaborationEntitySpec,
 };
 pub use error::{StoreError, StoreErrorKind, StoreResult};
 pub use peers::{PeerBlock, PeerKey, PEER_INDEX_BITS, PEER_KEY_MIN_BYTES};
@@ -373,6 +375,20 @@ pub struct CollaborationImportResult {
     pub oplog_version: String,
     pub state_frontiers: String,
     pub update_bytes: usize,
+}
+
+impl From<CollaborationImportResult> for CollaborationImportAcknowledgement {
+    /// What a generated import mutation's result carries of `imported`.
+    fn from(imported: CollaborationImportResult) -> Self {
+        Self {
+            operation_id: imported.operation_id,
+            duplicate: imported.duplicate,
+            collaboration_schema_version: imported.schema_version,
+            etag: imported.etag,
+            accepted_frontier_base64: imported.accepted_frontier_base64,
+            missing_update_base64: imported.missing_update_base64,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -1521,6 +1537,96 @@ impl CollaborationService {
         self.import_recognising(plan, request, Retried::ByUpdate, validate)
     }
 
+    /// Commits the update a generated import mutation's parameters carry,
+    /// made to `document` by `actor`, as [`import`](Self::import) commits a
+    /// request. An update no request can hold is refused as an import is: one
+    /// whose schema version is out of a version's range, and an incremental
+    /// one without a base frontier.
+    pub fn import_update<E: From<StoreError>>(
+        &self,
+        plan: &'static GeneratedCollaborationEntitySpec,
+        document: CollaborationDocumentId,
+        actor: &Principal,
+        update: impl Into<CollaborationImportUpdate>,
+        validate: impl Fn(&Value) -> Result<(), E>,
+    ) -> Result<CollaborationImportResult, E> {
+        let mut update = update.into();
+        let Ok(schema_version) = u32::try_from(update.collaboration_schema_version) else {
+            let error = unsupported_schema_version(
+                &document,
+                update.collaboration_schema_version,
+                plan.schema_version,
+            );
+            return Err(self.refuse_update(actor, &document, &update, error));
+        };
+        let base_frontier_base64 = match (update.exchange_mode, update.base_frontier_base64.take())
+        {
+            (CollaborationExchangeMode::Bootstrap, _) => String::new(),
+            (CollaborationExchangeMode::Incremental, Some(base)) => base,
+            (CollaborationExchangeMode::Incremental, None) => {
+                let error = StoreError::invalid_request(
+                    "An incremental import names the frontier its update follows.",
+                )
+                .with_data(serde_json::json!({
+                    "code": "invalid_collaboration_update",
+                    "entity": document.entity,
+                    "resource_id": document.resource_id,
+                }));
+                return Err(self.refuse_update(actor, &document, &update, error));
+            }
+        };
+        self.import(
+            plan,
+            CollaborationImportRequest {
+                document,
+                schema_version,
+                operation_id: update.operation_id,
+                exchange_mode: update.exchange_mode,
+                base_frontier_base64,
+                update_base64: update.update_base64,
+                fence: match update.expected_etag {
+                    Some(etag) => ImportFence::Etag(etag),
+                    None => ImportFence::Frontier,
+                },
+                actor: actor.clone(),
+                peer_nonces: update.peer_nonces,
+                intent: update.intent,
+            },
+            validate,
+        )
+    }
+
+    /// `error`, which refuses `update` before a request holds it, audited as
+    /// an import's refusal is. A refusal that cannot be audited fails.
+    fn refuse_update<E: From<StoreError>>(
+        &self,
+        actor: &Principal,
+        document: &CollaborationDocumentId,
+        update: &CollaborationImportUpdate,
+        error: StoreError,
+    ) -> E {
+        let code = error
+            .data
+            .as_ref()
+            .and_then(|data| data["code"].as_str())
+            .unwrap_or("collaboration_import_refused");
+        let audited = self.audit_request(
+            actor,
+            document,
+            CollaborationAuditEvent::Refusal {
+                operation_id: update.operation_id.clone(),
+                code: code.to_owned(),
+                base_frontier_base64: update.base_frontier_base64.clone().unwrap_or_default(),
+                conflict_paths: Vec::new(),
+                update_base64_sha256: sha256_hex(update.update_base64.as_bytes()),
+            },
+        );
+        match audited {
+            Ok(()) => error.into(),
+            Err(unaudited) => unaudited.into(),
+        }
+    }
+
     /// Commits `request` as `import` does, recognising a retry as `retried`
     /// says.
     fn import_recognising<E: From<StoreError>>(
@@ -1771,17 +1877,11 @@ impl CollaborationService {
         validate: impl Fn(&Value) -> Result<(), E>,
     ) -> Result<CollaborationImportResult, ImportFailure<E>> {
         if request.schema_version != plan.schema_version {
-            return Err(StoreError::invalid_request(format!(
-                "Unsupported {} collaboration schema version {}; expected {}.",
-                request.document.entity, request.schema_version, plan.schema_version
-            ))
-            .with_data(serde_json::json!({
-                "code": "unsupported_collaboration_schema_version",
-                "entity": request.document.entity,
-                "resource_id": request.document.resource_id,
-                "actual": request.schema_version,
-                "expected": plan.schema_version,
-            }))
+            return Err(unsupported_schema_version(
+                &request.document,
+                request.schema_version.into(),
+                plan.schema_version,
+            )
             .into());
         }
         if request.document.resource_id.trim().is_empty() {
@@ -3019,6 +3119,26 @@ fn collaboration_etag(accepted_update: &[u8]) -> String {
 
 fn checkpoint_etag(checkpoint_sha256: &str) -> String {
     format!("loro:{checkpoint_sha256}")
+}
+
+/// The refusal of an import of `document` written in the schema version
+/// `actual`, which is not the `expected` one its plan declares.
+fn unsupported_schema_version(
+    document: &CollaborationDocumentId,
+    actual: i64,
+    expected: u32,
+) -> StoreError {
+    StoreError::invalid_request(format!(
+        "Unsupported {} collaboration schema version {actual}; expected {expected}.",
+        document.entity
+    ))
+    .with_data(serde_json::json!({
+        "code": "unsupported_collaboration_schema_version",
+        "entity": document.entity,
+        "resource_id": document.resource_id,
+        "actual": actual,
+        "expected": expected,
+    }))
 }
 
 fn replica_error(

@@ -31,14 +31,13 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 use crate::model::{
-    CollaborationImportFence, NoteCreateParams, NoteDeleteParams, NoteDeleteResult,
-    NoteMutationResult, NoteSummary, NotesListParams, NotesListPatch, NotesListPatchKind,
-    NotesListSnapshot, ProjectionTransportCommandResult, ProjectionTransportMutationResult,
-    ProjectionTransportPatch, ProjectionTransportSnapshot, ReplicaUpdateParams,
-    ReplicaUpdateResult, GENERATED_COLLABORATION_SPECS, GENERATED_COMMAND_SPECS,
-    GENERATED_ENTITY_AUTHORING_SPECS, GENERATED_MUTATION_SPECS, GENERATED_PROJECTION_SPECS,
-    NAMESPACE, NOTES_LIST_PROJECTION, NOTE_CREATE_MUTATION, NOTE_DELETE_COMMAND, NOTE_ENTITY,
-    NOTE_IMPORT_UPDATE_MUTATION,
+    NoteCreateParams, NoteDeleteParams, NoteDeleteResult, NoteMutationResult, NoteSummary,
+    NotesListParams, NotesListPatch, NotesListPatchKind, NotesListSnapshot,
+    ProjectionTransportCommandResult, ProjectionTransportMutationResult, ProjectionTransportPatch,
+    ProjectionTransportSnapshot, ReplicaUpdateParams, ReplicaUpdateResult,
+    GENERATED_COLLABORATION_SPECS, GENERATED_COMMAND_SPECS, GENERATED_ENTITY_AUTHORING_SPECS,
+    GENERATED_MUTATION_SPECS, GENERATED_PROJECTION_SPECS, NAMESPACE, NOTES_LIST_PROJECTION,
+    NOTE_CREATE_MUTATION, NOTE_DELETE_COMMAND, NOTE_ENTITY, NOTE_IMPORT_UPDATE_MUTATION,
 };
 use crate::storage::MemoryStorage;
 use crate::{peer_key, validate, COMMIT_POLICY, NOTE};
@@ -182,57 +181,12 @@ impl NotesServer {
         principal: &Principal,
         params: ReplicaUpdateParams,
     ) -> Result<ReplicaUpdateResult, RpcFailure> {
-        let base_frontier_base64 = match params.exchange_mode {
-            CollaborationExchangeMode::Bootstrap => String::new(),
-            CollaborationExchangeMode::Incremental => {
-                params.base_frontier_base64.ok_or_else(|| {
-                    RpcFailure::new(
-                        ProjectionErrorCode::InvalidParams,
-                        "An incremental update names the frontier it extends.",
-                        None,
-                    )
-                })?
-            }
-        };
-        let schema_version = u32::try_from(params.collaboration_schema_version).map_err(|_| {
-            RpcFailure::new(
-                ProjectionErrorCode::InvalidParams,
-                "The collaboration schema version must fit in a u32.",
-                None,
-            )
-        })?;
-        let fence = match params.fence {
-            CollaborationImportFence::Frontier {} => ImportFence::Frontier,
-            CollaborationImportFence::Etag { expected_etag } => ImportFence::Etag(expected_etag),
-        };
+        let note_id = params.note_id.clone();
         let imported = self
             .service
-            .import(
-                NOTE,
-                CollaborationImportRequest {
-                    document: note(&params.note_id),
-                    schema_version,
-                    operation_id: params.operation_id,
-                    exchange_mode: params.exchange_mode,
-                    base_frontier_base64,
-                    update_base64: params.update_base64,
-                    fence,
-                    actor: principal.clone(),
-                    peer_nonces: params.peer_nonces,
-                    intent: params.intent,
-                },
-                validate,
-            )
+            .import_update(NOTE, note(&note_id), principal, params, validate)
             .map_err(refused)?;
-        Ok(ReplicaUpdateResult {
-            note_id: params.note_id,
-            operation_id: imported.operation_id,
-            duplicate: imported.duplicate,
-            collaboration_schema_version: imported.schema_version.into(),
-            etag: imported.etag,
-            accepted_frontier_base64: imported.accepted_frontier_base64,
-            missing_update_base64: imported.missing_update_base64,
-        })
+        Ok(ReplicaUpdateResult::acknowledging(note_id, imported))
     }
 }
 

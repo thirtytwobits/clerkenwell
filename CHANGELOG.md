@@ -2,8 +2,19 @@
 
 ## Unreleased
 
+### Breaking
+
+- `CollaborativeDocuments::import` in `clerkenwell-fs-workspace` takes a
+  `clerkenwell_schema::CollaborationImportUpdate`, or anything that converts to one, in place of
+  the removed `CollaborationUpdate`.
+
 ### Added
 
+- Generated Rust converts the parameters of an import mutation the generator declares to a
+  `clerkenwell_schema::CollaborationImportUpdate`, and builds the mutation's result from a
+  store's acknowledgement with `acknowledging`. `CollaborationService::import_update` commits the
+  update, so a host hands its store the decoded parameters. The store refuses, and audits, an
+  incremental update without a base frontier and a schema version out of range.
 - Generated Rust and TypeScript carry the definition's descriptions. A `description` documents
   the Rust type, field or union variant its schema generates, and the TypeScript type or member.
   The generator documents every item it writes of its own accord, so a Rust model whose

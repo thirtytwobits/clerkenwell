@@ -96,6 +96,11 @@ The writer sends the `schema_version` it used to produce the update in
 under either fence. A bootstrap uses the frontier fence and can omit the base frontier.
 The result includes the accepted `operation_id`, `duplicate` and `collaboration_schema_version`.
 
+A Rust host hands a generated import’s parameters to `CollaborationService::import_update`, or
+to a workspace’s `CollaborativeDocuments::import`, and builds the mutation’s result from what
+the store returns with the result type’s `acknowledging`. The store refuses, and audits, an
+incremental import without a base frontier and a schema version out of range.
+
 ## Importing JSON Schema
 
 The generator's `schemaImports` lists JSON Schema bundles with `$defs`. Each definition name has

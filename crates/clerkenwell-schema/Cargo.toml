@@ -1,6 +1,6 @@
 [package]
 name = "clerkenwell-schema"
-description = "Plan types that generated Clerkenwell bindings instantiate, and the authoring-state wire types they name"
+description = "Plan types that generated Clerkenwell bindings instantiate, the authoring-state wire types they name, and the import types they convert to and from"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

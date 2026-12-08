@@ -14,6 +14,7 @@
 use crate::definition::Fields;
 use crate::error::{refuse, Result};
 use crate::json::{Json, Object};
+use crate::shorthand::GeneratedImport;
 
 /// The snapshot every authoring-state projection delivers.
 pub const AUTHORING_STATE: &str = "AuthoringState";
@@ -100,9 +101,10 @@ const AUTHORING_STATE_PATCH_SCHEMA: &str = r##"{
 }"##;
 
 /// `document` with every collaborative entity's authoring-state projection
-/// and parameters, and the snapshot and patch they share, declared.
-pub(crate) fn expand(mut document: Object) -> Result<Object> {
-    crate::shorthand::expand(&mut document)?;
+/// and parameters, and the snapshot and patch they share, declared, and the
+/// import mutations the generator declares in it.
+pub(crate) fn expand(mut document: Object) -> Result<(Object, Vec<GeneratedImport>)> {
+    let imports = crate::shorthand::expand(&mut document)?;
     let collaborative: Vec<(String, Object)> = document
         .get("collaboration")
         .and_then(|collaboration| collaboration.get("entities"))
@@ -204,7 +206,7 @@ pub(crate) fn expand(mut document: Object) -> Result<Object> {
     }
     document.insert("$defs", defs.into());
     document.insert("projections", projections.into());
-    Ok(document)
+    Ok((document, imports))
 }
 
 /// An object schema requiring every one of `names` as a string: the
