@@ -262,9 +262,11 @@
     },
     {
       "additionalProperties": false,
+      "description": "Names the Task document an authoring state follows.",
       "name": "TaskAuthoringParams",
       "properties": {
         "task_id": {
+          "description": "The id of the Task.",
           "type": "string"
         }
       },

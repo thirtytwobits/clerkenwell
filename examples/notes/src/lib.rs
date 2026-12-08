@@ -7,6 +7,8 @@
 //! walk-through is a function here; the binary runs them in order and the
 //! tests check each outcome.
 
+// The definition describes all it declares, so the generated bindings are documented throughout.
+#[deny(missing_docs)]
 pub mod model;
 pub mod server;
 pub mod storage;

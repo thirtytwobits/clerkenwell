@@ -294,14 +294,18 @@ pub fn render_model_module(definition: &Definition, project: &Project) -> Result
         .into_iter()
         .filter(|property_enum| !SHARED.contains(&property_enum.def.as_str()))
     {
-        lines.push(with_constraints(
-            definition,
-            render_enum(
-                &property_enum.name,
-                &property_enum.values,
-                object_at(&property_enum.schema, "enumDescriptions"),
-            ),
-            &property_enum.schema,
+        lines.push(format!(
+            "{}{}",
+            documentation("", &property_enum.schema),
+            with_constraints(
+                definition,
+                render_enum(
+                    &property_enum.name,
+                    &property_enum.values,
+                    object_at(&property_enum.schema, "enumDescriptions"),
+                ),
+                &property_enum.schema,
+            )
         ));
         lines.push(String::new());
     }
@@ -321,7 +325,11 @@ pub fn render_model_module(definition: &Definition, project: &Project) -> Result
         .map(|mutation| mutation.name)
         .collect();
     let command_names: Vec<&str> = definition.commands().map(|command| command.name).collect();
-    lines.push(string_constant("NAMESPACE", definition.namespace()));
+    lines.push(string_constant(
+        "The definition's namespace.",
+        "NAMESPACE",
+        definition.namespace(),
+    ));
     lines.push(String::new());
     lines.extend(name_constants("ENTITY", &entity_names));
     lines.push(String::new());
@@ -339,15 +347,24 @@ pub fn render_model_module(definition: &Definition, project: &Project) -> Result
     lines.push(String::new());
     lines.push(name_enum("CommandName", "COMMAND", &command_names));
     lines.push(String::new());
-    lines.push(string_slice_constant("ENTITY_NAMES", &entity_names));
-    lines.push(string_slice_constant("PROJECTION_NAMES", &projection_names));
-    lines.push(string_slice_constant("MUTATION_NAMES", &mutation_names));
-    lines.push(string_slice_constant("COMMAND_NAMES", &command_names));
+    for (kind, names) in [
+        ("ENTITY", &entity_names),
+        ("PROJECTION", &projection_names),
+        ("MUTATION", &mutation_names),
+        ("COMMAND", &command_names),
+    ] {
+        lines.push(format!(
+            "/// The name of every {}, in the definition's order.\n{}",
+            kind.to_lowercase(),
+            string_slice_constant(&format!("{kind}_NAMES"), names)
+        ));
+    }
     lines.push(String::new());
     let projections: Vec<_> = definition.projections().collect();
     lines.push(transport_enum(
         "ProjectionTransportSnapshot",
         "projection",
+        "snapshot",
         true,
         &projections
             .iter()
@@ -363,6 +380,7 @@ pub fn render_model_module(definition: &Definition, project: &Project) -> Result
     lines.push(transport_enum(
         "ProjectionTransportPatch",
         "projection",
+        "patch",
         false,
         &projections
             .iter()
@@ -373,6 +391,7 @@ pub fn render_model_module(definition: &Definition, project: &Project) -> Result
     lines.push(transport_enum(
         "ProjectionTransportMutationResult",
         "mutation",
+        "result",
         true,
         &definition
             .mutations()
@@ -383,6 +402,7 @@ pub fn render_model_module(definition: &Definition, project: &Project) -> Result
     lines.push(transport_enum(
         "ProjectionTransportCommandResult",
         "command",
+        "result",
         true,
         &definition
             .commands()
@@ -424,15 +444,18 @@ pub fn render_model_module(definition: &Definition, project: &Project) -> Result
     Ok(format!("{}\n{body}", header.join("\n")))
 }
 
-/// The transport enum `enum_name`, tagged by `tag`, with a variant per entry;
-/// a `transport_value` enum implements `GeneratedTransportValue`.
+/// The transport enum `enum_name`, tagged by `tag`, with a variant per entry
+/// holding the entry's `payload`; a `transport_value` enum implements
+/// `GeneratedTransportValue`.
 fn transport_enum(
     enum_name: &str,
     tag: &str,
+    payload: &str,
     transport_value: bool,
     entries: &[(&str, String)],
 ) -> String {
     let mut lines = vec![
+        format!("/// A {tag}'s {payload}, tagged with the {tag}'s name."),
         "#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]".to_owned(),
         format!(
             "#[serde(tag = {}, content = \"value\", deny_unknown_fields)]",
@@ -448,6 +471,7 @@ fn transport_enum(
         lines[last] = format!("pub enum {enum_name} {{}}");
     }
     for (name, type_name) in entries {
+        lines.push(format!("    /// The {payload} of `{name}`."));
         lines.push(rename_attribute("    ", name));
         lines.push(layout::wrap_last_argument(
             &format!("    {}(", pascal_identifier(name)),
@@ -468,6 +492,7 @@ fn transport_enum(
             [
                 "",
                 &format!("impl {enum_name} {{"),
+                &format!("    /// The {tag} the {payload} answers."),
                 &format!("    pub const fn {method}(&self) -> {name_enum} {{"),
                 if entries.is_empty() {
                     "        match *self {}"
@@ -561,14 +586,23 @@ fn schema_constants(definition: &Definition) -> Vec<String> {
         .chain(mutations)
         .chain(commands)
         .map(|(name, kind, role, reference)| {
-            layout::item(
-                &format!(
-                    "pub const {}: &str =",
-                    schema_constant_identifier(name, kind, role)
-                ),
-                &Expr::atom(raw_rust_string(
-                    &schema_document(definition, reference).stringify(),
-                )),
+            let role_name = if role == "PARAMS" {
+                "parameters".to_owned()
+            } else {
+                role.to_lowercase()
+            };
+            format!(
+                "/// The JSON Schema of the `{name}` {}'s {role_name}.\n{}",
+                kind.to_lowercase(),
+                layout::item(
+                    &format!(
+                        "pub const {}: &str =",
+                        schema_constant_identifier(name, kind, role)
+                    ),
+                    &Expr::atom(raw_rust_string(
+                        &schema_document(definition, reference).stringify(),
+                    )),
+                )
             )
         })
         .collect()
@@ -602,6 +636,11 @@ fn spec(name: &str, fields: Vec<(&str, Expr)>) -> Expr {
             .map(|(field, value)| (field.to_owned(), value))
             .collect(),
     )
+}
+
+/// `head` and its value as an item under `documentation`.
+fn documented(documentation: &str, head: &str, value: &Expr) -> String {
+    format!("/// {documentation}\n{}", layout::item(head, value))
 }
 
 fn registry_metadata(definition: &Definition) -> String {
@@ -705,22 +744,26 @@ fn registry_metadata(definition: &Definition) -> String {
         lines.push(String::new());
     }
     lines.extend([
-        layout::item(
+        documented(
+            "Every projection the definition declares.",
             "pub static GENERATED_PROJECTION_SPECS: &[GeneratedProjectionSpec] =",
             &Expr::slice(projections),
         ),
         String::new(),
-        layout::item(
+        documented(
+            "Every mutation the definition declares.",
             "pub static GENERATED_MUTATION_SPECS: &[GeneratedMutationSpec] =",
             &Expr::slice(mutations),
         ),
         String::new(),
-        layout::item(
+        documented(
+            "Every command the definition declares.",
             "pub static GENERATED_COMMAND_SPECS: &[GeneratedCommandSpec] =",
             &Expr::slice(commands),
         ),
         String::new(),
-        layout::item(
+        documented(
+            "How each entity is authored, and the mutations that touch it.",
             "pub static GENERATED_ENTITY_AUTHORING_SPECS: &[GeneratedEntityAuthoringSpec] =",
             &Expr::slice(entities),
         ),
@@ -805,7 +848,7 @@ fn collaboration_metadata(definition: &Definition) -> String {
     let collaboration = definition.collaboration();
     let mut lines = Vec::new();
     lines.push(format!(
-        "pub const COLLABORATION_DEFINITION_VERSION: u32 = {};",
+        "/// The version of the definition's collaboration section.\npub const COLLABORATION_DEFINITION_VERSION: u32 = {};",
         number_to_string(collaboration.version())
     ));
     lines.push(String::new());
@@ -906,7 +949,8 @@ fn collaboration_metadata(definition: &Definition) -> String {
                 )
             })
             .collect();
-        lines.push(layout::item(
+        lines.push(documented(
+            &format!("The collaborative fields of `{}`.", entity.name),
             &format!("pub static {field_constant}: &[GeneratedCollaborationFieldSpec] ="),
             &Expr::slice(fields),
         ));
@@ -944,7 +988,8 @@ fn collaboration_metadata(definition: &Definition) -> String {
                 ("fields", Expr::atom(field_constant)),
             ],
         );
-        lines.push(layout::item(
+        lines.push(documented(
+            &format!("The document layout of `{}`.", entity.name),
             &format!(
                 "pub static {}_COLLABORATION_SPEC: GeneratedCollaborationEntitySpec =",
                 constant_name(entity.name)
@@ -958,13 +1003,15 @@ fn collaboration_metadata(definition: &Definition) -> String {
         .into_iter()
         .map(|name| Expr::atom(format!("{}_COLLABORATION_SPEC", constant_name(name))))
         .collect();
-    lines.push(layout::item(
+    lines.push(documented(
+        "The document layout of every collaborative entity.",
         "pub static GENERATED_COLLABORATION_SPECS: &[GeneratedCollaborationEntitySpec] =",
         &Expr::slice(specs),
     ));
     lines.extend(
         [
             "",
+            "/// The document layout of the collaborative entity named `entity`.",
             "pub fn generated_collaboration_spec(",
             "    entity: &str,",
             ") -> Option<&'static GeneratedCollaborationEntitySpec> {",
@@ -1003,8 +1050,22 @@ fn render_enum(name: &str, values: &[String], descriptions: Option<&Object>) -> 
     )
 }
 
-/// One `$defs` entry as a serde type or a transparent alias.
+/// One `$defs` entry as a serde type or a transparent alias, documented with
+/// the entry's description.
 fn render_definition(
+    definition: &Definition,
+    definition_name: &str,
+    schema: &Object,
+) -> Result<String> {
+    Ok(format!(
+        "{}{}",
+        documentation("", schema),
+        render_declaration(definition, definition_name, schema)?
+    ))
+}
+
+/// The type or alias one `$defs` entry declares.
+fn render_declaration(
     definition: &Definition,
     definition_name: &str,
     schema: &Object,
@@ -1092,7 +1153,7 @@ fn render_definition(
             ),
         );
         return Ok(format!(
-            "{}\n\npub enum {record_constraints} {{}}\n\nimpl RecordConstraints for {record_constraints} {{\n{value_constraints}\n}}",
+            "{}\n\n/// The constraints of a value of [`{type_name}`].\npub enum {record_constraints} {{}}\n\nimpl RecordConstraints for {record_constraints} {{\n{value_constraints}\n}}",
             type_alias(
                 &type_name,
                 &format!("RecordMembers<{record_constraints}, {value}>")
@@ -1157,7 +1218,7 @@ fn render_object(
             true,
         )?;
         fields.push(format!(
-            "    #[serde(flatten)]\n{}",
+            "    /// The members a value holds beside the ones `{type_name}` declares.\n    #[serde(flatten)]\n{}",
             layout::declaration(
                 "    ",
                 &format!("pub {OTHER_MEMBERS_FIELD}:"),
@@ -1361,6 +1422,12 @@ fn type_alias(name: &str, target: &str) -> String {
     }
 }
 
+/// Documentation for a variant the definition has no description for. The
+/// schema `schemars` derives carries only the definition's descriptions.
+fn own_variant(text: &str) -> String {
+    format!("    /// {text}\n    #[schemars(description = \"\")]\n")
+}
+
 fn primitive_union(definition_name: &str, members: &[&str]) -> Result<String> {
     let mut variants = Vec::new();
     for member in members {
@@ -1371,7 +1438,7 @@ fn primitive_union(definition_name: &str, members: &[&str]) -> Result<String> {
             "number" => "f64",
             "null" => {
                 // An untagged unit variant is written and read as `null`.
-                variants.push("    Null,".to_owned());
+                variants.push(format!("{}    Null,", own_variant("`null`.")));
                 continue;
             }
             other => {
@@ -1381,7 +1448,12 @@ fn primitive_union(definition_name: &str, members: &[&str]) -> Result<String> {
                 ))
             }
         };
-        variants.push(format!("    {}({rust_type}),", pascal_identifier(member)));
+        let article = if *member == "integer" { "An" } else { "A" };
+        variants.push(format!(
+            "{}    {}({rust_type}),",
+            own_variant(&format!("{article} {member}.")),
+            pascal_identifier(member)
+        ));
     }
     Ok([
         "#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema, PartialEq)]"
@@ -1417,21 +1489,22 @@ fn tagged_union(definition: &Definition, definition_name: &str, schema: &Object)
         };
         if object_at(variant, "additionalProperties").is_some() {
             let struct_name = variant_enum_owner(definition_name, tag);
-            structs.push(render_object(
-                owner,
-                &struct_name,
-                variant,
-                &[discriminator],
-            )?);
+            structs.push(format!(
+                "{}{}",
+                documentation("", variant),
+                render_object(owner, &struct_name, variant, &[discriminator])?
+            ));
             rendered.push(format!(
-                "{}\n    {}({struct_name}),",
+                "{}{}\n    {}({struct_name}),",
+                documentation("    ", variant),
                 rename_attribute("    ", tag),
                 pascal_identifier(tag)
             ));
             continue;
         }
         rendered.push(format!(
-            "{}\n    {} {{{}}},",
+            "{}{}\n    {} {{{}}},",
+            documentation("    ", variant),
             rename_attribute("    ", tag),
             pascal_identifier(tag),
             struct_variant_body(owner, definition_name, tag, variant)?
@@ -1494,8 +1567,8 @@ fn struct_variant_body(
     let fields = fields.join("\n");
     let inline_body = inline_fields.join(", ");
     // rustfmt inlines a struct variant whose body fits
-    // `struct_variant_width` (35) and carries no attributes.
-    let inline = !fields.contains("#[") && utf16_len(&inline_body) <= 35;
+    // `struct_variant_width` (35) and carries no attributes or documentation.
+    let inline = !fields.contains("#[") && !fields.contains("///") && utf16_len(&inline_body) <= 35;
     Ok(if fields.is_empty() {
         String::new()
     } else if inline {
@@ -1526,7 +1599,11 @@ fn externally_tagged_union(
             .as_object()
             .expect("validation requires object variants");
         let variant_name = pascal_identifier(tag);
-        let rename = rename_attribute("    ", tag);
+        let rename = format!(
+            "{}{}",
+            documentation("    ", variant),
+            rename_attribute("    ", tag)
+        );
         let struct_name = variant_enum_owner(definition_name, tag);
         let owner = TypeOwner {
             definition,
@@ -1536,7 +1613,11 @@ fn externally_tagged_union(
         let inline_object =
             has_type(variant, "object") && object_at(variant, "properties").is_some();
         if inline_object && other_members_schema(variant).is_some() {
-            structs.push(render_object(owner, &struct_name, variant, &[])?);
+            structs.push(format!(
+                "{}{}",
+                documentation("", variant),
+                render_object(owner, &struct_name, variant, &[])?
+            ));
             rendered.push(format!("{rename}\n    {variant_name}({struct_name}),"));
         } else if inline_object {
             struct_variants = true;
@@ -1606,7 +1687,8 @@ struct TypeOwner<'a> {
     enum_owner: &'a str,
 }
 
-/// One field, with serde attributes for a renamed or optional wire property.
+/// One field, documented with its property's description, with serde
+/// attributes for a renamed or optional wire property.
 fn render_field(
     owner: TypeOwner,
     property_name: &str,
@@ -1646,7 +1728,8 @@ fn render_field(
         .map(|attribute| format!("{attribute}\n"))
         .collect();
     Ok(format!(
-        "{prefix}{}",
+        "{}{prefix}{}",
+        documentation(indent, property_schema),
         layout::declaration(indent, &format!("{visibility}{rust_name}:"), &field_type)
     ))
 }
@@ -1683,6 +1766,15 @@ fn field_type(
     } else {
         format!("Option<{base}>")
     })
+}
+
+/// The documentation of the item `schema` generates: its `description`.
+fn documentation(indent: &str, schema: &Object) -> String {
+    schema
+        .get("description")
+        .and_then(Json::as_str)
+        .map(|description| doc_comment(indent, description))
+        .unwrap_or_default()
 }
 
 /// `/// text` lines for documentation, each line of `text` a line of its own.
@@ -1880,19 +1972,20 @@ fn string_slice_constant(name: &str, values: &[&str]) -> String {
     layout::item(&format!("pub const {name}: &[&str] ="), &literals(values))
 }
 
-/// `pub const NAME: &str = "value";`, broken after `=` when too wide, and
-/// after `NAME:` when even the head is.
-fn string_constant(name: &str, value: &str) -> String {
+/// `pub const NAME: &str = "value";` under its documentation, broken after
+/// `=` when too wide, and after `NAME:` when even the head is.
+fn string_constant(documentation: &str, name: &str, value: &str) -> String {
+    let documentation = doc_comment("", documentation);
     let head = format!("pub const {name}: &str =");
     let literal = rust_string(value);
     let inline = format!("{head} {literal};");
     if utf16_len(&inline) <= 100 {
-        return inline;
+        return format!("{documentation}{inline}");
     }
     if layout::fits(&head) {
-        return format!("{head}\n    {literal};");
+        return format!("{documentation}{head}\n    {literal};");
     }
-    format!("pub const {name}:\n    &str = {literal};")
+    format!("{documentation}pub const {name}:\n    &str = {literal};")
 }
 
 /// One constant per public name, so dispatch code depends on the definition
@@ -1900,22 +1993,37 @@ fn string_constant(name: &str, value: &str) -> String {
 fn name_constants(suffix: &str, values: &[&str]) -> Vec<String> {
     values
         .iter()
-        .map(|value| string_constant(&name_constant_identifier(value, suffix), value))
+        .map(|value| {
+            string_constant(
+                &format!("The name of the `{value}` {}.", suffix.to_lowercase()),
+                &name_constant_identifier(value, suffix),
+                value,
+            )
+        })
         .collect()
 }
 
-/// An exhaustively matchable enum over public names, with `as_str` and `parse`.
+/// An exhaustively matchable enum over public names, with `as_str` and
+/// `parse`, each documented.
 fn name_enum(enum_name: &str, suffix: &str, values: &[&str]) -> String {
+    let kind = suffix.to_lowercase();
+    let article = if kind == "entity" { "An" } else { "A" };
+    let documentation = format!("/// {article} {kind} the definition declares.");
+    let as_str = format!("    /// The {kind}'s name.");
+    let parse = format!("    /// The {kind} `value` names, when it names one.");
     if values.is_empty() {
         return [
+            documentation,
             "#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]".to_owned(),
             format!("pub enum {enum_name} {{}}"),
             String::new(),
             format!("impl {enum_name} {{"),
+            as_str,
             "    pub const fn as_str(self) -> &'static str {".to_owned(),
             "        match self {}".to_owned(),
             "    }".to_owned(),
             String::new(),
+            parse,
             "    pub fn parse(_value: &str) -> Option<Self> {".to_owned(),
             "        None".to_owned(),
             "    }".to_owned(),
@@ -1925,7 +2033,12 @@ fn name_enum(enum_name: &str, suffix: &str, values: &[&str]) -> String {
     }
     let variants: Vec<String> = values
         .iter()
-        .map(|value| format!("    {},", pascal_identifier(value)))
+        .map(|value| {
+            format!(
+                "    /// The `{value}` {kind}.\n    {},",
+                pascal_identifier(value)
+            )
+        })
         .collect();
     let as_str_arms: Vec<String> = values
         .iter()
@@ -1948,6 +2061,7 @@ fn name_enum(enum_name: &str, suffix: &str, values: &[&str]) -> String {
         })
         .collect();
     [
+        documentation,
         "#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]".to_owned(),
         format!("pub enum {enum_name} {{"),
         variants.join("\n"),
@@ -1955,12 +2069,14 @@ fn name_enum(enum_name: &str, suffix: &str, values: &[&str]) -> String {
         String::new(),
         "#[rustfmt::skip]".to_owned(),
         format!("impl {enum_name} {{"),
+        as_str,
         "    pub const fn as_str(self) -> &'static str {".to_owned(),
         "        match self {".to_owned(),
         as_str_arms.join("\n"),
         "        }".to_owned(),
         "    }".to_owned(),
         String::new(),
+        parse,
         "    pub fn parse(value: &str) -> Option<Self> {".to_owned(),
         "        match value {".to_owned(),
         parse_arms.join("\n"),

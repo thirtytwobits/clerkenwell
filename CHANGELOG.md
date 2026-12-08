@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Added
+
+- Generated Rust and TypeScript carry the definition's descriptions. A `description` documents
+  the Rust type, field or union variant its schema generates, and the TypeScript type or member.
+  The generator documents every item it writes of its own accord, so a Rust model whose
+  definition describes every type, property, union variant and enum value compiles with
+  `missing_docs` denied.
+- The schemas the generator declares for authoring-state parameters and generated import
+  mutations describe themselves and their members.
+
 ### Fixed
 
 - An edit that adds an item to a keyed sequence sets the item's `immutable` fields, as creating a

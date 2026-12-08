@@ -604,3 +604,19 @@ fn a_described_enum_carries_its_descriptions_to_the_derived_schema() {
         "{described}"
     );
 }
+
+/// A scalar union's variants are the generator's own declarations, and the
+/// schema `schemars` derives describes only what the definition describes.
+#[test]
+fn a_scalar_union_schema_describes_only_what_the_definition_describes() {
+    let schema = serde_json::to_value(schemars::schema_for!(model::Quantity)).expect("a schema");
+    assert_eq!(
+        schema["description"],
+        "A count or a measure, never negative."
+    );
+    let members = schema["anyOf"].as_array().expect("the union's members");
+    assert_eq!(members.len(), 2, "{schema}");
+    for member in members {
+        assert!(member.get("description").is_none(), "{member}");
+    }
+}

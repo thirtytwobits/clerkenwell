@@ -197,13 +197,16 @@
       "type": "string"
     },
     {
+      "description": "What an import is judged against when it commits.",
       "discriminator": "kind",
       "name": "CollaborationImportFence",
       "oneOf": {
         "etag": {
           "additionalProperties": false,
+          "description": "The accepted document must still be the one read at the expected etag.",
           "properties": {
             "expected_etag": {
+              "description": "The etag the writer read the document at.",
               "minLength": 1,
               "type": "string"
             }
@@ -215,6 +218,7 @@
         },
         "frontier": {
           "additionalProperties": false,
+          "description": "Operations after the base frontier merge under each field's conflict policy.",
           "properties": {},
           "type": "object"
         }
@@ -223,9 +227,11 @@
     },
     {
       "additionalProperties": false,
+      "description": "Names the Note document an authoring state follows.",
       "name": "NoteAuthoringParams",
       "properties": {
         "note_id": {
+          "description": "The id of the Note.",
           "type": "string"
         }
       },
@@ -236,9 +242,11 @@
     },
     {
       "additionalProperties": false,
+      "description": "A note to create.",
       "name": "NoteCreateParams",
       "properties": {
         "title": {
+          "description": "The new note's title.",
           "minLength": 1,
           "type": "string"
         }
@@ -250,9 +258,11 @@
     },
     {
       "additionalProperties": false,
+      "description": "A note to delete.",
       "name": "NoteDeleteParams",
       "properties": {
         "note_id": {
+          "description": "The id of the note to delete.",
           "type": "string"
         }
       },
@@ -263,9 +273,11 @@
     },
     {
       "additionalProperties": false,
+      "description": "What a delete found.",
       "name": "NoteDeleteResult",
       "properties": {
         "deleted": {
+          "description": "Whether the note existed.",
           "type": "boolean"
         }
       },
@@ -276,21 +288,27 @@
     },
     {
       "additionalProperties": false,
+      "description": "A note: a title, a body and a status.",
       "name": "NoteDocument",
       "properties": {
         "body": {
+          "description": "The note's text. Concurrent edits merge.",
           "type": "string"
         },
         "etag": {
+          "description": "The etag of the accepted state the note was read at.",
           "type": "string"
         },
         "note_id": {
+          "description": "The note's id.",
           "type": "string"
         },
         "status": {
-          "$ref": "#/$defs/NoteDocumentStatus"
+          "$ref": "#/$defs/NoteDocumentStatus",
+          "description": "Where the note stands. Concurrent changes are resolved explicitly, and an agent may not change it."
         },
         "title": {
+          "description": "The note's title. A later write replaces an earlier one.",
           "minLength": 1,
           "type": "string"
         }
@@ -305,22 +323,31 @@
       "type": "object"
     },
     {
+      "description": "Where a note stands on its way to publication.",
       "enum": [
         "draft",
         "review",
         "published"
       ],
+      "enumDescriptions": {
+        "draft": "The note is being written.",
+        "published": "The note is published.",
+        "review": "The note is waiting for review."
+      },
       "name": "NoteDocumentStatus",
       "type": "string"
     },
     {
       "additionalProperties": false,
+      "description": "The note a mutation wrote.",
       "name": "NoteMutationResult",
       "properties": {
         "etag": {
+          "description": "The etag of the note's accepted state.",
           "type": "string"
         },
         "note_id": {
+          "description": "The note's id.",
           "type": "string"
         }
       },
@@ -332,21 +359,28 @@
     },
     {
       "additionalProperties": false,
+      "description": "The notes list takes no parameters.",
       "name": "NotesListParams",
       "properties": {},
       "type": "object"
     },
     {
       "additionalProperties": false,
+      "description": "A change to the notes list.",
       "name": "NotesListPatch",
       "properties": {
         "kind": {
+          "description": "How the patch changes the list.",
           "enum": [
             "reset"
           ],
+          "enumDescriptions": {
+            "reset": "The patch replaces the whole list."
+          },
           "type": "string"
         },
         "notes": {
+          "description": "A summary of each note after the change.",
           "items": {
             "$ref": "#/$defs/NoteSummary"
           },
@@ -361,9 +395,11 @@
     },
     {
       "additionalProperties": false,
+      "description": "Every note the store holds.",
       "name": "NotesListSnapshot",
       "properties": {
         "notes": {
+          "description": "A summary of each note.",
           "items": {
             "$ref": "#/$defs/NoteSummary"
           },
@@ -377,15 +413,19 @@
     },
     {
       "additionalProperties": false,
+      "description": "A note as the notes list shows it.",
       "name": "NoteSummary",
       "properties": {
         "note_id": {
+          "description": "The note's id.",
           "type": "string"
         },
         "status": {
-          "$ref": "#/$defs/NoteDocumentStatus"
+          "$ref": "#/$defs/NoteDocumentStatus",
+          "description": "Where the note stands."
         },
         "title": {
+          "description": "The note's title.",
           "type": "string"
         }
       },
@@ -398,31 +438,37 @@
     },
     {
       "additionalProperties": false,
+      "description": "An import of the operations a replica wrote.",
       "name": "ReplicaUpdateParams",
       "properties": {
         "base_frontier_base64": {
-          "description": "Required for incremental imports under either fence.",
+          "description": "The frontier the update's operations follow. Required for incremental imports under either fence.",
           "type": "string"
         },
         "collaboration_schema_version": {
+          "description": "The layout version the update's operations are written in.",
           "maximum": 4294967295,
           "minimum": 1,
           "type": "integer"
         },
         "exchange_mode": {
-          "$ref": "#/$defs/CollaborationExchangeMode"
+          "$ref": "#/$defs/CollaborationExchangeMode",
+          "description": "Whether the import creates the document or edits it."
         },
         "fence": {
-          "$ref": "#/$defs/CollaborationImportFence"
+          "$ref": "#/$defs/CollaborationImportFence",
+          "description": "What the import is judged against when it commits."
         },
         "intent": {
           "description": "Why the writer made the change.",
           "type": "string"
         },
         "note_id": {
+          "description": "The id of the Note.",
           "type": "string"
         },
         "operation_id": {
+          "description": "The id the writer gives the import.",
           "minLength": 1,
           "type": "string"
         },
@@ -434,6 +480,7 @@
           "type": "array"
         },
         "update_base64": {
+          "description": "The operations to import.",
           "minLength": 1,
           "type": "string"
         }
@@ -451,29 +498,37 @@
     },
     {
       "additionalProperties": false,
+      "description": "What an import left accepted.",
       "name": "ReplicaUpdateResult",
       "properties": {
         "accepted_frontier_base64": {
+          "description": "The frontier of the accepted state.",
           "type": "string"
         },
         "collaboration_schema_version": {
+          "description": "The layout version the accepted document's operations are written in.",
           "maximum": 4294967295,
           "minimum": 1,
           "type": "integer"
         },
         "duplicate": {
+          "description": "Whether the store had already accepted the import.",
           "type": "boolean"
         },
         "etag": {
+          "description": "The accepted state's etag.",
           "type": "string"
         },
         "missing_update_base64": {
+          "description": "The accepted operations the writer lacks: those beyond its base frontier and the update it sent.",
           "type": "string"
         },
         "note_id": {
+          "description": "The id of the Note.",
           "type": "string"
         },
         "operation_id": {
+          "description": "The id of the import.",
           "minLength": 1,
           "type": "string"
         }

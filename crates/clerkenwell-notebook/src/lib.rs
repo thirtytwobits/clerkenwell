@@ -193,24 +193,35 @@ pub enum SyncHealthPatchKind {
 pub struct MimeValue {
     #[serde(rename = "$mime")]
     pub mime: String,
+    /// The envelope's `$mime` says how to read the value, and `application/json` admits any JSON.
     pub value: JsonValue,
 }
 
+/// A replica's own error report, forwarded verbatim for diagnosis.
 pub type RawPayload = JsonValue;
 
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema, PartialEq)]
 #[serde(untagged)]
 #[schemars(transform = SchemaConstraint::new("", "default", SchemaConstraintValue::Integer(0)))]
 pub enum SortKey {
+    /// A string.
+    #[schemars(description = "")]
     String(String),
+    /// An integer.
+    #[schemars(description = "")]
     Integer(i64),
 }
 
+/// A count or a measure, never negative.
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema, PartialEq)]
 #[serde(untagged)]
 #[schemars(transform = SchemaConstraint::new("", "minimum", SchemaConstraintValue::Integer(0)))]
 pub enum Quantity {
+    /// An integer.
+    #[schemars(description = "")]
     Integer(i64),
+    /// A number.
+    #[schemars(description = "")]
     Number(f64),
 }
 
@@ -253,8 +264,10 @@ pub struct AttachmentPreview {
     pub page_count: Option<i64>,
 }
 
+/// Free-form string properties.
 pub type NoteProperties = RecordMembers<NotePropertiesConstraints, String>;
 
+/// The constraints of a value of [`NoteProperties`].
 pub enum NotePropertiesConstraints {}
 
 impl RecordConstraints for NotePropertiesConstraints {
@@ -267,18 +280,21 @@ impl RecordConstraints for NotePropertiesConstraints {
 
 pub type NoteExtras = RecordMembers<NoteExtrasConstraints, JsonValue>;
 
+/// The constraints of a value of [`NoteExtras`].
 pub enum NoteExtrasConstraints {}
 
 impl RecordConstraints for NoteExtrasConstraints {
     const VALUE_CONSTRAINTS: &'static [SchemaConstraint] = &[];
 }
 
+/// A theme and accent, and any other appearance settings, each a non-empty string.
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema, PartialEq)]
 pub struct NoteAppearance {
     pub theme: NoteAppearanceTheme,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(transform = SchemaConstraint::new("", "minLength", SchemaConstraintValue::Integer(1)))]
     pub accent: Option<String>,
+    /// The members a value holds beside the ones `NoteAppearance` declares.
     #[serde(flatten)]
     pub other_members: OtherMembers<NoteAppearance, String>,
 }
@@ -551,6 +567,7 @@ pub enum TaskState {
         reviewer: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         checks: Option<Vec<TaskStateDoneChecks>>,
+        /// Whatever the reviewer attached; the task only records that it exists.
         #[serde(default)]
         #[serde(deserialize_with = "clerkenwell_schema::present")]
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -564,6 +581,7 @@ pub enum TaskState {
 #[serde(deny_unknown_fields)]
 pub struct TaskRecord {
     pub task_id: String,
+    /// Shown on the card.
     #[schemars(transform = SchemaConstraint::new("", "minLength", SchemaConstraintValue::Integer(1)))]
     pub title: String,
     pub revision: String,
@@ -588,6 +606,7 @@ pub struct TaskRecord {
     pub blocked: bool,
     #[schemars(transform = SchemaConstraint::new("", "default", SchemaConstraintValue::Json("[]")))]
     pub labels: Vec<TaskRecordLabels>,
+    /// Integrations annotate tasks with their own keys.
     #[serde(default)]
     #[serde(deserialize_with = "clerkenwell_schema::present")]
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -780,6 +799,7 @@ pub struct SyncHealthRecord {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_error: Option<RawPayload>,
     pub phase: SyncPhase,
+    /// When the last attempt began; null before the first.
     #[schemars(transform = SchemaConstraint::new("", "minimum", SchemaConstraintValue::Integer(0)))]
     pub last_attempt_ms: Option<i64>,
     #[serde(default)]
@@ -817,6 +837,7 @@ pub enum SyncPhase {
 
 pub type SyncNote = Option<String>;
 
+/// Why the last exchange failed.
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub enum SyncFailure {
@@ -840,6 +861,7 @@ pub enum SyncFailure {
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema, PartialEq)]
 pub struct SyncFailureConflict {
     pub peer: String,
+    /// The members a value holds beside the ones `SyncFailureConflict` declares.
     #[serde(flatten)]
     pub other_members: OtherMembers<SyncFailureConflict, JsonValue>,
 }
@@ -874,6 +896,7 @@ pub enum SyncCursor {
 
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema, PartialEq)]
 pub struct SyncCursorStart {
+    /// The members a value holds beside the ones `SyncCursorStart` declares.
     #[serde(flatten)]
     pub other_members: OtherMembers<SyncCursorStart, JsonValue>,
 }
@@ -886,6 +909,7 @@ impl DeclaredMembers for SyncCursorStart {
 pub struct SyncCursorAt {
     #[schemars(transform = SchemaConstraint::new("", "minimum", SchemaConstraintValue::Integer(0)))]
     pub offset: i64,
+    /// The members a value holds beside the ones `SyncCursorAt` declares.
     #[serde(flatten)]
     pub other_members: OtherMembers<SyncCursorAt, JsonValue>,
 }
@@ -935,73 +959,122 @@ pub struct NotePreviewResult {
     pub word_count: i64,
 }
 
+/// Names the Note document an authoring state follows.
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct NoteAuthoringParams {
+    /// The id of the Note.
     pub note_id: String,
 }
 
+/// Names the Board document an authoring state follows.
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct BoardAuthoringParams {
+    /// The id of the Board.
     pub board_id: String,
 }
 
+/// The definition's namespace.
 pub const NAMESPACE: &str = "notebook";
 
+/// The name of the `Note` entity.
 pub const NOTE_ENTITY: &str = "Note";
+/// The name of the `Board` entity.
 pub const BOARD_ENTITY: &str = "Board";
+/// The name of the `Task` entity.
 pub const TASK_ENTITY: &str = "Task";
+/// The name of the `Workspace` entity.
 pub const WORKSPACE_ENTITY: &str = "Workspace";
+/// The name of the `Activity` entity.
 pub const ACTIVITY_ENTITY: &str = "Activity";
+/// The name of the `SyncHealth` entity.
 pub const SYNC_HEALTH_ENTITY: &str = "SyncHealth";
 
+/// The name of the `notes.list` projection.
 pub const NOTES_LIST_PROJECTION: &str = "notes.list";
+/// The name of the `notes.byId` projection.
 pub const NOTES_BY_ID_PROJECTION: &str = "notes.byId";
+/// The name of the `tasks.byId` projection.
 pub const TASKS_BY_ID_PROJECTION: &str = "tasks.byId";
+/// The name of the `tasks.board` projection.
 pub const TASKS_BOARD_PROJECTION: &str = "tasks.board";
+/// The name of the `workspace.current` projection.
 pub const WORKSPACE_CURRENT_PROJECTION: &str = "workspace.current";
+/// The name of the `activity.streams` projection.
 pub const ACTIVITY_STREAMS_PROJECTION: &str = "activity.streams";
+/// The name of the `activity.history` projection.
 pub const ACTIVITY_HISTORY_PROJECTION: &str = "activity.history";
+/// The name of the `sync.health` projection.
 pub const SYNC_HEALTH_PROJECTION: &str = "sync.health";
+/// The name of the `notes.authoringState` projection.
 pub const NOTES_AUTHORING_STATE_PROJECTION: &str = "notes.authoringState";
+/// The name of the `boards.authoringState` projection.
 pub const BOARDS_AUTHORING_STATE_PROJECTION: &str = "boards.authoringState";
 
+/// The name of the `note.create` mutation.
 pub const NOTE_CREATE_MUTATION: &str = "note.create";
+/// The name of the `note.importUpdate` mutation.
 pub const NOTE_IMPORT_UPDATE_MUTATION: &str = "note.importUpdate";
+/// The name of the `note.rename` mutation.
 pub const NOTE_RENAME_MUTATION: &str = "note.rename";
+/// The name of the `note.delete` mutation.
 pub const NOTE_DELETE_MUTATION: &str = "note.delete";
+/// The name of the `note.pin` mutation.
 pub const NOTE_PIN_MUTATION: &str = "note.pin";
+/// The name of the `note.moveToBoard` mutation.
 pub const NOTE_MOVE_TO_BOARD_MUTATION: &str = "note.moveToBoard";
+/// The name of the `board.create` mutation.
 pub const BOARD_CREATE_MUTATION: &str = "board.create";
+/// The name of the `board.importUpdate` mutation.
 pub const BOARD_IMPORT_UPDATE_MUTATION: &str = "board.importUpdate";
+/// The name of the `board.reconcileArchivedColumnOrder` mutation.
 pub const BOARD_RECONCILE_ARCHIVED_COLUMN_ORDER_MUTATION: &str =
     "board.reconcileArchivedColumnOrder";
+/// The name of the `task.save` mutation.
 pub const TASK_SAVE_MUTATION: &str = "task.save";
+/// The name of the `task.schedule` mutation.
 pub const TASK_SCHEDULE_MUTATION: &str = "task.schedule";
+/// The name of the `task.archive` mutation.
 pub const TASK_ARCHIVE_MUTATION: &str = "task.archive";
+/// The name of the `workspace.configure` mutation.
 pub const WORKSPACE_CONFIGURE_MUTATION: &str = "workspace.configure";
+/// The name of the `sync.reset` mutation.
 pub const SYNC_RESET_MUTATION: &str = "sync.reset";
 
+/// The name of the `note.preview` command.
 pub const NOTE_PREVIEW_COMMAND: &str = "note.preview";
+/// The name of the `task.archiveDone` command.
 pub const TASK_ARCHIVE_DONE_COMMAND: &str = "task.archiveDone";
 
+/// A projection the definition declares.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ProjectionName {
+    /// The `notes.list` projection.
     NotesList,
+    /// The `notes.byId` projection.
     NotesById,
+    /// The `tasks.byId` projection.
     TasksById,
+    /// The `tasks.board` projection.
     TasksBoard,
+    /// The `workspace.current` projection.
     WorkspaceCurrent,
+    /// The `activity.streams` projection.
     ActivityStreams,
+    /// The `activity.history` projection.
     ActivityHistory,
+    /// The `sync.health` projection.
     SyncHealth,
+    /// The `notes.authoringState` projection.
     NotesAuthoringState,
+    /// The `boards.authoringState` projection.
     BoardsAuthoringState,
 }
 
 #[rustfmt::skip]
 impl ProjectionName {
+    /// The projection's name.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::NotesList => {
@@ -1037,6 +1110,7 @@ impl ProjectionName {
         }
     }
 
+    /// The projection `value` names, when it names one.
     pub fn parse(value: &str) -> Option<Self> {
         match value {
             NOTES_LIST_PROJECTION => {
@@ -1074,26 +1148,42 @@ impl ProjectionName {
     }
 }
 
+/// A mutation the definition declares.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MutationName {
+    /// The `note.create` mutation.
     NoteCreate,
+    /// The `note.importUpdate` mutation.
     NoteImportUpdate,
+    /// The `note.rename` mutation.
     NoteRename,
+    /// The `note.delete` mutation.
     NoteDelete,
+    /// The `note.pin` mutation.
     NotePin,
+    /// The `note.moveToBoard` mutation.
     NoteMoveToBoard,
+    /// The `board.create` mutation.
     BoardCreate,
+    /// The `board.importUpdate` mutation.
     BoardImportUpdate,
+    /// The `board.reconcileArchivedColumnOrder` mutation.
     BoardReconcileArchivedColumnOrder,
+    /// The `task.save` mutation.
     TaskSave,
+    /// The `task.schedule` mutation.
     TaskSchedule,
+    /// The `task.archive` mutation.
     TaskArchive,
+    /// The `workspace.configure` mutation.
     WorkspaceConfigure,
+    /// The `sync.reset` mutation.
     SyncReset,
 }
 
 #[rustfmt::skip]
 impl MutationName {
+    /// The mutation's name.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::NoteCreate => {
@@ -1141,6 +1231,7 @@ impl MutationName {
         }
     }
 
+    /// The mutation `value` names, when it names one.
     pub fn parse(value: &str) -> Option<Self> {
         match value {
             NOTE_CREATE_MUTATION => {
@@ -1190,14 +1281,18 @@ impl MutationName {
     }
 }
 
+/// A command the definition declares.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CommandName {
+    /// The `note.preview` command.
     NotePreview,
+    /// The `task.archiveDone` command.
     TaskArchiveDone,
 }
 
 #[rustfmt::skip]
 impl CommandName {
+    /// The command's name.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::NotePreview => {
@@ -1209,6 +1304,7 @@ impl CommandName {
         }
     }
 
+    /// The command `value` names, when it names one.
     pub fn parse(value: &str) -> Option<Self> {
         match value {
             NOTE_PREVIEW_COMMAND => {
@@ -1222,6 +1318,7 @@ impl CommandName {
     }
 }
 
+/// The name of every entity, in the definition's order.
 pub const ENTITY_NAMES: &[&str] = &[
     "Note",
     "Board",
@@ -1230,6 +1327,7 @@ pub const ENTITY_NAMES: &[&str] = &[
     "Activity",
     "SyncHealth",
 ];
+/// The name of every projection, in the definition's order.
 pub const PROJECTION_NAMES: &[&str] = &[
     "notes.list",
     "notes.byId",
@@ -1242,6 +1340,7 @@ pub const PROJECTION_NAMES: &[&str] = &[
     "notes.authoringState",
     "boards.authoringState",
 ];
+/// The name of every mutation, in the definition's order.
 pub const MUTATION_NAMES: &[&str] = &[
     "note.create",
     "note.importUpdate",
@@ -1258,30 +1357,42 @@ pub const MUTATION_NAMES: &[&str] = &[
     "workspace.configure",
     "sync.reset",
 ];
+/// The name of every command, in the definition's order.
 pub const COMMAND_NAMES: &[&str] = &["note.preview", "task.archiveDone"];
 
+/// A projection's snapshot, tagged with the projection's name.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "projection", content = "value", deny_unknown_fields)]
 #[allow(clippy::large_enum_variant)]
 pub enum ProjectionTransportSnapshot {
+    /// The snapshot of `notes.list`.
     #[serde(rename = "notes.list")]
     NotesList(NotesListSnapshot),
+    /// The snapshot of `notes.byId`.
     #[serde(rename = "notes.byId")]
     NotesById(NoteDetailSnapshot),
+    /// The snapshot of `tasks.byId`.
     #[serde(rename = "tasks.byId")]
     TasksById(TaskDetailSnapshot),
+    /// The snapshot of `tasks.board`.
     #[serde(rename = "tasks.board")]
     TasksBoard(TaskBoardSnapshot),
+    /// The snapshot of `workspace.current`.
     #[serde(rename = "workspace.current")]
     WorkspaceCurrent(WorkspaceSettings),
+    /// The snapshot of `activity.streams`.
     #[serde(rename = "activity.streams")]
     ActivityStreams(ActivityStreamSnapshot),
+    /// The snapshot of `activity.history`.
     #[serde(rename = "activity.history")]
     ActivityHistory(ActivityLog),
+    /// The snapshot of `sync.health`.
     #[serde(rename = "sync.health")]
     SyncHealth(SyncHealthRecord),
+    /// The snapshot of `notes.authoringState`.
     #[serde(rename = "notes.authoringState")]
     NotesAuthoringState(AuthoringState),
+    /// The snapshot of `boards.authoringState`.
     #[serde(rename = "boards.authoringState")]
     BoardsAuthoringState(AuthoringState),
 }
@@ -1303,67 +1414,94 @@ impl GeneratedTransportValue for ProjectionTransportSnapshot {
     }
 }
 
+/// A projection's patch, tagged with the projection's name.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "projection", content = "value", deny_unknown_fields)]
 #[allow(clippy::large_enum_variant)]
 pub enum ProjectionTransportPatch {
+    /// The patch of `notes.list`.
     #[serde(rename = "notes.list")]
     NotesList(NotesListPatch),
+    /// The patch of `notes.byId`.
     #[serde(rename = "notes.byId")]
     NotesById(NoteDetailPatch),
+    /// The patch of `tasks.byId`.
     #[serde(rename = "tasks.byId")]
     TasksById(TaskDetailPatch),
+    /// The patch of `tasks.board`.
     #[serde(rename = "tasks.board")]
     TasksBoard(TaskBoardPatch),
+    /// The patch of `workspace.current`.
     #[serde(rename = "workspace.current")]
     WorkspaceCurrent(WorkspaceSettingsPatch),
+    /// The patch of `activity.streams`.
     #[serde(rename = "activity.streams")]
     ActivityStreams(ActivityStreamPatch),
+    /// The patch of `activity.history`.
     #[serde(rename = "activity.history")]
     ActivityHistory(ActivityLogPatch),
+    /// The patch of `sync.health`.
     #[serde(rename = "sync.health")]
     SyncHealth(SyncHealthPatch),
+    /// The patch of `notes.authoringState`.
     #[serde(rename = "notes.authoringState")]
     NotesAuthoringState(AuthoringStatePatch),
+    /// The patch of `boards.authoringState`.
     #[serde(rename = "boards.authoringState")]
     BoardsAuthoringState(AuthoringStatePatch),
 }
 
+/// A mutation's result, tagged with the mutation's name.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "mutation", content = "value", deny_unknown_fields)]
 #[allow(clippy::large_enum_variant)]
 pub enum ProjectionTransportMutationResult {
+    /// The result of `note.create`.
     #[serde(rename = "note.create")]
     NoteCreate(NoteMutationResult),
+    /// The result of `note.importUpdate`.
     #[serde(rename = "note.importUpdate")]
     NoteImportUpdate(ReplicaUpdateResult),
+    /// The result of `note.rename`.
     #[serde(rename = "note.rename")]
     NoteRename(NoteMutationResult),
+    /// The result of `note.delete`.
     #[serde(rename = "note.delete")]
     NoteDelete(EmptyResult),
+    /// The result of `note.pin`.
     #[serde(rename = "note.pin")]
     NotePin(NoteMutationResult),
+    /// The result of `note.moveToBoard`.
     #[serde(rename = "note.moveToBoard")]
     NoteMoveToBoard(NoteMutationResult),
+    /// The result of `board.create`.
     #[serde(rename = "board.create")]
     BoardCreate(BoardMutationResult),
+    /// The result of `board.importUpdate`.
     #[serde(rename = "board.importUpdate")]
     BoardImportUpdate(ReplicaUpdateResult),
+    /// The result of `board.reconcileArchivedColumnOrder`.
     #[serde(rename = "board.reconcileArchivedColumnOrder")]
     BoardReconcileArchivedColumnOrder(BoardMutationResult),
+    /// The result of `task.save`.
     #[serde(rename = "task.save")]
     TaskSave(TaskSaveResult),
+    /// The result of `task.schedule`.
     #[serde(rename = "task.schedule")]
     TaskSchedule(TaskSaveResult),
+    /// The result of `task.archive`.
     #[serde(rename = "task.archive")]
     TaskArchive(EmptyResult),
+    /// The result of `workspace.configure`.
     #[serde(rename = "workspace.configure")]
     WorkspaceConfigure(EmptyResult),
+    /// The result of `sync.reset`.
     #[serde(rename = "sync.reset")]
     SyncReset(EmptyResult),
 }
 
 impl ProjectionTransportMutationResult {
+    /// The mutation the result answers.
     pub const fn mutation_name(&self) -> MutationName {
         match self {
             Self::NoteCreate(_) => MutationName::NoteCreate,
@@ -1407,17 +1545,21 @@ impl GeneratedTransportValue for ProjectionTransportMutationResult {
     }
 }
 
+/// A command's result, tagged with the command's name.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "command", content = "value", deny_unknown_fields)]
 #[allow(clippy::large_enum_variant)]
 pub enum ProjectionTransportCommandResult {
+    /// The result of `note.preview`.
     #[serde(rename = "note.preview")]
     NotePreview(NotePreviewResult),
+    /// The result of `task.archiveDone`.
     #[serde(rename = "task.archiveDone")]
     TaskArchiveDone(TaskArchiveDoneResult),
 }
 
 impl ProjectionTransportCommandResult {
+    /// The command the result answers.
     pub const fn command_name(&self) -> CommandName {
         match self {
             Self::NotePreview(_) => CommandName::NotePreview,
@@ -1435,69 +1577,122 @@ impl GeneratedTransportValue for ProjectionTransportCommandResult {
     }
 }
 
+/// The JSON Schema of the `notes.list` projection's parameters.
 pub const NOTES_LIST_PROJECTION_PARAMS_SCHEMA: &str =
     r#"{"type":"object","additionalProperties":false,"properties":{}}"#;
+/// The JSON Schema of the `notes.list` projection's snapshot.
 pub const NOTES_LIST_PROJECTION_SNAPSHOT_SCHEMA: &str = r##"{"type":"object","additionalProperties":false,"required":["notes"],"properties":{"notes":{"type":"array","items":{"$ref":"#/$defs/NoteSummary"}}},"$defs":{"NoteSummary":{"type":"object","additionalProperties":false,"required":["note_id","title","pinned"],"properties":{"note_id":{"type":"string"},"title":{"type":"string"},"pinned":{"type":"boolean"}}}}}"##;
+/// The JSON Schema of the `notes.byId` projection's parameters.
 pub const NOTES_BY_ID_PROJECTION_PARAMS_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"required":["note_id"],"properties":{"note_id":{"type":"string"}}}"#;
+/// The JSON Schema of the `notes.byId` projection's snapshot.
 pub const NOTES_BY_ID_PROJECTION_SNAPSHOT_SCHEMA: &str = r##"{"type":"object","additionalProperties":false,"properties":{"note":{"$ref":"#/$defs/NoteDetail"}},"$defs":{"NoteDetail":{"type":"object","additionalProperties":false,"required":["note_id","title","tags","pinned"],"properties":{"note_id":{"type":"string"},"title":{"type":"string"},"tags":{"type":"array","items":{"type":"string"}},"pinned":{"type":"boolean"}}}}}"##;
+/// The JSON Schema of the `tasks.byId` projection's parameters.
 pub const TASKS_BY_ID_PROJECTION_PARAMS_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"required":["task_id"],"properties":{"task_id":{"type":"string"}}}"#;
+/// The JSON Schema of the `tasks.byId` projection's snapshot.
 pub const TASKS_BY_ID_PROJECTION_SNAPSHOT_SCHEMA: &str = r##"{"type":"object","additionalProperties":false,"required":["task","related"],"properties":{"task":{"$ref":"#/$defs/TaskRecord"},"related":{"type":"array","items":{"$ref":"#/$defs/TaskRecord"}}},"$defs":{"SortKey":{"type":["string","integer"],"default":0},"TaskState":{"type":"object","oneOf":[{"type":"object","additionalProperties":false,"properties":{"phase":{"const":"open"}},"required":["phase"]},{"type":"object","additionalProperties":false,"required":["phase","reason"],"properties":{"phase":{"const":"blocked"},"reason":{"type":"string"},"severity":{"type":"string","enum":["minor","major"]}}},{"type":"object","additionalProperties":false,"required":["phase","completed_at"],"properties":{"phase":{"const":"done"},"completed_at":{"type":"string"},"reviewer":{"type":"string"},"checks":{"type":"array","items":{"type":"string","enum":["tests","review"]}},"evidence":{"description":"Whatever the reviewer attached; the task only records that it exists."}}},{"type":"object","additionalProperties":false,"required":["phase","to"],"properties":{"phase":{"const":"delegated"},"to":{"$ref":"#/$defs/TaskState"}}}]},"TaskRecord":{"type":"object","additionalProperties":false,"required":["task_id","title","revision","state","type","checklist","blocked","labels","sort_key"],"properties":{"task_id":{"type":"string"},"title":{"type":"string","minLength":1,"description":"Shown on the card."},"revision":{"type":"string"},"state":{"$ref":"#/$defs/TaskState"},"type":{"type":"string","enum":["chore","bug","feature"],"default":"chore"},"dueAt":{"type":"string"},"parent":{"$ref":"#/$defs/TaskRecord"},"subtasks":{"type":"array","items":{"$ref":"#/$defs/TaskRecord"}},"links":{"type":"object","additionalProperties":{"$ref":"#/$defs/TaskRecord"}},"checklist":{"type":"array","items":{"type":"string","minLength":1}},"estimate_hours":{"type":"number","default":1.5},"blocked":{"type":"boolean","default":false},"labels":{"type":"array","items":{"type":"string","enum":["urgent","later"]},"default":[]},"metadata":{"description":"Integrations annotate tasks with their own keys."},"sort_key":{"$ref":"#/$defs/SortKey"}}}}}"##;
+/// The JSON Schema of the `tasks.board` projection's parameters.
 pub const TASKS_BOARD_PROJECTION_PARAMS_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"required":["board_id"],"properties":{"board_id":{"type":"string"}}}"#;
+/// The JSON Schema of the `tasks.board` projection's snapshot.
 pub const TASKS_BOARD_PROJECTION_SNAPSHOT_SCHEMA: &str = r##"{"type":"object","additionalProperties":false,"required":["tasks","sort"],"properties":{"tasks":{"type":"array","items":{"$ref":"#/$defs/TaskRecord"}},"sort":{"$ref":"#/$defs/SortKey"}},"$defs":{"SortKey":{"type":["string","integer"],"default":0},"TaskState":{"type":"object","oneOf":[{"type":"object","additionalProperties":false,"properties":{"phase":{"const":"open"}},"required":["phase"]},{"type":"object","additionalProperties":false,"required":["phase","reason"],"properties":{"phase":{"const":"blocked"},"reason":{"type":"string"},"severity":{"type":"string","enum":["minor","major"]}}},{"type":"object","additionalProperties":false,"required":["phase","completed_at"],"properties":{"phase":{"const":"done"},"completed_at":{"type":"string"},"reviewer":{"type":"string"},"checks":{"type":"array","items":{"type":"string","enum":["tests","review"]}},"evidence":{"description":"Whatever the reviewer attached; the task only records that it exists."}}},{"type":"object","additionalProperties":false,"required":["phase","to"],"properties":{"phase":{"const":"delegated"},"to":{"$ref":"#/$defs/TaskState"}}}]},"TaskRecord":{"type":"object","additionalProperties":false,"required":["task_id","title","revision","state","type","checklist","blocked","labels","sort_key"],"properties":{"task_id":{"type":"string"},"title":{"type":"string","minLength":1,"description":"Shown on the card."},"revision":{"type":"string"},"state":{"$ref":"#/$defs/TaskState"},"type":{"type":"string","enum":["chore","bug","feature"],"default":"chore"},"dueAt":{"type":"string"},"parent":{"$ref":"#/$defs/TaskRecord"},"subtasks":{"type":"array","items":{"$ref":"#/$defs/TaskRecord"}},"links":{"type":"object","additionalProperties":{"$ref":"#/$defs/TaskRecord"}},"checklist":{"type":"array","items":{"type":"string","minLength":1}},"estimate_hours":{"type":"number","default":1.5},"blocked":{"type":"boolean","default":false},"labels":{"type":"array","items":{"type":"string","enum":["urgent","later"]},"default":[]},"metadata":{"description":"Integrations annotate tasks with their own keys."},"sort_key":{"$ref":"#/$defs/SortKey"}}}}}"##;
+/// The JSON Schema of the `workspace.current` projection's parameters.
 pub const WORKSPACE_CURRENT_PROJECTION_PARAMS_SCHEMA: &str =
     r#"{"type":"object","additionalProperties":false,"properties":{}}"#;
+/// The JSON Schema of the `workspace.current` projection's snapshot.
 pub const WORKSPACE_CURRENT_PROJECTION_SNAPSHOT_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"required":["scope","revision","theme","shortcuts","autosave_seconds"],"properties":{"scope":{"type":"string","const":"workspace"},"revision":{"type":"string"},"theme":{"type":"string","enum":["light","dark","system"],"default":"system"},"shortcuts":{"type":"object","additionalProperties":{"type":"string","minLength":1},"default":{}},"autosave_seconds":{"type":"integer","default":30}}}"#;
+/// The JSON Schema of the `activity.streams` projection's parameters.
 pub const ACTIVITY_STREAMS_PROJECTION_PARAMS_SCHEMA: &str =
     r#"{"type":"object","additionalProperties":false,"properties":{}}"#;
+/// The JSON Schema of the `activity.streams` projection's snapshot.
 pub const ACTIVITY_STREAMS_PROJECTION_SNAPSHOT_SCHEMA: &str = r##"{"type":"object","additionalProperties":false,"required":["streams"],"properties":{"streams":{"type":"array","items":{"$ref":"#/$defs/ActivityStream"}}},"$defs":{"StreamOutput":{"type":"object","additionalProperties":false,"required":["sequence","text"],"properties":{"sequence":{"type":"integer"},"text":{"type":"string"}}},"ActivityStream":{"type":"object","additionalProperties":false,"required":["stream_id","output"],"properties":{"stream_id":{"type":"string"},"output":{"$ref":"#/$defs/StreamOutput"}}}}}"##;
+/// The JSON Schema of the `activity.history` projection's parameters.
 pub const ACTIVITY_HISTORY_PROJECTION_PARAMS_SCHEMA: &str =
     r#"{"type":"object","additionalProperties":false,"properties":{}}"#;
+/// The JSON Schema of the `activity.history` projection's snapshot.
 pub const ACTIVITY_HISTORY_PROJECTION_SNAPSHOT_SCHEMA: &str = r##"{"type":"object","additionalProperties":false,"required":["scope","revision","schema_version","entries"],"properties":{"scope":{"type":"string"},"revision":{"type":"string"},"schema_version":{"type":"integer","const":1},"entries":{"type":"array","items":{"$ref":"#/$defs/ActivityEntry"}}},"$defs":{"ActivityEntry":{"type":"object","additionalProperties":false,"required":["entry_id","kind","at","payload"],"properties":{"entry_id":{"type":"string"},"kind":{"type":"string","enum":["created","edited","deleted"]},"at":{"type":"string"},"payload":{}}}}}"##;
+/// The JSON Schema of the `sync.health` projection's parameters.
 pub const SYNC_HEALTH_PROJECTION_PARAMS_SCHEMA: &str =
     r#"{"type":"object","additionalProperties":false,"properties":{}}"#;
+/// The JSON Schema of the `sync.health` projection's snapshot.
 pub const SYNC_HEALTH_PROJECTION_SNAPSHOT_SCHEMA: &str = r##"{"type":"object","additionalProperties":false,"required":["scope","revision","healthy","managed","lag","peers","phase","last_attempt_ms","failure","cursor"],"properties":{"scope":{"type":"string"},"revision":{"type":"string"},"healthy":{"type":"boolean"},"managed":{"type":"boolean","const":true},"lag":{"$ref":"#/$defs/Quantity"},"peers":{"type":"array","items":{"type":"string"}},"last_error":{"$ref":"#/$defs/RawPayload"},"phase":{"$ref":"#/$defs/SyncPhase"},"last_attempt_ms":{"type":["integer","null"],"minimum":0,"description":"When the last attempt began; null before the first."},"retry_after_ms":{"type":["integer","null"],"minimum":0},"failure":{"anyOf":[{"$ref":"#/$defs/SyncFailure"},{"type":"null"}]},"cursor":{"$ref":"#/$defs/SyncCursor"},"resume_cursor":{"anyOf":[{"$ref":"#/$defs/SyncCursor"},{"type":"null"}],"default":null},"note":{"$ref":"#/$defs/SyncNote"},"acknowledged":{"type":"null"}},"$defs":{"RawPayload":{"description":"A replica's own error report, forwarded verbatim for diagnosis."},"Quantity":{"type":["integer","number"],"minimum":0,"description":"A count or a measure, never negative."},"SyncPhase":{"type":"string","oneOf":[{"const":"idle","description":"No exchange is in progress."},{"const":"syncing","description":"An exchange with a peer is in progress."}]},"SyncNote":{"type":["string","null"],"minLength":1},"SyncFailure":{"description":"Why the last exchange failed.","oneOf":[{"type":"object","properties":{"transport":{"$ref":"#/$defs/SyncTransportFailure"}},"required":["transport"],"additionalProperties":false},{"type":"object","properties":{"refused":{"type":"object","additionalProperties":false,"required":["reason"],"properties":{"reason":{"type":"string"}}}},"required":["refused"],"additionalProperties":false},{"type":"object","properties":{"conflict":{"type":"object","required":["peer"],"properties":{"peer":{"type":"string"}},"additionalProperties":{}}},"required":["conflict"],"additionalProperties":false},{"type":"object","properties":{"silent":{"type":"null"}},"required":["silent"],"additionalProperties":false},{"type":"object","properties":{"retried":{"$ref":"#/$defs/SyncFailure"}},"required":["retried"],"additionalProperties":false},{"const":"cancelled","description":"The exchange was cancelled before it finished.","type":"string"},{"const":"expired","type":"string"}]},"SyncTransportFailure":{"type":"object","additionalProperties":false,"required":["attempts"],"properties":{"attempts":{"type":"integer","minimum":0},"status":{"type":["integer","null"],"minimum":100,"maximum":599}}},"SyncCursor":{"type":"object","oneOf":[{"type":"object","additionalProperties":{},"properties":{"position":{"const":"start"}},"required":["position"]},{"type":"object","required":["position","offset"],"properties":{"position":{"const":"at"},"offset":{"type":"integer","minimum":0}},"additionalProperties":{}},{"type":"object","additionalProperties":false,"properties":{"position":{"const":"end"}},"required":["position"]}]}}}"##;
-pub const NOTES_AUTHORING_STATE_PROJECTION_PARAMS_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"required":["note_id"],"properties":{"note_id":{"type":"string"}}}"#;
+/// The JSON Schema of the `notes.authoringState` projection's parameters.
+pub const NOTES_AUTHORING_STATE_PROJECTION_PARAMS_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"description":"Names the Note document an authoring state follows.","required":["note_id"],"properties":{"note_id":{"type":"string","description":"The id of the Note."}}}"#;
+/// The JSON Schema of the `notes.authoringState` projection's snapshot.
 pub const NOTES_AUTHORING_STATE_PROJECTION_SNAPSHOT_SCHEMA: &str = r##"{"type":"object","additionalProperties":false,"required":["schema_version","accepted_frontier_base64","update_base64","etag","exchange_modes","peer_block","replaces_held"],"properties":{"schema_version":{"type":"integer","minimum":0,"maximum":4294967295,"description":"The layout version the document's operations are written in."},"accepted_frontier_base64":{"type":"string","description":"The frontier of the accepted state this delivery leaves its client holding."},"update_base64":{"type":"string","description":"A shallow snapshot for bootstrap or resync, or the operations after a known frontier."},"etag":{"type":"string","description":"The accepted state's etag."},"exchange_modes":{"type":"array","items":{"$ref":"#/$defs/CollaborationExchangeMode"},"description":"How the store accepts an import of this document."},"peer_block":{"$ref":"#/$defs/AuthoringPeerBlock"},"replaces_held":{"type":"boolean","description":"Whether the client replaces what it holds with this delivery, because what it named holding is not of this document's history."}},"$defs":{"AuthoringPeerBlock":{"type":"object","additionalProperties":false,"required":["nonce","base","index_bits"],"description":"A block of peers allocated to the subscriber: every peer whose bits above the low index_bits are base's. An import names the block by its nonce.","properties":{"nonce":{"type":"string"},"base":{"type":"string","description":"The block's first peer, in decimal."},"index_bits":{"type":"integer","minimum":0,"maximum":4294967295}}},"CollaborationExchangeMode":{"type":"string","enum":["incremental","bootstrap"],"description":"Whether an import creates a document (bootstrap) or edits one (incremental)."}}}"##;
-pub const BOARDS_AUTHORING_STATE_PROJECTION_PARAMS_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"required":["board_id"],"properties":{"board_id":{"type":"string"}}}"#;
+/// The JSON Schema of the `boards.authoringState` projection's parameters.
+pub const BOARDS_AUTHORING_STATE_PROJECTION_PARAMS_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"description":"Names the Board document an authoring state follows.","required":["board_id"],"properties":{"board_id":{"type":"string","description":"The id of the Board."}}}"#;
+/// The JSON Schema of the `boards.authoringState` projection's snapshot.
 pub const BOARDS_AUTHORING_STATE_PROJECTION_SNAPSHOT_SCHEMA: &str = r##"{"type":"object","additionalProperties":false,"required":["schema_version","accepted_frontier_base64","update_base64","etag","exchange_modes","peer_block","replaces_held"],"properties":{"schema_version":{"type":"integer","minimum":0,"maximum":4294967295,"description":"The layout version the document's operations are written in."},"accepted_frontier_base64":{"type":"string","description":"The frontier of the accepted state this delivery leaves its client holding."},"update_base64":{"type":"string","description":"A shallow snapshot for bootstrap or resync, or the operations after a known frontier."},"etag":{"type":"string","description":"The accepted state's etag."},"exchange_modes":{"type":"array","items":{"$ref":"#/$defs/CollaborationExchangeMode"},"description":"How the store accepts an import of this document."},"peer_block":{"$ref":"#/$defs/AuthoringPeerBlock"},"replaces_held":{"type":"boolean","description":"Whether the client replaces what it holds with this delivery, because what it named holding is not of this document's history."}},"$defs":{"AuthoringPeerBlock":{"type":"object","additionalProperties":false,"required":["nonce","base","index_bits"],"description":"A block of peers allocated to the subscriber: every peer whose bits above the low index_bits are base's. An import names the block by its nonce.","properties":{"nonce":{"type":"string"},"base":{"type":"string","description":"The block's first peer, in decimal."},"index_bits":{"type":"integer","minimum":0,"maximum":4294967295}}},"CollaborationExchangeMode":{"type":"string","enum":["incremental","bootstrap"],"description":"Whether an import creates a document (bootstrap) or edits one (incremental)."}}}"##;
+/// The JSON Schema of the `note.create` mutation's parameters.
 pub const NOTE_CREATE_MUTATION_PARAMS_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"required":["title"],"properties":{"title":{"type":"string","minLength":1}}}"#;
+/// The JSON Schema of the `note.create` mutation's result.
 pub const NOTE_CREATE_MUTATION_RESULT_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"required":["note_id","etag"],"properties":{"note_id":{"type":"string"},"etag":{"type":"string"}}}"#;
+/// The JSON Schema of the `note.importUpdate` mutation's parameters.
 pub const NOTE_IMPORT_UPDATE_MUTATION_PARAMS_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"required":["entity_id","update","exchange_mode"],"properties":{"entity_id":{"type":"string"},"update":{"type":"string","minLength":1},"exchange_mode":{"type":"string","enum":["incremental","bootstrap"]}}}"#;
+/// The JSON Schema of the `note.importUpdate` mutation's result.
 pub const NOTE_IMPORT_UPDATE_MUTATION_RESULT_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"required":["etag"],"properties":{"etag":{"type":"string"}}}"#;
+/// The JSON Schema of the `note.rename` mutation's parameters.
 pub const NOTE_RENAME_MUTATION_PARAMS_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"required":["note_id","title"],"properties":{"note_id":{"type":"string"},"title":{"type":"string"}}}"#;
+/// The JSON Schema of the `note.rename` mutation's result.
 pub const NOTE_RENAME_MUTATION_RESULT_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"required":["note_id","etag"],"properties":{"note_id":{"type":"string"},"etag":{"type":"string"}}}"#;
+/// The JSON Schema of the `note.delete` mutation's parameters.
 pub const NOTE_DELETE_MUTATION_PARAMS_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"required":["note_id"],"properties":{"note_id":{"type":"string"}}}"#;
+/// The JSON Schema of the `note.delete` mutation's result.
 pub const NOTE_DELETE_MUTATION_RESULT_SCHEMA: &str =
     r#"{"type":"object","additionalProperties":false,"properties":{}}"#;
+/// The JSON Schema of the `note.pin` mutation's parameters.
 pub const NOTE_PIN_MUTATION_PARAMS_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"required":["note_id","pinned"],"properties":{"note_id":{"type":"string"},"pinned":{"type":"boolean"}}}"#;
+/// The JSON Schema of the `note.pin` mutation's result.
 pub const NOTE_PIN_MUTATION_RESULT_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"required":["note_id","etag"],"properties":{"note_id":{"type":"string"},"etag":{"type":"string"}}}"#;
+/// The JSON Schema of the `note.moveToBoard` mutation's parameters.
 pub const NOTE_MOVE_TO_BOARD_MUTATION_PARAMS_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"required":["note_id","board_id","column_id"],"properties":{"note_id":{"type":"string"},"board_id":{"type":"string"},"column_id":{"type":"string"}}}"#;
+/// The JSON Schema of the `note.moveToBoard` mutation's result.
 pub const NOTE_MOVE_TO_BOARD_MUTATION_RESULT_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"required":["note_id","etag"],"properties":{"note_id":{"type":"string"},"etag":{"type":"string"}}}"#;
+/// The JSON Schema of the `board.create` mutation's parameters.
 pub const BOARD_CREATE_MUTATION_PARAMS_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"required":["name"],"properties":{"name":{"type":"string"}}}"#;
+/// The JSON Schema of the `board.create` mutation's result.
 pub const BOARD_CREATE_MUTATION_RESULT_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"required":["board_id","etag"],"properties":{"board_id":{"type":"string"},"etag":{"type":"string"}}}"#;
+/// The JSON Schema of the `board.importUpdate` mutation's parameters.
 pub const BOARD_IMPORT_UPDATE_MUTATION_PARAMS_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"required":["entity_id","update","exchange_mode"],"properties":{"entity_id":{"type":"string"},"update":{"type":"string","minLength":1},"exchange_mode":{"type":"string","enum":["incremental","bootstrap"]}}}"#;
+/// The JSON Schema of the `board.importUpdate` mutation's result.
 pub const BOARD_IMPORT_UPDATE_MUTATION_RESULT_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"required":["etag"],"properties":{"etag":{"type":"string"}}}"#;
+/// The JSON Schema of the `board.reconcileArchivedColumnOrder` mutation's parameters.
 pub const BOARD_RECONCILE_ARCHIVED_COLUMN_ORDER_MUTATION_PARAMS_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"required":["board_id"],"properties":{"board_id":{"type":"string"}}}"#;
+/// The JSON Schema of the `board.reconcileArchivedColumnOrder` mutation's result.
 pub const BOARD_RECONCILE_ARCHIVED_COLUMN_ORDER_MUTATION_RESULT_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"required":["board_id","etag"],"properties":{"board_id":{"type":"string"},"etag":{"type":"string"}}}"#;
+/// The JSON Schema of the `task.save` mutation's parameters.
 pub const TASK_SAVE_MUTATION_PARAMS_SCHEMA: &str = r##"{"type":"object","additionalProperties":false,"required":["task"],"properties":{"task":{"$ref":"#/$defs/CurrentTask"},"expected_revision":{"type":"string"}},"$defs":{"SortKey":{"type":["string","integer"],"default":0},"TaskState":{"type":"object","oneOf":[{"type":"object","additionalProperties":false,"properties":{"phase":{"const":"open"}},"required":["phase"]},{"type":"object","additionalProperties":false,"required":["phase","reason"],"properties":{"phase":{"const":"blocked"},"reason":{"type":"string"},"severity":{"type":"string","enum":["minor","major"]}}},{"type":"object","additionalProperties":false,"required":["phase","completed_at"],"properties":{"phase":{"const":"done"},"completed_at":{"type":"string"},"reviewer":{"type":"string"},"checks":{"type":"array","items":{"type":"string","enum":["tests","review"]}},"evidence":{"description":"Whatever the reviewer attached; the task only records that it exists."}}},{"type":"object","additionalProperties":false,"required":["phase","to"],"properties":{"phase":{"const":"delegated"},"to":{"$ref":"#/$defs/TaskState"}}}]},"TaskRecord":{"type":"object","additionalProperties":false,"required":["task_id","title","revision","state","type","checklist","blocked","labels","sort_key"],"properties":{"task_id":{"type":"string"},"title":{"type":"string","minLength":1,"description":"Shown on the card."},"revision":{"type":"string"},"state":{"$ref":"#/$defs/TaskState"},"type":{"type":"string","enum":["chore","bug","feature"],"default":"chore"},"dueAt":{"type":"string"},"parent":{"$ref":"#/$defs/TaskRecord"},"subtasks":{"type":"array","items":{"$ref":"#/$defs/TaskRecord"}},"links":{"type":"object","additionalProperties":{"$ref":"#/$defs/TaskRecord"}},"checklist":{"type":"array","items":{"type":"string","minLength":1}},"estimate_hours":{"type":"number","default":1.5},"blocked":{"type":"boolean","default":false},"labels":{"type":"array","items":{"type":"string","enum":["urgent","later"]},"default":[]},"metadata":{"description":"Integrations annotate tasks with their own keys."},"sort_key":{"$ref":"#/$defs/SortKey"}}},"CurrentTask":{"$ref":"#/$defs/TaskRecord"}}}"##;
+/// The JSON Schema of the `task.save` mutation's result.
 pub const TASK_SAVE_MUTATION_RESULT_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"required":["revision"],"properties":{"revision":{"type":"string"}}}"#;
+/// The JSON Schema of the `task.schedule` mutation's parameters.
 pub const TASK_SCHEDULE_MUTATION_PARAMS_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"required":["task_id","due_at"],"properties":{"task_id":{"type":"string"},"due_at":{"type":"string"}}}"#;
+/// The JSON Schema of the `task.schedule` mutation's result.
 pub const TASK_SCHEDULE_MUTATION_RESULT_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"required":["revision"],"properties":{"revision":{"type":"string"}}}"#;
+/// The JSON Schema of the `task.archive` mutation's parameters.
 pub const TASK_ARCHIVE_MUTATION_PARAMS_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"required":["task_id"],"properties":{"task_id":{"type":"string"}}}"#;
+/// The JSON Schema of the `task.archive` mutation's result.
 pub const TASK_ARCHIVE_MUTATION_RESULT_SCHEMA: &str =
     r#"{"type":"object","additionalProperties":false,"properties":{}}"#;
+/// The JSON Schema of the `workspace.configure` mutation's parameters.
 pub const WORKSPACE_CONFIGURE_MUTATION_PARAMS_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"properties":{"theme":{"type":"string","enum":["light","dark","system"]}}}"#;
+/// The JSON Schema of the `workspace.configure` mutation's result.
 pub const WORKSPACE_CONFIGURE_MUTATION_RESULT_SCHEMA: &str =
     r#"{"type":"object","additionalProperties":false,"properties":{}}"#;
+/// The JSON Schema of the `sync.reset` mutation's parameters.
 pub const SYNC_RESET_MUTATION_PARAMS_SCHEMA: &str =
     r#"{"type":"object","additionalProperties":false,"properties":{"peer":{"type":"string"}}}"#;
+/// The JSON Schema of the `sync.reset` mutation's result.
 pub const SYNC_RESET_MUTATION_RESULT_SCHEMA: &str =
     r#"{"type":"object","additionalProperties":false,"properties":{}}"#;
+/// The JSON Schema of the `note.preview` command's parameters.
 pub const NOTE_PREVIEW_COMMAND_PARAMS_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"required":["body"],"properties":{"body":{"type":"string"}}}"#;
+/// The JSON Schema of the `note.preview` command's result.
 pub const NOTE_PREVIEW_COMMAND_RESULT_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"required":["word_count"],"properties":{"word_count":{"type":"integer","minimum":0}}}"#;
+/// The JSON Schema of the `task.archiveDone` command's parameters.
 pub const TASK_ARCHIVE_DONE_COMMAND_PARAMS_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"required":["board_id"],"properties":{"board_id":{"type":"string"}}}"#;
+/// The JSON Schema of the `task.archiveDone` command's result.
 pub const TASK_ARCHIVE_DONE_COMMAND_RESULT_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"required":["archived"],"properties":{"archived":{"type":"integer","minimum":0}}}"#;
 
+/// Every projection the definition declares.
 pub static GENERATED_PROJECTION_SPECS: &[GeneratedProjectionSpec] = &[
     GeneratedProjectionSpec {
         name: NOTES_LIST_PROJECTION,
@@ -1622,6 +1817,7 @@ pub static GENERATED_PROJECTION_SPECS: &[GeneratedProjectionSpec] = &[
     },
 ];
 
+/// Every mutation the definition declares.
 pub static GENERATED_MUTATION_SPECS: &[GeneratedMutationSpec] = &[
     GeneratedMutationSpec {
         name: NOTE_CREATE_MUTATION,
@@ -1723,6 +1919,7 @@ pub static GENERATED_MUTATION_SPECS: &[GeneratedMutationSpec] = &[
     },
 ];
 
+/// Every command the definition declares.
 pub static GENERATED_COMMAND_SPECS: &[GeneratedCommandSpec] = &[
     GeneratedCommandSpec {
         name: NOTE_PREVIEW_COMMAND,
@@ -1740,6 +1937,7 @@ pub static GENERATED_COMMAND_SPECS: &[GeneratedCommandSpec] = &[
     },
 ];
 
+/// How each entity is authored, and the mutations that touch it.
 pub static GENERATED_ENTITY_AUTHORING_SPECS: &[GeneratedEntityAuthoringSpec] = &[
     GeneratedEntityAuthoringSpec {
         entity: "Note",
@@ -1798,8 +1996,10 @@ pub static GENERATED_ENTITY_AUTHORING_SPECS: &[GeneratedEntityAuthoringSpec] = &
     },
 ];
 
+/// The version of the definition's collaboration section.
 pub const COLLABORATION_DEFINITION_VERSION: u32 = 1;
 
+/// The collaborative fields of `Note`.
 pub static NOTE_COLLABORATION_FIELDS: &[GeneratedCollaborationFieldSpec] = &[
     GeneratedCollaborationFieldSpec {
         path: "note_id",
@@ -2266,6 +2466,7 @@ pub static NOTE_COLLABORATION_FIELDS: &[GeneratedCollaborationFieldSpec] = &[
     },
 ];
 
+/// The document layout of `Note`.
 pub static NOTE_COLLABORATION_SPEC: GeneratedCollaborationEntitySpec =
     GeneratedCollaborationEntitySpec {
         name: "Note",
@@ -2279,6 +2480,7 @@ pub static NOTE_COLLABORATION_SPEC: GeneratedCollaborationEntitySpec =
         fields: NOTE_COLLABORATION_FIELDS,
     };
 
+/// The collaborative fields of `Board`.
 pub static BOARD_COLLABORATION_FIELDS: &[GeneratedCollaborationFieldSpec] = &[
     GeneratedCollaborationFieldSpec {
         path: "board_id",
@@ -2745,6 +2947,7 @@ pub static BOARD_COLLABORATION_FIELDS: &[GeneratedCollaborationFieldSpec] = &[
     },
 ];
 
+/// The document layout of `Board`.
 pub static BOARD_COLLABORATION_SPEC: GeneratedCollaborationEntitySpec =
     GeneratedCollaborationEntitySpec {
         name: "Board",
@@ -2758,9 +2961,11 @@ pub static BOARD_COLLABORATION_SPEC: GeneratedCollaborationEntitySpec =
         fields: BOARD_COLLABORATION_FIELDS,
     };
 
+/// The document layout of every collaborative entity.
 pub static GENERATED_COLLABORATION_SPECS: &[GeneratedCollaborationEntitySpec] =
     &[NOTE_COLLABORATION_SPEC, BOARD_COLLABORATION_SPEC];
 
+/// The document layout of the collaborative entity named `entity`.
 pub fn generated_collaboration_spec(
     entity: &str,
 ) -> Option<&'static GeneratedCollaborationEntitySpec> {

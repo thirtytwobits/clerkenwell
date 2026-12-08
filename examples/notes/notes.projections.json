@@ -85,6 +85,7 @@
   },
   "$defs": {
     "NoteDocument": {
+      "description": "A note: a title, a body and a status.",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -96,25 +97,30 @@
       ],
       "properties": {
         "note_id": {
+          "description": "The note's id.",
           "type": "string"
         },
         "etag": {
+          "description": "The etag of the accepted state the note was read at.",
           "type": "string",
           "x-clerkenwell": {
             "storage": "derivedRevision"
           }
         },
         "title": {
+          "description": "The note's title. A later write replaces an earlier one.",
           "type": "string",
           "minLength": 1
         },
         "body": {
+          "description": "The note's text. Concurrent edits merge.",
           "type": "string",
           "x-clerkenwell": {
             "storage": "text"
           }
         },
         "status": {
+          "description": "Where the note stands. Concurrent changes are resolved explicitly, and an agent may not change it.",
           "x-clerkenwell": {
             "conflict": "explicit",
             "writers": {
@@ -126,6 +132,7 @@
       }
     },
     "NoteCreateParams": {
+      "description": "A note to create.",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -133,12 +140,14 @@
       ],
       "properties": {
         "title": {
+          "description": "The new note's title.",
           "type": "string",
           "minLength": 1
         }
       }
     },
     "NoteMutationResult": {
+      "description": "The note a mutation wrote.",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -147,22 +156,31 @@
       ],
       "properties": {
         "note_id": {
+          "description": "The note's id.",
           "type": "string"
         },
         "etag": {
+          "description": "The etag of the note's accepted state.",
           "type": "string"
         }
       }
     },
     "NoteDocumentStatus": {
+      "description": "Where a note stands on its way to publication.",
       "type": "string",
       "enum": [
         "draft",
         "review",
         "published"
-      ]
+      ],
+      "enumDescriptions": {
+        "draft": "The note is being written.",
+        "review": "The note is waiting for review.",
+        "published": "The note is published."
+      }
     },
     "NoteSummary": {
+      "description": "A note as the notes list shows it.",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -172,22 +190,27 @@
       ],
       "properties": {
         "note_id": {
+          "description": "The note's id.",
           "type": "string"
         },
         "title": {
+          "description": "The note's title.",
           "type": "string"
         },
         "status": {
+          "description": "Where the note stands.",
           "$ref": "#/$defs/NoteDocumentStatus"
         }
       }
     },
     "NotesListParams": {
+      "description": "The notes list takes no parameters.",
       "type": "object",
       "additionalProperties": false,
       "properties": {}
     },
     "NotesListSnapshot": {
+      "description": "Every note the store holds.",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -195,6 +218,7 @@
       ],
       "properties": {
         "notes": {
+          "description": "A summary of each note.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/NoteSummary"
@@ -203,6 +227,7 @@
       }
     },
     "NotesListPatch": {
+      "description": "A change to the notes list.",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -211,12 +236,17 @@
       ],
       "properties": {
         "kind": {
+          "description": "How the patch changes the list.",
           "type": "string",
           "enum": [
             "reset"
-          ]
+          ],
+          "enumDescriptions": {
+            "reset": "The patch replaces the whole list."
+          }
         },
         "notes": {
+          "description": "A summary of each note after the change.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/NoteSummary"
@@ -225,6 +255,7 @@
       }
     },
     "NoteDeleteParams": {
+      "description": "A note to delete.",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -232,11 +263,13 @@
       ],
       "properties": {
         "note_id": {
+          "description": "The id of the note to delete.",
           "type": "string"
         }
       }
     },
     "NoteDeleteResult": {
+      "description": "What a delete found.",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -244,6 +277,7 @@
       ],
       "properties": {
         "deleted": {
+          "description": "Whether the note existed.",
           "type": "boolean"
         }
       }

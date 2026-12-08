@@ -78,7 +78,9 @@ export type ReplicaUpdateParams = {
   "exchange_mode": CollaborationExchangeMode;
   "base_frontier_base64"?: string;
   "update_base64": string;
+  /** The nonce of every peer block the update's operations are written under. */
   "peer_nonces": string[];
+  /** Why the writer made the change. */
   "intent"?: string;
 };
 
@@ -89,7 +91,9 @@ export type ReplicaUpdateResult = {
   "missing_update_base64": string;
 };
 
+/** Names the Task document an authoring state follows. */
 export type TaskAuthoringParams = {
+  /** The id of the Task. */
   "task_id": string;
 };
 

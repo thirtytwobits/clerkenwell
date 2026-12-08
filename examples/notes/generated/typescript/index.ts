@@ -30,82 +30,130 @@ export type {
 };
 export { resolveCollaborationContainer } from "@clerkenwell/client";
 
+/** A note: a title, a body and a status. */
 export type NoteDocument = {
+  /** The note's id. */
   "note_id": string;
+  /** The etag of the accepted state the note was read at. */
   "etag": string;
+  /** The note's title. A later write replaces an earlier one. */
   "title": string;
+  /** The note's text. Concurrent edits merge. */
   "body": string;
+  /** Where the note stands. Concurrent changes are resolved explicitly, and an agent may not change it. */
   "status": NoteDocumentStatus;
 };
 
+/** A note to create. */
 export type NoteCreateParams = {
+  /** The new note's title. */
   "title": string;
 };
 
+/** The note a mutation wrote. */
 export type NoteMutationResult = {
+  /** The note's id. */
   "note_id": string;
+  /** The etag of the note's accepted state. */
   "etag": string;
 };
 
+/** Where a note stands on its way to publication. */
 export type NoteDocumentStatus = "draft" | "review" | "published";
 
+/** A note as the notes list shows it. */
 export type NoteSummary = {
+  /** The note's id. */
   "note_id": string;
+  /** The note's title. */
   "title": string;
+  /** Where the note stands. */
   "status": NoteDocumentStatus;
 };
 
+/** The notes list takes no parameters. */
 export type NotesListParams = {};
 
+/** Every note the store holds. */
 export type NotesListSnapshot = {
+  /** A summary of each note. */
   "notes": NoteSummary[];
 };
 
+/** A change to the notes list. */
 export type NotesListPatch = {
+  /** How the patch changes the list. */
   "kind": "reset";
+  /** A summary of each note after the change. */
   "notes": NoteSummary[];
 };
 
+/** A note to delete. */
 export type NoteDeleteParams = {
+  /** The id of the note to delete. */
   "note_id": string;
 };
 
+/** What a delete found. */
 export type NoteDeleteResult = {
+  /** Whether the note existed. */
   "deleted": boolean;
 };
 
+/** What an import is judged against when it commits. */
 export type CollaborationImportFence =
   | {
   "kind": "frontier";
 }
   | {
   "kind": "etag";
+  /** The etag the writer read the document at. */
   "expected_etag": string;
 };
 
+/** An import of the operations a replica wrote. */
 export type ReplicaUpdateParams = {
+  /** The id of the Note. */
   "note_id": string;
+  /** The id the writer gives the import. */
   "operation_id": string;
+  /** The layout version the update's operations are written in. */
   "collaboration_schema_version": number;
+  /** What the import is judged against when it commits. */
   "fence": CollaborationImportFence;
+  /** Whether the import creates the document or edits it. */
   "exchange_mode": CollaborationExchangeMode;
+  /** The frontier the update's operations follow. Required for incremental imports under either fence. */
   "base_frontier_base64"?: string;
+  /** The operations to import. */
   "update_base64": string;
+  /** The nonce of every peer block the update's operations are written under. */
   "peer_nonces": string[];
+  /** Why the writer made the change. */
   "intent"?: string;
 };
 
+/** What an import left accepted. */
 export type ReplicaUpdateResult = {
+  /** The id of the Note. */
   "note_id": string;
+  /** The id of the import. */
   "operation_id": string;
+  /** Whether the store had already accepted the import. */
   "duplicate": boolean;
+  /** The layout version the accepted document's operations are written in. */
   "collaboration_schema_version": number;
+  /** The accepted state's etag. */
   "etag": string;
+  /** The frontier of the accepted state. */
   "accepted_frontier_base64": string;
+  /** The accepted operations the writer lacks: those beyond its base frontier and the update it sent. */
   "missing_update_base64": string;
 };
 
+/** Names the Note document an authoring state follows. */
 export type NoteAuthoringParams = {
+  /** The id of the Note. */
   "note_id": string;
 };
 
