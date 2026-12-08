@@ -167,9 +167,17 @@ test("an initial subscribe refusal preserves the original error", async t => {
   const state = view.states.at(-1);
   assert.ok(state?.status === "error");
   assert.equal(state.error, refusal);
+  assert.equal("value" in state, false);
 });
 
-test("a failed patch reports an error and the resynchronised snapshot restores ready", async t => {
+function failedPatch(source: Source, id: number, from: number) {
+  source.emit({
+    kind: "patch", subscription_id: id, from_revision: from, to_revision: from + 1,
+    patch: { projection: "notes.byId", value: { kind: "remove", note_id: "a" } }
+  });
+}
+
+test("a failed patch reports an error with the last value and the resynchronised snapshot restores ready", async t => {
   const source = transportHarness();
   const view = mount(t, source);
   await view.render({ note_id: "a" });
@@ -178,14 +186,43 @@ test("a failed patch reports an error and the resynchronised snapshot restores r
     snapshot(source, 3, 1, "Original");
   });
   assert.equal(view.container.textContent, "Original");
-  await act(() => source.emit({
-    kind: "patch", subscription_id: 3, from_revision: 2, to_revision: 3,
-    patch: { projection: "notes.byId", value: { kind: "remove", note_id: "a" } }
-  }));
+  const original = view.states.at(-1);
+  assert.ok(original?.status === "ready");
+  await act(() => failedPatch(source, 3, 2));
   assert.equal(view.container.textContent, "error");
+  const failed = view.states.at(-1);
+  assert.ok(failed?.status === "error");
+  assert.equal(failed.value, original.value);
   assert.deepEqual(source.resynced, [3]);
   await act(() => snapshot(source, 3, 4, "Recovered"));
   assert.equal(view.container.textContent, "Recovered");
+});
+
+test("each later failure keeps the delivered value, and a fresh watch starts without it", async t => {
+  const source = transportHarness();
+  const view = mount(t, source);
+  await view.render({ note_id: "a" });
+  await act(() => {
+    source.pending[0]!.resolve({ subscription_id: 4, revision: 1 });
+    snapshot(source, 4, 1, "Kept");
+  });
+  const kept = view.states.at(-1);
+  assert.ok(kept?.status === "ready");
+  await act(() => failedPatch(source, 4, 2));
+  const first = view.states.at(-1);
+  await act(() => failedPatch(source, 4, 3));
+  const second = view.states.at(-1);
+  assert.ok(first?.status === "error" && second?.status === "error");
+  assert.notEqual(first.error, second.error);
+  assert.equal(second.value, kept.value);
+
+  const fresh = view.states.length;
+  await view.render({ note_id: "b" });
+  assert.deepEqual(view.states[fresh], { status: "loading" });
+  await act(() => source.pending[1]!.reject(new RefusedRequest("Refused")));
+  const refused = view.states.at(-1);
+  assert.ok(refused?.status === "error");
+  assert.equal("value" in refused, false);
 });
 
 test("disabled inputs and server rendering share loading and start no watch", async t => {
@@ -272,7 +309,7 @@ test("an up-to-date resume restores ready after a failed reconnect without anoth
   });
   const error = new Error("Connection lost during subscribe");
   await act(() => source.pending[1]!.reject(error));
-  assert.deepEqual(view.states.at(-1), { status: "error", error });
+  assert.deepEqual(view.states.at(-1), { status: "error", error, value: saved.value });
 
   await act(() => {
     source.connection("disconnected");

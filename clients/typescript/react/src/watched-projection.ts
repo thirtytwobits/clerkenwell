@@ -14,11 +14,14 @@ import { useEffect, useMemo } from "react";
 import { useProjectionSnapshot } from "./hooks.js";
 import { ProjectionExternalStore } from "./store.js";
 
-/** The materialised value or failure of a watch. A disabled watch is loading. */
+/**
+ * The materialised value or failure of a watch. A failure keeps the last value the watch
+ * delivered, if it delivered one. A disabled watch is loading.
+ */
 export type WatchedProjection<T> =
   | { readonly status: "loading" }
   | { readonly status: "ready"; readonly value: T }
-  | { readonly status: "error"; readonly error: unknown };
+  | { readonly status: "error"; readonly error: unknown; readonly value?: T };
 
 const loading = Object.freeze({ status: "loading" } as const);
 const idle = new ProjectionExternalStore(loading);
@@ -66,9 +69,10 @@ export function useWatchedProjection<M extends ProjectionModel, P extends Projec
     const onError = (error: unknown) => {
       if (signal.aborted) return;
       const previous = watch.store.getSnapshot();
-      if (previous.status !== "error" || !Object.is(previous.error, error)) {
-        watch.store.setSnapshot({ status: "error", error });
-      }
+      if (previous.status === "error" && Object.is(previous.error, error)) return;
+      watch.store.setSnapshot(previous.status === "loading" || !("value" in previous)
+        ? { status: "error", error }
+        : { status: "error", error, value: previous.value });
     };
     void watchProjection<M, P>({
       client: watch.client,
