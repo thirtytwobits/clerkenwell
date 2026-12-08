@@ -1,8 +1,11 @@
-//! The committed bindings are what the generator makes of the definition.
+//! The committed bindings are what the generator makes of the definition, and
+//! they carry the definition's descriptions.
 
 use std::path::Path;
 
 use clerkenwell_codegen::{generate, Config, Mode};
+use clerkenwell_example_notes::model;
+use serde_json::Value;
 
 #[test]
 fn the_committed_bindings_pass_check() {
@@ -11,4 +14,88 @@ fn the_committed_bindings_pass_check() {
             .expect("the example's generator configuration loads");
     let stale = generate(&config, Mode::Check).expect("the committed bindings are current");
     assert!(stale.is_empty(), "{stale:?}");
+}
+
+/// The definition as written, before the generator adds its own declarations.
+fn definition() -> Value {
+    let text = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("notes.projections.json"),
+    )
+    .expect("the definition is readable");
+    serde_json::from_str(&text).expect("the definition is JSON")
+}
+
+/// The schema `schemars` derives for each type the definition declares.
+fn derived() -> Vec<(&'static str, Value)> {
+    macro_rules! schemas {
+        ($($name:ident),* $(,)?) => {
+            vec![$((
+                stringify!($name),
+                serde_json::to_value(schemars::schema_for!(model::$name)).expect("a schema"),
+            )),*]
+        };
+    }
+    schemas![
+        NoteDocument,
+        NoteCreateParams,
+        NoteMutationResult,
+        NoteDocumentStatus,
+        NoteSummary,
+        NotesListParams,
+        NotesListSnapshot,
+        NotesListPatch,
+        NoteDeleteParams,
+        NoteDeleteResult,
+    ]
+}
+
+/// The definition describes every type and property, so each comparison is of
+/// two descriptions and none is of two absences.
+#[test]
+fn a_derived_schema_carries_the_descriptions_of_its_type_and_properties() {
+    let definition = definition();
+    let derived = derived();
+    assert_eq!(
+        derived.len(),
+        definition["$defs"].as_object().expect("the types").len(),
+        "every declared type is compared"
+    );
+    for (name, schema) in derived {
+        let declared = &definition["$defs"][name];
+        assert!(declared["description"].is_string(), "{name} is described");
+        assert_eq!(schema["description"], declared["description"], "{name}");
+        for (property, declared) in declared["properties"].as_object().into_iter().flatten() {
+            assert!(
+                declared["description"].is_string(),
+                "{name}.{property} is described"
+            );
+            assert_eq!(
+                schema["properties"][property]["description"], declared["description"],
+                "{name}.{property}"
+            );
+        }
+    }
+}
+
+/// The generator declares the import mutation's parameters, its result and
+/// the fence an import names.
+#[test]
+fn the_types_the_generator_declares_describe_themselves_and_their_members() {
+    for schema in [
+        schemars::schema_for!(model::ReplicaUpdateParams),
+        schemars::schema_for!(model::ReplicaUpdateResult),
+        schemars::schema_for!(model::NoteAuthoringParams),
+    ] {
+        let schema = serde_json::to_value(schema).expect("a schema");
+        assert!(schema["description"].is_string(), "{schema}");
+        for (name, property) in schema["properties"].as_object().expect("its members") {
+            assert!(property["description"].is_string(), "{name}: {property}");
+        }
+    }
+    let fence = serde_json::to_value(schemars::schema_for!(model::CollaborationImportFence))
+        .expect("a schema");
+    assert!(fence["description"].is_string(), "{fence}");
+    for variant in fence["oneOf"].as_array().expect("the fence's variants") {
+        assert!(variant["description"].is_string(), "{variant}");
+    }
 }

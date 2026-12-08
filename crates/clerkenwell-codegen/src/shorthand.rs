@@ -211,38 +211,58 @@ fn derive(
 }
 
 const IMPORT_FENCE: &str = r#"{
-  "type":"object","discriminator":"kind","oneOf":{
-    "frontier":{"type":"object","additionalProperties":false,"properties":{}},
+  "type":"object","discriminator":"kind",
+  "description":"What an import is judged against when it commits.",
+  "oneOf":{
+    "frontier":{"type":"object","additionalProperties":false,"properties":{},
+                "description":"Operations after the base frontier merge under each field's conflict policy."},
     "etag":{"type":"object","additionalProperties":false,"required":["expected_etag"],
-            "properties":{"expected_etag":{"type":"string","minLength":1}}}
+            "description":"The accepted document must still be the one read at the expected etag.",
+            "properties":{"expected_etag":{"type":"string","minLength":1,
+                                           "description":"The etag the writer read the document at."}}}
   }
 }"#;
 
 const IMPORT_PARAMS: &str = r##"{
   "type":"object","additionalProperties":false,
+  "description":"An import of the operations a replica wrote.",
   "required":["operation_id","collaboration_schema_version","exchange_mode","fence","update_base64","peer_nonces"],
   "properties":{
-    "operation_id":{"type":"string","minLength":1},
-    "collaboration_schema_version":{"type":"integer","minimum":1,"maximum":4294967295},
-    "fence":{"$ref":"#/$defs/CollaborationImportFence"},
-    "exchange_mode":{"$ref":"#/$defs/CollaborationExchangeMode"},
-    "base_frontier_base64":{"type":"string","description":"Required for incremental imports under either fence."},
-    "update_base64":{"type":"string","minLength":1},
+    "operation_id":{"type":"string","minLength":1,"description":"The id the writer gives the import."},
+    "collaboration_schema_version":{"type":"integer","minimum":1,"maximum":4294967295,
+                                    "description":"The layout version the update's operations are written in."},
+    "fence":{"$ref":"#/$defs/CollaborationImportFence","description":"What the import is judged against when it commits."},
+    "exchange_mode":{"$ref":"#/$defs/CollaborationExchangeMode","description":"Whether the import creates the document or edits it."},
+    "base_frontier_base64":{"type":"string","description":"The frontier the update's operations follow. Required for incremental imports under either fence."},
+    "update_base64":{"type":"string","minLength":1,"description":"The operations to import."},
     "peer_nonces":{"type":"array","description":"The nonce of every peer block the update's operations are written under.","items":{"type":"string"}},
     "intent":{"type":"string","description":"Why the writer made the change."}
   }
 }"##;
 const IMPORT_RESULT: &str = r#"{
   "type":"object","additionalProperties":false,
+  "description":"What an import left accepted.",
   "required":["operation_id","duplicate","collaboration_schema_version","etag","accepted_frontier_base64","missing_update_base64"],
   "properties":{
-    "operation_id":{"type":"string","minLength":1},"duplicate":{"type":"boolean"},
-    "collaboration_schema_version":{"type":"integer","minimum":1,"maximum":4294967295},
-    "etag":{"type":"string"},"accepted_frontier_base64":{"type":"string"},"missing_update_base64":{"type":"string"}
+    "operation_id":{"type":"string","minLength":1,"description":"The id of the import."},
+    "duplicate":{"type":"boolean","description":"Whether the store had already accepted the import."},
+    "collaboration_schema_version":{"type":"integer","minimum":1,"maximum":4294967295,
+                                    "description":"The layout version the accepted document's operations are written in."},
+    "etag":{"type":"string","description":"The accepted state's etag."},
+    "accepted_frontier_base64":{"type":"string","description":"The frontier of the accepted state."},
+    "missing_update_base64":{"type":"string","description":"The accepted operations the writer lacks: those beyond its base frontier and the update it sent."}
   }
 }"#;
 
-fn addressed_schema(template: &str, address: &[&str], context: &str) -> Result<Json> {
+/// `template` with the parameters that address an `entity` document, whose
+/// id is `id`, declared and required before its own.
+fn addressed_schema(
+    template: &str,
+    entity: &str,
+    id: &str,
+    address: &[&str],
+    context: &str,
+) -> Result<Json> {
     let Json::Object(mut schema) = Json::parse(template).expect("generator schema is JSON") else {
         unreachable!()
     };
@@ -252,7 +272,10 @@ fn addressed_schema(template: &str, address: &[&str], context: &str) -> Result<J
         if protocol.contains_key(key) || properties.contains_key(key) {
             return refuse(format!("{context} repeats the parameter {key}."));
         }
-        properties.insert(*key, Object::from_iter([("type", "string".into())]).into());
+        properties.insert(
+            *key,
+            crate::expand::address_parameter(entity, id, key).into(),
+        );
     }
     properties.spread(protocol);
     let mut required = address.to_vec();
@@ -310,7 +333,10 @@ fn declare_import(
                 "{context} cannot generate the already declared $defs.{type_name}."
             ));
         }
-        defs.insert(type_name, addressed_schema(template, keys, &context)?);
+        defs.insert(
+            type_name,
+            addressed_schema(template, entity, id, keys, &context)?,
+        );
         mutation.insert(
             role,
             Object::from_iter([("$ref", format!("#/$defs/{type_name}").into())]).into(),

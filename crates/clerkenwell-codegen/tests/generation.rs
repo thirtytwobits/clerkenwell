@@ -1287,3 +1287,121 @@ fn a_record_with_a_long_name_satisfies_rustfmt() {
     let definition = testing::definition(document).expect("valid");
     assert_rustfmt_clean(&definition, &notebook_config());
 }
+
+/// The notebook definition with a description at each of `descriptions`'
+/// pointers.
+fn described(descriptions: &[(&str, &str)]) -> Definition {
+    let mut document = notebook_document();
+    for (pointer, description) in descriptions {
+        set(
+            &mut document,
+            &format!("{pointer}/description"),
+            (*description).into(),
+        );
+    }
+    validate(document).expect("a description keeps the definition valid")
+}
+
+/// A description documents the Rust item its schema generates: a union, each
+/// variant, a variant's field and the struct of an open variant. A documented
+/// field keeps its variant from one line, as rustfmt lays it out.
+#[test]
+fn a_described_union_documents_its_variants_and_their_fields() {
+    let definition = described(&[
+        ("/$defs/TaskState", "Where a task stands."),
+        (
+            "/$defs/TaskState/oneOf/delegated",
+            "Another task carries the work.",
+        ),
+        (
+            "/$defs/TaskState/oneOf/delegated/properties/to",
+            "The task that carries the work.\n\nIts own state says where the work stands.",
+        ),
+        (
+            "/$defs/SyncCursor/oneOf/start",
+            "Before the first exchange.",
+        ),
+        (
+            "/$defs/SyncFailure/oneOf/transport",
+            "The connection failed.",
+        ),
+        (
+            "/$defs/SyncFailure/oneOf/refused",
+            "The peer refused the exchange.",
+        ),
+        (
+            "/$defs/SyncFailure/oneOf/refused/properties/reason",
+            "Why the peer refused.",
+        ),
+    ]);
+    let rust = build_outputs(&definition, &notebook_config())
+        .expect("renders")
+        .rust_model;
+    let derive = "#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema, PartialEq)]";
+    for documented in [
+        format!("/// Where a task stands.\n{derive}\n#[serde(tag = \"phase\", deny_unknown_fields)]\npub enum TaskState {{"),
+        [
+            "    /// Another task carries the work.",
+            "    #[serde(rename = \"delegated\")]",
+            "    Delegated {",
+            "        /// The task that carries the work.",
+            "        ///",
+            "        /// Its own state says where the work stands.",
+            "        to: Box<TaskState>,",
+            "    },",
+        ]
+        .join("\n"),
+        "    /// Before the first exchange.\n    #[serde(rename = \"start\")]\n    Start(SyncCursorStart),".to_owned(),
+        format!("/// Before the first exchange.\n{derive}\npub struct SyncCursorStart {{"),
+        "    /// The connection failed.\n    #[serde(rename = \"transport\")]\n    Transport(SyncTransportFailure),".to_owned(),
+        [
+            "    /// The peer refused the exchange.",
+            "    #[serde(rename = \"refused\")]",
+            "    Refused {",
+            "        /// Why the peer refused.",
+            "        reason: String,",
+            "    },",
+        ]
+        .join("\n"),
+    ] {
+        assert!(rust.contains(&documented), "the model lacks:\n{documented}");
+    }
+    assert_rustfmt_clean(&definition, &notebook_config());
+}
+
+/// The TypeScript model carries a type's and a property's description as a
+/// JSDoc comment, each line of the description a line of the comment. A
+/// description cannot end the comment that holds it.
+#[test]
+fn typescript_carries_a_types_and_a_propertys_description() {
+    let definition = described(&[
+        ("/$defs/Attachment", "A file attached to a note."),
+        (
+            "/$defs/Attachment/properties/file_name",
+            "The file's name.\nIts extension is part of the name.",
+        ),
+        (
+            "/$defs/Attachment/properties/size_bytes",
+            "The file's size */ in bytes.",
+        ),
+    ]);
+    let typescript = build_outputs(&definition, &notebook_config())
+        .expect("renders")
+        .typescript_model;
+    let documented = [
+        "/** A file attached to a note. */",
+        "export type Attachment = {",
+        "  /**",
+        "   * The file's name.",
+        "   * Its extension is part of the name.",
+        "   */",
+        "  \"file_name\": string;",
+        "  /** The file's size *\\/ in bytes. */",
+        "  \"size_bytes\": number;",
+    ]
+    .join("\n");
+    assert!(
+        typescript.contains(&documented),
+        "the model lacks:\n{documented}"
+    );
+}

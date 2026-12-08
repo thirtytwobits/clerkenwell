@@ -104,7 +104,9 @@ pub struct ReplicaUpdateParams {
     pub base_frontier_base64: Option<String>,
     #[schemars(transform = SchemaConstraint::new("", "minLength", SchemaConstraintValue::Integer(1)))]
     pub update_base64: String,
+    /// The nonce of every peer block the update's operations are written under.
     pub peer_nonces: Vec<String>,
+    /// Why the writer made the change.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub intent: Option<String>,
 }
@@ -118,32 +120,45 @@ pub struct ReplicaUpdateResult {
     pub missing_update_base64: String,
 }
 
+/// Names the Task document an authoring state follows.
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct TaskAuthoringParams {
+    /// The id of the Task.
     pub task_id: String,
 }
 
+/// The definition's namespace.
 pub const NAMESPACE: &str = "tasks";
 
+/// The name of the `Task` entity.
 pub const TASK_ENTITY: &str = "Task";
 
+/// The name of the `tasks.list` projection.
 pub const TASKS_LIST_PROJECTION: &str = "tasks.list";
+/// The name of the `tasks.authoringState` projection.
 pub const TASKS_AUTHORING_STATE_PROJECTION: &str = "tasks.authoringState";
 
+/// The name of the `task.create` mutation.
 pub const TASK_CREATE_MUTATION: &str = "task.create";
+/// The name of the `task.importUpdate` mutation.
 pub const TASK_IMPORT_UPDATE_MUTATION: &str = "task.importUpdate";
 
+/// The name of the `task.closeAll` command.
 pub const TASK_CLOSE_ALL_COMMAND: &str = "task.closeAll";
 
+/// A projection the definition declares.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ProjectionName {
+    /// The `tasks.list` projection.
     TasksList,
+    /// The `tasks.authoringState` projection.
     TasksAuthoringState,
 }
 
 #[rustfmt::skip]
 impl ProjectionName {
+    /// The projection's name.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::TasksList => {
@@ -155,6 +170,7 @@ impl ProjectionName {
         }
     }
 
+    /// The projection `value` names, when it names one.
     pub fn parse(value: &str) -> Option<Self> {
         match value {
             TASKS_LIST_PROJECTION => {
@@ -168,14 +184,18 @@ impl ProjectionName {
     }
 }
 
+/// A mutation the definition declares.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MutationName {
+    /// The `task.create` mutation.
     TaskCreate,
+    /// The `task.importUpdate` mutation.
     TaskImportUpdate,
 }
 
 #[rustfmt::skip]
 impl MutationName {
+    /// The mutation's name.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::TaskCreate => {
@@ -187,6 +207,7 @@ impl MutationName {
         }
     }
 
+    /// The mutation `value` names, when it names one.
     pub fn parse(value: &str) -> Option<Self> {
         match value {
             TASK_CREATE_MUTATION => {
@@ -200,13 +221,16 @@ impl MutationName {
     }
 }
 
+/// A command the definition declares.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CommandName {
+    /// The `task.closeAll` command.
     TaskCloseAll,
 }
 
 #[rustfmt::skip]
 impl CommandName {
+    /// The command's name.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::TaskCloseAll => {
@@ -215,6 +239,7 @@ impl CommandName {
         }
     }
 
+    /// The command `value` names, when it names one.
     pub fn parse(value: &str) -> Option<Self> {
         match value {
             TASK_CLOSE_ALL_COMMAND => {
@@ -225,17 +250,24 @@ impl CommandName {
     }
 }
 
+/// The name of every entity, in the definition's order.
 pub const ENTITY_NAMES: &[&str] = &["Task"];
+/// The name of every projection, in the definition's order.
 pub const PROJECTION_NAMES: &[&str] = &["tasks.list", "tasks.authoringState"];
+/// The name of every mutation, in the definition's order.
 pub const MUTATION_NAMES: &[&str] = &["task.create", "task.importUpdate"];
+/// The name of every command, in the definition's order.
 pub const COMMAND_NAMES: &[&str] = &["task.closeAll"];
 
+/// A projection's snapshot, tagged with the projection's name.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "projection", content = "value", deny_unknown_fields)]
 #[allow(clippy::large_enum_variant)]
 pub enum ProjectionTransportSnapshot {
+    /// The snapshot of `tasks.list`.
     #[serde(rename = "tasks.list")]
     TasksList(TasksListSnapshot),
+    /// The snapshot of `tasks.authoringState`.
     #[serde(rename = "tasks.authoringState")]
     TasksAuthoringState(AuthoringState),
 }
@@ -249,27 +281,34 @@ impl GeneratedTransportValue for ProjectionTransportSnapshot {
     }
 }
 
+/// A projection's patch, tagged with the projection's name.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "projection", content = "value", deny_unknown_fields)]
 #[allow(clippy::large_enum_variant)]
 pub enum ProjectionTransportPatch {
+    /// The patch of `tasks.list`.
     #[serde(rename = "tasks.list")]
     TasksList(TasksListPatch),
+    /// The patch of `tasks.authoringState`.
     #[serde(rename = "tasks.authoringState")]
     TasksAuthoringState(AuthoringStatePatch),
 }
 
+/// A mutation's result, tagged with the mutation's name.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "mutation", content = "value", deny_unknown_fields)]
 #[allow(clippy::large_enum_variant)]
 pub enum ProjectionTransportMutationResult {
+    /// The result of `task.create`.
     #[serde(rename = "task.create")]
     TaskCreate(TaskCreateResult),
+    /// The result of `task.importUpdate`.
     #[serde(rename = "task.importUpdate")]
     TaskImportUpdate(ReplicaUpdateResult),
 }
 
 impl ProjectionTransportMutationResult {
+    /// The mutation the result answers.
     pub const fn mutation_name(&self) -> MutationName {
         match self {
             Self::TaskCreate(_) => MutationName::TaskCreate,
@@ -287,15 +326,18 @@ impl GeneratedTransportValue for ProjectionTransportMutationResult {
     }
 }
 
+/// A command's result, tagged with the command's name.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "command", content = "value", deny_unknown_fields)]
 #[allow(clippy::large_enum_variant)]
 pub enum ProjectionTransportCommandResult {
+    /// The result of `task.closeAll`.
     #[serde(rename = "task.closeAll")]
     TaskCloseAll(TaskCloseAllResult),
 }
 
 impl ProjectionTransportCommandResult {
+    /// The command the result answers.
     pub const fn command_name(&self) -> CommandName {
         match self {
             Self::TaskCloseAll(_) => CommandName::TaskCloseAll,
@@ -311,19 +353,30 @@ impl GeneratedTransportValue for ProjectionTransportCommandResult {
     }
 }
 
+/// The JSON Schema of the `tasks.list` projection's parameters.
 pub const TASKS_LIST_PROJECTION_PARAMS_SCHEMA: &str =
     r#"{"type":"object","additionalProperties":false,"properties":{}}"#;
+/// The JSON Schema of the `tasks.list` projection's snapshot.
 pub const TASKS_LIST_PROJECTION_SNAPSHOT_SCHEMA: &str = r##"{"type":"object","additionalProperties":false,"required":["tasks"],"properties":{"tasks":{"type":"array","items":{"$ref":"#/$defs/TaskSummary"}}},"$defs":{"TaskStatus":{"type":"string","enum":["open","closed"]},"TaskSummary":{"type":"object","additionalProperties":false,"required":["task_id","title","status"],"properties":{"task_id":{"type":"string"},"title":{"type":"string"},"status":{"$ref":"#/$defs/TaskStatus"}}}}}"##;
-pub const TASKS_AUTHORING_STATE_PROJECTION_PARAMS_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"required":["task_id"],"properties":{"task_id":{"type":"string"}}}"#;
+/// The JSON Schema of the `tasks.authoringState` projection's parameters.
+pub const TASKS_AUTHORING_STATE_PROJECTION_PARAMS_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"description":"Names the Task document an authoring state follows.","required":["task_id"],"properties":{"task_id":{"type":"string","description":"The id of the Task."}}}"#;
+/// The JSON Schema of the `tasks.authoringState` projection's snapshot.
 pub const TASKS_AUTHORING_STATE_PROJECTION_SNAPSHOT_SCHEMA: &str = r##"{"type":"object","additionalProperties":false,"required":["schema_version","accepted_frontier_base64","update_base64","etag","exchange_modes","peer_block","replaces_held"],"properties":{"schema_version":{"type":"integer","minimum":0,"maximum":4294967295,"description":"The layout version the document's operations are written in."},"accepted_frontier_base64":{"type":"string","description":"The frontier of the accepted state this delivery leaves its client holding."},"update_base64":{"type":"string","description":"A shallow snapshot for bootstrap or resync, or the operations after a known frontier."},"etag":{"type":"string","description":"The accepted state's etag."},"exchange_modes":{"type":"array","items":{"$ref":"#/$defs/CollaborationExchangeMode"},"description":"How the store accepts an import of this document."},"peer_block":{"$ref":"#/$defs/AuthoringPeerBlock"},"replaces_held":{"type":"boolean","description":"Whether the client replaces what it holds with this delivery, because what it named holding is not of this document's history."}},"$defs":{"AuthoringPeerBlock":{"type":"object","additionalProperties":false,"required":["nonce","base","index_bits"],"description":"A block of peers allocated to the subscriber: every peer whose bits above the low index_bits are base's. An import names the block by its nonce.","properties":{"nonce":{"type":"string"},"base":{"type":"string","description":"The block's first peer, in decimal."},"index_bits":{"type":"integer","minimum":0,"maximum":4294967295}}},"CollaborationExchangeMode":{"type":"string","enum":["incremental","bootstrap"],"description":"Whether an import creates a document (bootstrap) or edits one (incremental)."}}}"##;
+/// The JSON Schema of the `task.create` mutation's parameters.
 pub const TASK_CREATE_MUTATION_PARAMS_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"required":["title"],"properties":{"title":{"type":"string","minLength":1}}}"#;
+/// The JSON Schema of the `task.create` mutation's result.
 pub const TASK_CREATE_MUTATION_RESULT_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"required":["task_id","etag"],"properties":{"task_id":{"type":"string"},"etag":{"type":"string"}}}"#;
+/// The JSON Schema of the `task.importUpdate` mutation's parameters.
 pub const TASK_IMPORT_UPDATE_MUTATION_PARAMS_SCHEMA: &str = r##"{"type":"object","additionalProperties":false,"required":["task_id","operation_id","exchange_mode","update_base64","peer_nonces"],"properties":{"task_id":{"type":"string"},"operation_id":{"type":"string","minLength":1},"exchange_mode":{"$ref":"#/$defs/CollaborationExchangeMode"},"base_frontier_base64":{"type":"string"},"update_base64":{"type":"string","minLength":1},"peer_nonces":{"type":"array","description":"The nonce of every peer block the update's operations are written under.","items":{"type":"string"}},"intent":{"type":"string","description":"Why the writer made the change."}},"$defs":{"CollaborationExchangeMode":{"type":"string","enum":["incremental","bootstrap"],"description":"Whether an import creates a document (bootstrap) or edits one (incremental)."}}}"##;
+/// The JSON Schema of the `task.importUpdate` mutation's result.
 pub const TASK_IMPORT_UPDATE_MUTATION_RESULT_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"required":["task_id","etag","accepted_frontier_base64","missing_update_base64"],"properties":{"task_id":{"type":"string"},"etag":{"type":"string"},"accepted_frontier_base64":{"type":"string"},"missing_update_base64":{"type":"string"}}}"#;
+/// The JSON Schema of the `task.closeAll` command's parameters.
 pub const TASK_CLOSE_ALL_COMMAND_PARAMS_SCHEMA: &str =
     r#"{"type":"object","additionalProperties":false,"properties":{}}"#;
+/// The JSON Schema of the `task.closeAll` command's result.
 pub const TASK_CLOSE_ALL_COMMAND_RESULT_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"required":["closed"],"properties":{"closed":{"type":"integer","minimum":0}}}"#;
 
+/// Every projection the definition declares.
 pub static GENERATED_PROJECTION_SPECS: &[GeneratedProjectionSpec] = &[
     GeneratedProjectionSpec {
         name: TASKS_LIST_PROJECTION,
@@ -348,6 +401,7 @@ pub static GENERATED_PROJECTION_SPECS: &[GeneratedProjectionSpec] = &[
     },
 ];
 
+/// Every mutation the definition declares.
 pub static GENERATED_MUTATION_SPECS: &[GeneratedMutationSpec] = &[
     GeneratedMutationSpec {
         name: TASK_CREATE_MUTATION,
@@ -366,6 +420,7 @@ pub static GENERATED_MUTATION_SPECS: &[GeneratedMutationSpec] = &[
     },
 ];
 
+/// Every command the definition declares.
 pub static GENERATED_COMMAND_SPECS: &[GeneratedCommandSpec] = &[GeneratedCommandSpec {
     name: TASK_CLOSE_ALL_COMMAND,
     description: "Closes every open task, and returns how many it closed.",
@@ -374,6 +429,7 @@ pub static GENERATED_COMMAND_SPECS: &[GeneratedCommandSpec] = &[GeneratedCommand
     result_schema: TASK_CLOSE_ALL_COMMAND_RESULT_SCHEMA,
 }];
 
+/// How each entity is authored, and the mutations that touch it.
 pub static GENERATED_ENTITY_AUTHORING_SPECS: &[GeneratedEntityAuthoringSpec] =
     &[GeneratedEntityAuthoringSpec {
         entity: "Task",
@@ -382,8 +438,10 @@ pub static GENERATED_ENTITY_AUTHORING_SPECS: &[GeneratedEntityAuthoringSpec] =
         planning_mutations: &[],
     }];
 
+/// The version of the definition's collaboration section.
 pub const COLLABORATION_DEFINITION_VERSION: u32 = 1;
 
+/// The collaborative fields of `Task`.
 pub static TASK_COLLABORATION_FIELDS: &[GeneratedCollaborationFieldSpec] = &[
     GeneratedCollaborationFieldSpec {
         path: "task_id",
@@ -487,6 +545,7 @@ pub static TASK_COLLABORATION_FIELDS: &[GeneratedCollaborationFieldSpec] = &[
     },
 ];
 
+/// The document layout of `Task`.
 pub static TASK_COLLABORATION_SPEC: GeneratedCollaborationEntitySpec =
     GeneratedCollaborationEntitySpec {
         name: "Task",
@@ -500,9 +559,11 @@ pub static TASK_COLLABORATION_SPEC: GeneratedCollaborationEntitySpec =
         fields: TASK_COLLABORATION_FIELDS,
     };
 
+/// The document layout of every collaborative entity.
 pub static GENERATED_COLLABORATION_SPECS: &[GeneratedCollaborationEntitySpec] =
     &[TASK_COLLABORATION_SPEC];
 
+/// The document layout of the collaborative entity named `entity`.
 pub fn generated_collaboration_spec(
     entity: &str,
 ) -> Option<&'static GeneratedCollaborationEntitySpec> {

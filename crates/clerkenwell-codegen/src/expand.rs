@@ -174,7 +174,10 @@ pub(crate) fn expand(mut document: Object) -> Result<Object> {
             }
             params.insert(0, id);
         }
-        defs.insert(params_name.as_str(), parameters(&params));
+        defs.insert(
+            params_name.as_str(),
+            parameters(name, entity.str_field("id"), &params),
+        );
         projections.insert(
             projection,
             parse(&format!(
@@ -204,18 +207,42 @@ pub(crate) fn expand(mut document: Object) -> Result<Object> {
     Ok(document)
 }
 
-/// An object schema requiring every one of `names` as a string.
-fn parameters(names: &[&str]) -> Json {
+/// An object schema requiring every one of `names` as a string: the
+/// parameters that name one `entity` document, whose id is `id`.
+fn parameters(entity: &str, id: &str, names: &[&str]) -> Json {
     let properties: Vec<String> = names
         .iter()
-        .map(|name| format!(r#"{}: {{ "type": "string" }}"#, quote(name)))
+        .map(|name| {
+            format!(
+                "{}: {}",
+                quote(name),
+                Json::from(address_parameter(entity, id, name)).stringify()
+            )
+        })
         .collect();
     let required: Vec<String> = names.iter().map(|name| quote(name)).collect();
     parse(&format!(
-        r#"{{ "type": "object", "additionalProperties": false, "required": [{}], "properties": {{ {} }} }}"#,
+        r#"{{ "type": "object", "additionalProperties": false, "description": {}, "required": [{}], "properties": {{ {} }} }}"#,
+        quote(&format!(
+            "Names the {entity} document an authoring state follows."
+        )),
         required.join(", "),
         properties.join(", "),
     ))
+}
+
+/// The schema of `name`, a parameter that addresses an `entity` document: the
+/// document's `id`, or a parameter that chooses its store.
+pub(crate) fn address_parameter(entity: &str, id: &str, name: &str) -> Object {
+    let description = if name == id {
+        format!("The id of the {entity}.")
+    } else {
+        format!("Chooses the store the {entity} lives in.")
+    };
+    Object::from_iter([
+        ("type", "string".into()),
+        ("description", description.into()),
+    ])
 }
 
 fn section(document: &Object, key: &str) -> Object {

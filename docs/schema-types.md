@@ -59,6 +59,16 @@ schema. `enumDescriptions` maps a string enum's values to descriptions; Rust doc
 variant with its description, and the generated JSON Schema writes the enum as described
 constants.
 
+A `description` documents what its schema generates. In Rust that is the type, the field or
+the union variant, and the schema `schemars` derives carries the description. In TypeScript
+that is the type or the member, as a JSDoc comment. A string enum declared in a property is
+documented with the description of the schema that lists its values. Rust reads a description
+as Markdown.
+
+The generator documents every item it writes of its own accord. A Rust model whose definition
+describes every type, property, union variant and enum value compiles with `missing_docs`
+denied.
+
 ## Collaborative fields and imports
 
 Set a collaboration entity’s `fields` to `"schema"` to derive its field table from the

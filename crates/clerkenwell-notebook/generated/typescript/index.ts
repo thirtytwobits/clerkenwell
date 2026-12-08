@@ -32,13 +32,16 @@ export { resolveCollaborationContainer } from "@clerkenwell/client";
 
 export type MimeValue = {
   "$mime": string;
+  /** The envelope's `$mime` says how to read the value, and `application/json` admits any JSON. */
   "value": unknown;
 };
 
+/** A replica's own error report, forwarded verbatim for diagnosis. */
 export type RawPayload = unknown;
 
 export type SortKey = string | number;
 
+/** A count or a measure, never negative. */
 export type Quantity = number;
 
 export type EmptyResult = {};
@@ -66,10 +69,12 @@ export type AttachmentPreview = {
   "page_count"?: number;
 };
 
+/** Free-form string properties. */
 export type NoteProperties = Record<string, string>;
 
 export type NoteExtras = Record<string, unknown>;
 
+/** A theme and accent, and any other appearance settings, each a non-empty string. */
 export type NoteAppearance = {
   "theme": "light" | "dark";
   "accent"?: string;
@@ -250,6 +255,7 @@ export type TaskState =
   "completed_at": string;
   "reviewer"?: string;
   "checks"?: ("tests" | "review")[];
+  /** Whatever the reviewer attached; the task only records that it exists. */
   "evidence"?: unknown;
 }
   | {
@@ -259,6 +265,7 @@ export type TaskState =
 
 export type TaskRecord = {
   "task_id": string;
+  /** Shown on the card. */
   "title": string;
   "revision": string;
   "state": TaskState;
@@ -271,6 +278,7 @@ export type TaskRecord = {
   "estimate_hours"?: number;
   "blocked": boolean;
   "labels": ("urgent" | "later")[];
+  /** Integrations annotate tasks with their own keys. */
   "metadata"?: unknown;
   "sort_key": SortKey;
 };
@@ -396,6 +404,7 @@ export type SyncHealthRecord = {
   "peers": string[];
   "last_error"?: RawPayload;
   "phase": SyncPhase;
+  /** When the last attempt began; null before the first. */
   "last_attempt_ms": number | null;
   "retry_after_ms"?: number | null;
   "failure": SyncFailure | null;
@@ -409,6 +418,7 @@ export type SyncPhase = "idle" | "syncing";
 
 export type SyncNote = string | null;
 
+/** Why the last exchange failed. */
 export type SyncFailure =
   | {
   "transport": SyncTransportFailure;
@@ -477,11 +487,15 @@ export type NotePreviewResult = {
   "word_count": number;
 };
 
+/** Names the Note document an authoring state follows. */
 export type NoteAuthoringParams = {
+  /** The id of the Note. */
   "note_id": string;
 };
 
+/** Names the Board document an authoring state follows. */
 export type BoardAuthoringParams = {
+  /** The id of the Board. */
   "board_id": string;
 };
 

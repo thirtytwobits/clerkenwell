@@ -963,9 +963,11 @@
     },
     {
       "additionalProperties": false,
+      "description": "Names the Board document an authoring state follows.",
       "name": "BoardAuthoringParams",
       "properties": {
         "board_id": {
+          "description": "The id of the Board.",
           "type": "string"
         }
       },
@@ -1175,9 +1177,11 @@
     },
     {
       "additionalProperties": false,
+      "description": "Names the Note document an authoring state follows.",
       "name": "NoteAuthoringParams",
       "properties": {
         "note_id": {
+          "description": "The id of the Note.",
           "type": "string"
         }
       },

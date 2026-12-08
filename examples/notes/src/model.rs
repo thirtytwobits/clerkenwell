@@ -18,157 +18,223 @@ pub use clerkenwell_schema::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
 
+/// How the patch changes the list.
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema, PartialEq, Eq)]
 pub enum NotesListPatchKind {
+    /// The patch replaces the whole list.
     #[serde(rename = "reset")]
     Reset,
 }
 
+/// A note: a title, a body and a status.
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct NoteDocument {
+    /// The note's id.
     pub note_id: String,
+    /// The etag of the accepted state the note was read at.
     pub etag: String,
+    /// The note's title. A later write replaces an earlier one.
     #[schemars(transform = SchemaConstraint::new("", "minLength", SchemaConstraintValue::Integer(1)))]
     pub title: String,
+    /// The note's text. Concurrent edits merge.
     pub body: String,
+    /// Where the note stands. Concurrent changes are resolved explicitly, and an agent may not change it.
     pub status: NoteDocumentStatus,
 }
 
+/// A note to create.
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct NoteCreateParams {
+    /// The new note's title.
     #[schemars(transform = SchemaConstraint::new("", "minLength", SchemaConstraintValue::Integer(1)))]
     pub title: String,
 }
 
+/// The note a mutation wrote.
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct NoteMutationResult {
+    /// The note's id.
     pub note_id: String,
+    /// The etag of the note's accepted state.
     pub etag: String,
 }
 
+/// Where a note stands on its way to publication.
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema, PartialEq, Eq)]
 pub enum NoteDocumentStatus {
+    /// The note is being written.
     #[serde(rename = "draft")]
     Draft,
+    /// The note is waiting for review.
     #[serde(rename = "review")]
     Review,
+    /// The note is published.
     #[serde(rename = "published")]
     Published,
 }
 
+/// A note as the notes list shows it.
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct NoteSummary {
+    /// The note's id.
     pub note_id: String,
+    /// The note's title.
     pub title: String,
+    /// Where the note stands.
     pub status: NoteDocumentStatus,
 }
 
+/// The notes list takes no parameters.
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct NotesListParams {}
 
+/// Every note the store holds.
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct NotesListSnapshot {
+    /// A summary of each note.
     pub notes: Vec<NoteSummary>,
 }
 
+/// A change to the notes list.
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct NotesListPatch {
+    /// How the patch changes the list.
     pub kind: NotesListPatchKind,
+    /// A summary of each note after the change.
     pub notes: Vec<NoteSummary>,
 }
 
+/// A note to delete.
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct NoteDeleteParams {
+    /// The id of the note to delete.
     pub note_id: String,
 }
 
+/// What a delete found.
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct NoteDeleteResult {
+    /// Whether the note existed.
     pub deleted: bool,
 }
 
+/// What an import is judged against when it commits.
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema, PartialEq)]
 #[serde(tag = "kind", deny_unknown_fields)]
 pub enum CollaborationImportFence {
+    /// Operations after the base frontier merge under each field's conflict policy.
     #[serde(rename = "frontier")]
     Frontier {},
+    /// The accepted document must still be the one read at the expected etag.
     #[serde(rename = "etag")]
     Etag {
+        /// The etag the writer read the document at.
         #[schemars(transform = SchemaConstraint::new("", "minLength", SchemaConstraintValue::Integer(1)))]
         expected_etag: String,
     },
 }
 
+/// An import of the operations a replica wrote.
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct ReplicaUpdateParams {
+    /// The id of the Note.
     pub note_id: String,
+    /// The id the writer gives the import.
     #[schemars(transform = SchemaConstraint::new("", "minLength", SchemaConstraintValue::Integer(1)))]
     pub operation_id: String,
+    /// The layout version the update's operations are written in.
     #[schemars(transform = SchemaConstraint::new("", "minimum", SchemaConstraintValue::Integer(1)))]
     #[schemars(transform = SchemaConstraint::new("", "maximum", SchemaConstraintValue::Integer(4294967295)))]
     pub collaboration_schema_version: i64,
+    /// What the import is judged against when it commits.
     pub fence: CollaborationImportFence,
+    /// Whether the import creates the document or edits it.
     pub exchange_mode: CollaborationExchangeMode,
+    /// The frontier the update's operations follow. Required for incremental imports under either fence.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub base_frontier_base64: Option<String>,
+    /// The operations to import.
     #[schemars(transform = SchemaConstraint::new("", "minLength", SchemaConstraintValue::Integer(1)))]
     pub update_base64: String,
+    /// The nonce of every peer block the update's operations are written under.
     pub peer_nonces: Vec<String>,
+    /// Why the writer made the change.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub intent: Option<String>,
 }
 
+/// What an import left accepted.
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct ReplicaUpdateResult {
+    /// The id of the Note.
     pub note_id: String,
+    /// The id of the import.
     #[schemars(transform = SchemaConstraint::new("", "minLength", SchemaConstraintValue::Integer(1)))]
     pub operation_id: String,
+    /// Whether the store had already accepted the import.
     pub duplicate: bool,
+    /// The layout version the accepted document's operations are written in.
     #[schemars(transform = SchemaConstraint::new("", "minimum", SchemaConstraintValue::Integer(1)))]
     #[schemars(transform = SchemaConstraint::new("", "maximum", SchemaConstraintValue::Integer(4294967295)))]
     pub collaboration_schema_version: i64,
+    /// The accepted state's etag.
     pub etag: String,
+    /// The frontier of the accepted state.
     pub accepted_frontier_base64: String,
+    /// The accepted operations the writer lacks: those beyond its base frontier and the update it sent.
     pub missing_update_base64: String,
 }
 
+/// Names the Note document an authoring state follows.
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct NoteAuthoringParams {
+    /// The id of the Note.
     pub note_id: String,
 }
 
+/// The definition's namespace.
 pub const NAMESPACE: &str = "notes";
 
+/// The name of the `Note` entity.
 pub const NOTE_ENTITY: &str = "Note";
 
+/// The name of the `notes.list` projection.
 pub const NOTES_LIST_PROJECTION: &str = "notes.list";
+/// The name of the `notes.authoringState` projection.
 pub const NOTES_AUTHORING_STATE_PROJECTION: &str = "notes.authoringState";
 
+/// The name of the `note.create` mutation.
 pub const NOTE_CREATE_MUTATION: &str = "note.create";
+/// The name of the `note.importUpdate` mutation.
 pub const NOTE_IMPORT_UPDATE_MUTATION: &str = "note.importUpdate";
 
+/// The name of the `note.delete` command.
 pub const NOTE_DELETE_COMMAND: &str = "note.delete";
 
+/// A projection the definition declares.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ProjectionName {
+    /// The `notes.list` projection.
     NotesList,
+    /// The `notes.authoringState` projection.
     NotesAuthoringState,
 }
 
 #[rustfmt::skip]
 impl ProjectionName {
+    /// The projection's name.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::NotesList => {
@@ -180,6 +246,7 @@ impl ProjectionName {
         }
     }
 
+    /// The projection `value` names, when it names one.
     pub fn parse(value: &str) -> Option<Self> {
         match value {
             NOTES_LIST_PROJECTION => {
@@ -193,14 +260,18 @@ impl ProjectionName {
     }
 }
 
+/// A mutation the definition declares.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MutationName {
+    /// The `note.create` mutation.
     NoteCreate,
+    /// The `note.importUpdate` mutation.
     NoteImportUpdate,
 }
 
 #[rustfmt::skip]
 impl MutationName {
+    /// The mutation's name.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::NoteCreate => {
@@ -212,6 +283,7 @@ impl MutationName {
         }
     }
 
+    /// The mutation `value` names, when it names one.
     pub fn parse(value: &str) -> Option<Self> {
         match value {
             NOTE_CREATE_MUTATION => {
@@ -225,13 +297,16 @@ impl MutationName {
     }
 }
 
+/// A command the definition declares.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CommandName {
+    /// The `note.delete` command.
     NoteDelete,
 }
 
 #[rustfmt::skip]
 impl CommandName {
+    /// The command's name.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::NoteDelete => {
@@ -240,6 +315,7 @@ impl CommandName {
         }
     }
 
+    /// The command `value` names, when it names one.
     pub fn parse(value: &str) -> Option<Self> {
         match value {
             NOTE_DELETE_COMMAND => {
@@ -250,17 +326,24 @@ impl CommandName {
     }
 }
 
+/// The name of every entity, in the definition's order.
 pub const ENTITY_NAMES: &[&str] = &["Note"];
+/// The name of every projection, in the definition's order.
 pub const PROJECTION_NAMES: &[&str] = &["notes.list", "notes.authoringState"];
+/// The name of every mutation, in the definition's order.
 pub const MUTATION_NAMES: &[&str] = &["note.create", "note.importUpdate"];
+/// The name of every command, in the definition's order.
 pub const COMMAND_NAMES: &[&str] = &["note.delete"];
 
+/// A projection's snapshot, tagged with the projection's name.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "projection", content = "value", deny_unknown_fields)]
 #[allow(clippy::large_enum_variant)]
 pub enum ProjectionTransportSnapshot {
+    /// The snapshot of `notes.list`.
     #[serde(rename = "notes.list")]
     NotesList(NotesListSnapshot),
+    /// The snapshot of `notes.authoringState`.
     #[serde(rename = "notes.authoringState")]
     NotesAuthoringState(AuthoringState),
 }
@@ -274,27 +357,34 @@ impl GeneratedTransportValue for ProjectionTransportSnapshot {
     }
 }
 
+/// A projection's patch, tagged with the projection's name.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "projection", content = "value", deny_unknown_fields)]
 #[allow(clippy::large_enum_variant)]
 pub enum ProjectionTransportPatch {
+    /// The patch of `notes.list`.
     #[serde(rename = "notes.list")]
     NotesList(NotesListPatch),
+    /// The patch of `notes.authoringState`.
     #[serde(rename = "notes.authoringState")]
     NotesAuthoringState(AuthoringStatePatch),
 }
 
+/// A mutation's result, tagged with the mutation's name.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "mutation", content = "value", deny_unknown_fields)]
 #[allow(clippy::large_enum_variant)]
 pub enum ProjectionTransportMutationResult {
+    /// The result of `note.create`.
     #[serde(rename = "note.create")]
     NoteCreate(NoteMutationResult),
+    /// The result of `note.importUpdate`.
     #[serde(rename = "note.importUpdate")]
     NoteImportUpdate(ReplicaUpdateResult),
 }
 
 impl ProjectionTransportMutationResult {
+    /// The mutation the result answers.
     pub const fn mutation_name(&self) -> MutationName {
         match self {
             Self::NoteCreate(_) => MutationName::NoteCreate,
@@ -312,15 +402,18 @@ impl GeneratedTransportValue for ProjectionTransportMutationResult {
     }
 }
 
+/// A command's result, tagged with the command's name.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "command", content = "value", deny_unknown_fields)]
 #[allow(clippy::large_enum_variant)]
 pub enum ProjectionTransportCommandResult {
+    /// The result of `note.delete`.
     #[serde(rename = "note.delete")]
     NoteDelete(NoteDeleteResult),
 }
 
 impl ProjectionTransportCommandResult {
+    /// The command the result answers.
     pub const fn command_name(&self) -> CommandName {
         match self {
             Self::NoteDelete(_) => CommandName::NoteDelete,
@@ -336,18 +429,28 @@ impl GeneratedTransportValue for ProjectionTransportCommandResult {
     }
 }
 
-pub const NOTES_LIST_PROJECTION_PARAMS_SCHEMA: &str =
-    r#"{"type":"object","additionalProperties":false,"properties":{}}"#;
-pub const NOTES_LIST_PROJECTION_SNAPSHOT_SCHEMA: &str = r##"{"type":"object","additionalProperties":false,"required":["notes"],"properties":{"notes":{"type":"array","items":{"$ref":"#/$defs/NoteSummary"}}},"$defs":{"NoteDocumentStatus":{"type":"string","enum":["draft","review","published"]},"NoteSummary":{"type":"object","additionalProperties":false,"required":["note_id","title","status"],"properties":{"note_id":{"type":"string"},"title":{"type":"string"},"status":{"$ref":"#/$defs/NoteDocumentStatus"}}}}}"##;
-pub const NOTES_AUTHORING_STATE_PROJECTION_PARAMS_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"required":["note_id"],"properties":{"note_id":{"type":"string"}}}"#;
+/// The JSON Schema of the `notes.list` projection's parameters.
+pub const NOTES_LIST_PROJECTION_PARAMS_SCHEMA: &str = r#"{"description":"The notes list takes no parameters.","type":"object","additionalProperties":false,"properties":{}}"#;
+/// The JSON Schema of the `notes.list` projection's snapshot.
+pub const NOTES_LIST_PROJECTION_SNAPSHOT_SCHEMA: &str = r##"{"description":"Every note the store holds.","type":"object","additionalProperties":false,"required":["notes"],"properties":{"notes":{"description":"A summary of each note.","type":"array","items":{"$ref":"#/$defs/NoteSummary"}}},"$defs":{"NoteDocumentStatus":{"description":"Where a note stands on its way to publication.","type":"string","oneOf":[{"const":"draft","description":"The note is being written."},{"const":"review","description":"The note is waiting for review."},{"const":"published","description":"The note is published."}]},"NoteSummary":{"description":"A note as the notes list shows it.","type":"object","additionalProperties":false,"required":["note_id","title","status"],"properties":{"note_id":{"description":"The note's id.","type":"string"},"title":{"description":"The note's title.","type":"string"},"status":{"description":"Where the note stands.","$ref":"#/$defs/NoteDocumentStatus"}}}}}"##;
+/// The JSON Schema of the `notes.authoringState` projection's parameters.
+pub const NOTES_AUTHORING_STATE_PROJECTION_PARAMS_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"description":"Names the Note document an authoring state follows.","required":["note_id"],"properties":{"note_id":{"type":"string","description":"The id of the Note."}}}"#;
+/// The JSON Schema of the `notes.authoringState` projection's snapshot.
 pub const NOTES_AUTHORING_STATE_PROJECTION_SNAPSHOT_SCHEMA: &str = r##"{"type":"object","additionalProperties":false,"required":["schema_version","accepted_frontier_base64","update_base64","etag","exchange_modes","peer_block","replaces_held"],"properties":{"schema_version":{"type":"integer","minimum":0,"maximum":4294967295,"description":"The layout version the document's operations are written in."},"accepted_frontier_base64":{"type":"string","description":"The frontier of the accepted state this delivery leaves its client holding."},"update_base64":{"type":"string","description":"A shallow snapshot for bootstrap or resync, or the operations after a known frontier."},"etag":{"type":"string","description":"The accepted state's etag."},"exchange_modes":{"type":"array","items":{"$ref":"#/$defs/CollaborationExchangeMode"},"description":"How the store accepts an import of this document."},"peer_block":{"$ref":"#/$defs/AuthoringPeerBlock"},"replaces_held":{"type":"boolean","description":"Whether the client replaces what it holds with this delivery, because what it named holding is not of this document's history."}},"$defs":{"AuthoringPeerBlock":{"type":"object","additionalProperties":false,"required":["nonce","base","index_bits"],"description":"A block of peers allocated to the subscriber: every peer whose bits above the low index_bits are base's. An import names the block by its nonce.","properties":{"nonce":{"type":"string"},"base":{"type":"string","description":"The block's first peer, in decimal."},"index_bits":{"type":"integer","minimum":0,"maximum":4294967295}}},"CollaborationExchangeMode":{"type":"string","enum":["incremental","bootstrap"],"description":"Whether an import creates a document (bootstrap) or edits one (incremental)."}}}"##;
-pub const NOTE_CREATE_MUTATION_PARAMS_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"required":["title"],"properties":{"title":{"type":"string","minLength":1}}}"#;
-pub const NOTE_CREATE_MUTATION_RESULT_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"required":["note_id","etag"],"properties":{"note_id":{"type":"string"},"etag":{"type":"string"}}}"#;
-pub const NOTE_IMPORT_UPDATE_MUTATION_PARAMS_SCHEMA: &str = r##"{"type":"object","additionalProperties":false,"required":["note_id","operation_id","collaboration_schema_version","exchange_mode","fence","update_base64","peer_nonces"],"properties":{"note_id":{"type":"string"},"operation_id":{"type":"string","minLength":1},"collaboration_schema_version":{"type":"integer","minimum":1,"maximum":4294967295},"fence":{"$ref":"#/$defs/CollaborationImportFence"},"exchange_mode":{"$ref":"#/$defs/CollaborationExchangeMode"},"base_frontier_base64":{"type":"string","description":"Required for incremental imports under either fence."},"update_base64":{"type":"string","minLength":1},"peer_nonces":{"type":"array","description":"The nonce of every peer block the update's operations are written under.","items":{"type":"string"}},"intent":{"type":"string","description":"Why the writer made the change."}},"$defs":{"CollaborationImportFence":{"type":"object","oneOf":[{"type":"object","additionalProperties":false,"properties":{"kind":{"const":"frontier"}},"required":["kind"]},{"type":"object","additionalProperties":false,"required":["kind","expected_etag"],"properties":{"kind":{"const":"etag"},"expected_etag":{"type":"string","minLength":1}}}]},"CollaborationExchangeMode":{"type":"string","enum":["incremental","bootstrap"],"description":"Whether an import creates a document (bootstrap) or edits one (incremental)."}}}"##;
-pub const NOTE_IMPORT_UPDATE_MUTATION_RESULT_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"required":["note_id","operation_id","duplicate","collaboration_schema_version","etag","accepted_frontier_base64","missing_update_base64"],"properties":{"note_id":{"type":"string"},"operation_id":{"type":"string","minLength":1},"duplicate":{"type":"boolean"},"collaboration_schema_version":{"type":"integer","minimum":1,"maximum":4294967295},"etag":{"type":"string"},"accepted_frontier_base64":{"type":"string"},"missing_update_base64":{"type":"string"}}}"#;
-pub const NOTE_DELETE_COMMAND_PARAMS_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"required":["note_id"],"properties":{"note_id":{"type":"string"}}}"#;
-pub const NOTE_DELETE_COMMAND_RESULT_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"required":["deleted"],"properties":{"deleted":{"type":"boolean"}}}"#;
+/// The JSON Schema of the `note.create` mutation's parameters.
+pub const NOTE_CREATE_MUTATION_PARAMS_SCHEMA: &str = r#"{"description":"A note to create.","type":"object","additionalProperties":false,"required":["title"],"properties":{"title":{"description":"The new note's title.","type":"string","minLength":1}}}"#;
+/// The JSON Schema of the `note.create` mutation's result.
+pub const NOTE_CREATE_MUTATION_RESULT_SCHEMA: &str = r#"{"description":"The note a mutation wrote.","type":"object","additionalProperties":false,"required":["note_id","etag"],"properties":{"note_id":{"description":"The note's id.","type":"string"},"etag":{"description":"The etag of the note's accepted state.","type":"string"}}}"#;
+/// The JSON Schema of the `note.importUpdate` mutation's parameters.
+pub const NOTE_IMPORT_UPDATE_MUTATION_PARAMS_SCHEMA: &str = r##"{"type":"object","additionalProperties":false,"description":"An import of the operations a replica wrote.","required":["note_id","operation_id","collaboration_schema_version","exchange_mode","fence","update_base64","peer_nonces"],"properties":{"note_id":{"type":"string","description":"The id of the Note."},"operation_id":{"type":"string","minLength":1,"description":"The id the writer gives the import."},"collaboration_schema_version":{"type":"integer","minimum":1,"maximum":4294967295,"description":"The layout version the update's operations are written in."},"fence":{"$ref":"#/$defs/CollaborationImportFence","description":"What the import is judged against when it commits."},"exchange_mode":{"$ref":"#/$defs/CollaborationExchangeMode","description":"Whether the import creates the document or edits it."},"base_frontier_base64":{"type":"string","description":"The frontier the update's operations follow. Required for incremental imports under either fence."},"update_base64":{"type":"string","minLength":1,"description":"The operations to import."},"peer_nonces":{"type":"array","description":"The nonce of every peer block the update's operations are written under.","items":{"type":"string"}},"intent":{"type":"string","description":"Why the writer made the change."}},"$defs":{"CollaborationImportFence":{"type":"object","description":"What an import is judged against when it commits.","oneOf":[{"type":"object","additionalProperties":false,"properties":{"kind":{"const":"frontier"}},"description":"Operations after the base frontier merge under each field's conflict policy.","required":["kind"]},{"type":"object","additionalProperties":false,"required":["kind","expected_etag"],"description":"The accepted document must still be the one read at the expected etag.","properties":{"kind":{"const":"etag"},"expected_etag":{"type":"string","minLength":1,"description":"The etag the writer read the document at."}}}]},"CollaborationExchangeMode":{"type":"string","enum":["incremental","bootstrap"],"description":"Whether an import creates a document (bootstrap) or edits one (incremental)."}}}"##;
+/// The JSON Schema of the `note.importUpdate` mutation's result.
+pub const NOTE_IMPORT_UPDATE_MUTATION_RESULT_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"description":"What an import left accepted.","required":["note_id","operation_id","duplicate","collaboration_schema_version","etag","accepted_frontier_base64","missing_update_base64"],"properties":{"note_id":{"type":"string","description":"The id of the Note."},"operation_id":{"type":"string","minLength":1,"description":"The id of the import."},"duplicate":{"type":"boolean","description":"Whether the store had already accepted the import."},"collaboration_schema_version":{"type":"integer","minimum":1,"maximum":4294967295,"description":"The layout version the accepted document's operations are written in."},"etag":{"type":"string","description":"The accepted state's etag."},"accepted_frontier_base64":{"type":"string","description":"The frontier of the accepted state."},"missing_update_base64":{"type":"string","description":"The accepted operations the writer lacks: those beyond its base frontier and the update it sent."}}}"#;
+/// The JSON Schema of the `note.delete` command's parameters.
+pub const NOTE_DELETE_COMMAND_PARAMS_SCHEMA: &str = r#"{"description":"A note to delete.","type":"object","additionalProperties":false,"required":["note_id"],"properties":{"note_id":{"description":"The id of the note to delete.","type":"string"}}}"#;
+/// The JSON Schema of the `note.delete` command's result.
+pub const NOTE_DELETE_COMMAND_RESULT_SCHEMA: &str = r#"{"description":"What a delete found.","type":"object","additionalProperties":false,"required":["deleted"],"properties":{"deleted":{"description":"Whether the note existed.","type":"boolean"}}}"#;
 
+/// Every projection the definition declares.
 pub static GENERATED_PROJECTION_SPECS: &[GeneratedProjectionSpec] = &[
     GeneratedProjectionSpec {
         name: NOTES_LIST_PROJECTION,
@@ -372,6 +475,7 @@ pub static GENERATED_PROJECTION_SPECS: &[GeneratedProjectionSpec] = &[
     },
 ];
 
+/// Every mutation the definition declares.
 pub static GENERATED_MUTATION_SPECS: &[GeneratedMutationSpec] = &[
     GeneratedMutationSpec {
         name: NOTE_CREATE_MUTATION,
@@ -390,6 +494,7 @@ pub static GENERATED_MUTATION_SPECS: &[GeneratedMutationSpec] = &[
     },
 ];
 
+/// Every command the definition declares.
 pub static GENERATED_COMMAND_SPECS: &[GeneratedCommandSpec] = &[GeneratedCommandSpec {
     name: NOTE_DELETE_COMMAND,
     description: "Deletes a note and reports whether it existed.",
@@ -398,6 +503,7 @@ pub static GENERATED_COMMAND_SPECS: &[GeneratedCommandSpec] = &[GeneratedCommand
     result_schema: NOTE_DELETE_COMMAND_RESULT_SCHEMA,
 }];
 
+/// How each entity is authored, and the mutations that touch it.
 pub static GENERATED_ENTITY_AUTHORING_SPECS: &[GeneratedEntityAuthoringSpec] =
     &[GeneratedEntityAuthoringSpec {
         entity: "Note",
@@ -406,8 +512,10 @@ pub static GENERATED_ENTITY_AUTHORING_SPECS: &[GeneratedEntityAuthoringSpec] =
         planning_mutations: &[],
     }];
 
+/// The version of the definition's collaboration section.
 pub const COLLABORATION_DEFINITION_VERSION: u32 = 1;
 
+/// The collaborative fields of `Note`.
 pub static NOTE_COLLABORATION_FIELDS: &[GeneratedCollaborationFieldSpec] = &[
     GeneratedCollaborationFieldSpec {
         path: "note_id",
@@ -514,6 +622,7 @@ pub static NOTE_COLLABORATION_FIELDS: &[GeneratedCollaborationFieldSpec] = &[
     },
 ];
 
+/// The document layout of `Note`.
 pub static NOTE_COLLABORATION_SPEC: GeneratedCollaborationEntitySpec =
     GeneratedCollaborationEntitySpec {
         name: "Note",
@@ -527,9 +636,11 @@ pub static NOTE_COLLABORATION_SPEC: GeneratedCollaborationEntitySpec =
         fields: NOTE_COLLABORATION_FIELDS,
     };
 
+/// The document layout of every collaborative entity.
 pub static GENERATED_COLLABORATION_SPECS: &[GeneratedCollaborationEntitySpec] =
     &[NOTE_COLLABORATION_SPEC];
 
+/// The document layout of the collaborative entity named `entity`.
 pub fn generated_collaboration_spec(
     entity: &str,
 ) -> Option<&'static GeneratedCollaborationEntitySpec> {

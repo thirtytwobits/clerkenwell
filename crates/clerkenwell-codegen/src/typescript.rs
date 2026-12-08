@@ -409,10 +409,12 @@ fn collaboration_documents(definition: &Definition) -> Result<String> {
     Ok(lines.join("\n"))
 }
 
-/// `export type Name = ...;` with no trailing whitespace on any line.
+/// `export type Name = ...;` under the entry's description, with no trailing
+/// whitespace on any line.
 fn render_definition(definition_name: &str, schema: &Object) -> Result<String> {
     let rendered = format!(
-        "export type {} = {};",
+        "{}export type {} = {};",
+        documentation("", schema),
         pascal_identifier(definition_name),
         schema_to_typescript(schema)?
     );
@@ -432,8 +434,37 @@ fn render_definition(definition_name: &str, schema: &Object) -> Result<String> {
         .join("\n"))
 }
 
+/// The JSDoc comment of the declaration `schema` generates: its
+/// `description`, or nothing.
+fn documentation(indent: &str, schema: &Object) -> String {
+    let Some(description) = schema.get("description").and_then(Json::as_str) else {
+        return String::new();
+    };
+    // A description cannot end the comment that holds it.
+    let description = description.replace("*/", "*\\/");
+    let lines: Vec<&str> = description.lines().map(str::trim_end).collect();
+    match lines.as_slice() {
+        [] => String::new(),
+        [line] => format!("{indent}/** {line} */\n"),
+        lines => {
+            let body: String = lines
+                .iter()
+                .map(|line| {
+                    if line.is_empty() {
+                        format!("{indent} *\n")
+                    } else {
+                        format!("{indent} * {line}\n")
+                    }
+                })
+                .collect();
+            format!("{indent}/**\n{body}{indent} */\n")
+        }
+    }
+}
+
 /// A TypeScript type expression for the schema subset. Property names are
-/// quoted to keep the wire names exactly.
+/// quoted to keep the wire names exactly. An object's member carries its
+/// property's description.
 fn schema_to_typescript(schema: &Object) -> Result<String> {
     if matches!(schema.get("$ref"), Some(Json::String(_))) {
         return schema_ref_type_name(schema);
@@ -528,7 +559,8 @@ fn schema_to_typescript(schema: &Object) -> Result<String> {
                     .as_object()
                     .expect("validation requires object property schemas");
                 fields.push(format!(
-                    "  {}{optional}: {};",
+                    "{}  {}{optional}: {};",
+                    documentation("  ", property_schema),
                     string_literal(property_name),
                     schema_to_typescript(property_schema)?
                 ));
