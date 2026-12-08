@@ -184,22 +184,34 @@ impl EntityFixture {
             }));
         }
 
-        for delete in operations["delete"].as_array().cloned().unwrap_or_default() {
-            let path = string(&delete["path"]);
-            let index = delete["index"].as_u64().expect("a delete index") as usize;
-            edits.push(Edit::new(format!("delete {path}"), move |document| {
-                let mut edited = document.clone();
-                for at in pointers(document, &path) {
-                    edited
-                        .pointer_mut(&at)
-                        .and_then(Value::as_array_mut)
-                        .expect("a sequence")
-                        .remove(index);
-                }
-                edited
-            }));
-        }
+        edits.extend(self.deletes());
         edits
+    }
+
+    /// The fixture's deletes. Each removes one item from every sequence its
+    /// path names.
+    pub(crate) fn deletes(&self) -> Vec<Edit> {
+        self.operations["delete"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|delete| {
+                let path = string(&delete["path"]);
+                let index = delete["index"].as_u64().expect("a delete index") as usize;
+                Edit::new(format!("delete {path}"), move |document| {
+                    let mut edited = document.clone();
+                    for at in pointers(document, &path) {
+                        edited
+                            .pointer_mut(&at)
+                            .and_then(Value::as_array_mut)
+                            .expect("a sequence")
+                            .remove(index);
+                    }
+                    edited
+                })
+            })
+            .collect()
     }
 }
 

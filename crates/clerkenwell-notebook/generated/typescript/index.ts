@@ -1500,7 +1500,7 @@ export const COLLABORATION_PLANS = {
         },
         "required": false,
         "requiredInParent": true,
-        "conflict": "explicit"
+        "conflict": "immutable"
       },
       "archive.*.wip_limit": {
         "path": "archive.*.wip_limit",
@@ -1514,6 +1514,9 @@ export const COLLABORATION_PLANS = {
         },
         "required": false,
         "conflict": "lastWriterWins",
+        "writers": {
+          "agent": "immutable"
+        },
         "requiredInParent": false
       },
       "archive.*.cards": {
@@ -1570,7 +1573,7 @@ export const COLLABORATION_PLANS = {
         },
         "required": false,
         "requiredInParent": true,
-        "conflict": "lastWriterWins"
+        "conflict": "immutable"
       },
       "archive.*.cards.*.note": {
         "path": "archive.*.cards.*.note",

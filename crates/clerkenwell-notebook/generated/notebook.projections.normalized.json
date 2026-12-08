@@ -52,7 +52,7 @@
             }
           },
           {
-            "conflict": "lastWriterWins",
+            "conflict": "immutable",
             "path": "archive.*.cards.*.done",
             "required": false,
             "requiredInParent": true,
@@ -119,7 +119,7 @@
             }
           },
           {
-            "conflict": "explicit",
+            "conflict": "immutable",
             "path": "archive.*.title",
             "required": false,
             "requiredInParent": true,
@@ -143,6 +143,9 @@
             },
             "value": {
               "codec": "optionalNumber"
+            },
+            "writers": {
+              "agent": "immutable"
             }
           },
           {

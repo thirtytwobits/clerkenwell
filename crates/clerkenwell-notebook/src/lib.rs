@@ -2597,7 +2597,7 @@ pub static BOARD_COLLABORATION_FIELDS: &[GeneratedCollaborationFieldSpec] = &[
         value_schema: None,
         required: false,
         required_in_parent: true,
-        conflict: GeneratedCollaborationConflict::Explicit,
+        conflict: GeneratedCollaborationConflict::Immutable,
         writers: &[],
     },
     GeneratedCollaborationFieldSpec {
@@ -2618,7 +2618,10 @@ pub static BOARD_COLLABORATION_FIELDS: &[GeneratedCollaborationFieldSpec] = &[
         required: false,
         required_in_parent: false,
         conflict: GeneratedCollaborationConflict::LastWriterWins,
-        writers: &[],
+        writers: &[GeneratedWriterConflict {
+            kind: ActorKind::Agent,
+            conflict: GeneratedWriterPolicy::Conflict(GeneratedCollaborationConflict::Immutable),
+        }],
     },
     GeneratedCollaborationFieldSpec {
         path: "archive.*.cards",
@@ -2697,7 +2700,7 @@ pub static BOARD_COLLABORATION_FIELDS: &[GeneratedCollaborationFieldSpec] = &[
         value_schema: None,
         required: false,
         required_in_parent: true,
-        conflict: GeneratedCollaborationConflict::LastWriterWins,
+        conflict: GeneratedCollaborationConflict::Immutable,
         writers: &[],
     },
     GeneratedCollaborationFieldSpec {

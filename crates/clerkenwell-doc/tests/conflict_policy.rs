@@ -212,12 +212,12 @@ fn creating_a_document_sets_fields_only_as_their_creators_kind_may() {
                 })
                 .map(|field| field.path.to_string())
                 .collect();
-            assert_eq!(
-                creation_conflicting_field_paths(plan, &created, kind),
-                expected,
-                "{} created by {kind:?}",
-                plan.name
-            );
+            // A keyed item's field is named with its item's identity.
+            let refused: Vec<String> = creation_conflicting_field_paths(plan, &created, kind)
+                .into_iter()
+                .filter(|path| !path.contains('['))
+                .collect();
+            assert_eq!(refused, expected, "{} created by {kind:?}", plan.name);
         }
     }
     assert_eq!(
@@ -410,4 +410,110 @@ fn an_explicit_field_two_keyed_sequences_deep_is_judged_per_nested_item() {
         ActorKind::Human,
     );
     assert!(different_cards.is_empty(), "{different_cards:?}");
+}
+
+/// An archived column no fixture holds, with one card.
+fn added_column(title: &str) -> Value {
+    let mut column = wire_document(BOARD)["archive"][0].clone();
+    column["column_id"] = json!("added");
+    column["title"] = json!(title);
+    let mut card = column["cards"][0].clone();
+    card["card_id"] = json!("added-card");
+    column["cards"] = json!([card]);
+    column
+}
+
+/// `board` with `item` appended to the sequence at `pointer`.
+fn appended(board: &Value, pointer: &str, item: Value) -> Value {
+    let mut edited = board.clone();
+    edited
+        .pointer_mut(pointer)
+        .and_then(Value::as_array_mut)
+        .expect("a sequence")
+        .push(item);
+    edited
+}
+
+#[test]
+fn an_edit_that_adds_a_keyed_item_sets_the_items_immutable_fields() {
+    let base = wire_document(BOARD);
+    let mut column = added_column("Added");
+    column
+        .as_object_mut()
+        .expect("a column")
+        .remove("wip_limit");
+    let card = column["cards"][0].clone();
+    let with_column = appended(&base, "/archive", column);
+    let with_card = appended(&base, "/archive/0/cards", card);
+
+    for (client, kind) in [&with_column, &with_card]
+        .into_iter()
+        .flat_map(|client| KINDS.map(|kind| (client, kind)))
+    {
+        let conflicts = conflicting_field_paths(BOARD, &base, client, &base, kind);
+        assert!(conflicts.is_empty(), "{kind:?}: {conflicts:?}");
+    }
+}
+
+#[test]
+fn an_immutable_field_of_a_keyed_item_the_base_holds_refuses_any_change() {
+    let base = wire_document(BOARD);
+    let column = base["archive"][0]["column_id"].as_str().expect("a column");
+    let card = base["archive"][0]["cards"][0]["card_id"]
+        .as_str()
+        .expect("a card");
+    let retitled = with(&base, "/archive/0/title", json!("Retitled"));
+    let recarded = with(&base, "/archive/0/cards/0/done", json!(false));
+
+    assert_eq!(
+        conflicting_field_paths(BOARD, &base, &retitled, &base, ActorKind::Human),
+        [format!("archive[{column}].title")]
+    );
+    assert_eq!(
+        conflicting_field_paths(BOARD, &base, &recarded, &base, ActorKind::Human),
+        [format!("archive[{column}].cards[{card}].done")]
+    );
+}
+
+#[test]
+fn an_edit_adds_a_keyed_item_the_accepted_document_holds_only_with_the_same_immutable_value() {
+    let base = wire_document(BOARD);
+    let mine = appended(&base, "/archive", added_column("Mine"));
+    let theirs = appended(&base, "/archive", added_column("Theirs"));
+
+    assert_eq!(
+        conflicting_field_paths(BOARD, &base, &mine, &theirs, ActorKind::Human),
+        ["archive[added].title"]
+    );
+    let agreed = conflicting_field_paths(BOARD, &base, &mine, &mine, ActorKind::Human);
+    assert!(agreed.is_empty(), "{agreed:?}");
+}
+
+#[test]
+fn a_kind_of_writer_adds_a_keyed_item_only_as_it_may_create_a_document() {
+    let base = wire_document(BOARD);
+    let added = appended(&base, "/archive", added_column("Added"));
+
+    assert_eq!(
+        conflicting_field_paths(BOARD, &base, &added, &base, ActorKind::Agent),
+        ["archive[added].wip_limit"]
+    );
+    let by_a_person = conflicting_field_paths(BOARD, &base, &added, &base, ActorKind::Human);
+    assert!(by_a_person.is_empty(), "{by_a_person:?}");
+    let mut limited: Vec<String> = added["archive"]
+        .as_array()
+        .expect("the archive")
+        .iter()
+        .map(|column| {
+            format!(
+                "archive[{}].wip_limit",
+                column["column_id"].as_str().unwrap()
+            )
+        })
+        .collect();
+    limited.sort();
+    assert_eq!(
+        creation_conflicting_field_paths(BOARD, &added, ActorKind::Agent),
+        limited
+    );
 }
