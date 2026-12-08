@@ -8,6 +8,8 @@
   to copy a document’s complete history to another store. A subscription retains operations
   from its opening frontier for resync. A restored draft can request its earlier base.
   Concurrent branches can move the snapshot boundary back to their common history.
+- `useWatchedProjection`'s error state carries the last value the watch delivered, when it
+  delivered one. A fresh watch starts without a value.
 
 ## 0.21.0
 
