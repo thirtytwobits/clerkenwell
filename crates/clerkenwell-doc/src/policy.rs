@@ -5,6 +5,13 @@
 //! and `merge` and `lastWriterWins` fields always accept. Fields inside a keyed
 //! sequence are judged per item, addressed by the item's identity. A field
 //! may judge one kind of writer by another policy than its own.
+//!
+//! An `immutable` field takes the value its creation sets, with its document
+//! or with its keyed item. An edit that adds a keyed item sets the item's
+//! `immutable` fields, and is refused only where the accepted document already
+//! holds the item with another value. A policy that replaces the field's own
+//! for one kind of writer judges a field that kind creates: a kind judged
+//! `immutable` may not set the field at all.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -35,7 +42,8 @@ impl FieldDecision {
 /// The declared field paths an edit `kind` made from `base` to `client`
 /// changes against their conflict policy for `kind`, given that the accepted
 /// document has meanwhile become `current`. Keyed item fields are reported as
-/// `sequence[identity].field`.
+/// `sequence[identity].field`. An edit that adds a keyed item sets the item's
+/// `immutable` fields.
 pub fn conflicting_field_paths(
     plan: &GeneratedCollaborationEntitySpec,
     base: &Value,
@@ -99,7 +107,9 @@ pub(super) fn judged_field_paths(
             .cloned()
             .collect::<BTreeSet<_>>();
         for key in keys {
-            let base_value = base_values.get(&key).unwrap_or(&Value::Null);
+            // `base_values` has no entry for a field of a keyed item the base does not hold.
+            let held = base_values.get(&key);
+            let base_value = held.unwrap_or(&Value::Null);
             let client_value = client_values.get(&key).unwrap_or(&Value::Null);
             let current_value = current_values.get(&key).unwrap_or(&Value::Null);
             if client_value == base_value {
@@ -109,7 +119,13 @@ pub(super) fn judged_field_paths(
                 proposals.insert(key.clone());
             }
             let refused = match conflict {
-                GeneratedCollaborationConflict::Immutable => true,
+                GeneratedCollaborationConflict::Immutable => {
+                    held.is_some()
+                        || matches!(writer, Some(GeneratedWriterPolicy::Conflict(_)))
+                        || current_values
+                            .get(&key)
+                            .is_some_and(|accepted| accepted != client_value)
+                }
                 GeneratedCollaborationConflict::Explicit => {
                     current_value != base_value && client_value != current_value
                 }

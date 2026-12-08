@@ -7,6 +7,13 @@
  * `merge` and `lastWriterWins` fields always accept. Fields inside a keyed
  * sequence are judged per item, addressed by the item's identity. A field may
  * judge one kind of writer by another policy than its own.
+ *
+ * An `immutable` field takes the value its creation sets, with its document or
+ * with its keyed item. An edit that adds a keyed item sets the item's
+ * `immutable` fields, and is refused only where the accepted document already
+ * holds the item with another value. A policy that replaces the field's own
+ * for one kind of writer judges a field that kind creates: a kind judged
+ * `immutable` may not set the field at all.
  */
 import { areJsonValuesEqual } from "./json-value-equality.js";
 import { ownMember } from "./members.js";
@@ -21,7 +28,8 @@ import type {
  * The declared field paths an edit `kind` made from `base` to `client`
  * changes against their conflict policy for `kind`, given that the accepted
  * document has meanwhile become `current`. A keyed item's field is named
- * `sequence[identity].field`.
+ * `sequence[identity].field`. An edit that adds a keyed item sets the item's
+ * `immutable` fields.
  */
 export function conflictingFieldPaths(
   plan: CollaborationEntityPlan,
@@ -30,7 +38,7 @@ export function conflictingFieldPaths(
   current: unknown,
   kind: CollaborationWriterKind
 ): string[] {
-  return judgedFieldPaths(plan, base, client, current, (field) => field.writers?.[kind] ?? field.conflict);
+  return judgedFieldPaths(plan, base, client, current, kind, false);
 }
 
 /**
@@ -43,19 +51,25 @@ export function creationConflictingFieldPaths(
   created: unknown,
   kind: CollaborationWriterKind
 ): string[] {
-  return judgedFieldPaths(plan, null, created, null, (field) => field.writers?.[kind]);
+  return judgedFieldPaths(plan, null, created, null, kind, true);
 }
 
+/**
+ * Judges an edit against its base and the accepted document. A creation has no
+ * base and judges only fields with a policy declared for `kind`.
+ */
 function judgedFieldPaths(
   plan: CollaborationEntityPlan,
   base: unknown,
   client: unknown,
   current: unknown,
-  policy: (field: CollaborationFieldPlan) => CollaborationWriterPolicy | undefined
+  kind: CollaborationWriterKind,
+  creation: boolean
 ): string[] {
   const conflicts = new Set<string>();
   for (const field of Object.values(plan.fields)) {
-    const conflict = policy(field);
+    const writer: CollaborationWriterPolicy | undefined = field.writers?.[kind];
+    const conflict = writer ?? (creation ? undefined : field.conflict);
     if (
       (conflict !== "explicit" && conflict !== "immutable" && conflict !== "propose")
       || field.storage.kind === "derivedIdentity"
@@ -68,15 +82,19 @@ function judgedFieldPaths(
     const currentValues = fieldValues(plan, field, current);
     const keys = new Set([...baseValues.keys(), ...clientValues.keys(), ...currentValues.keys()]);
     for (const key of keys) {
+      // `baseValues` has no entry for a field of a keyed item the base does not hold.
+      const held = baseValues.has(key);
       const baseValue = baseValues.get(key) ?? null;
       const clientValue = clientValues.get(key) ?? null;
       const currentValue = currentValues.get(key) ?? null;
-      const changed = !areJsonValuesEqual(clientValue, baseValue);
-      const refused = conflict === "immutable" || conflict === "propose"
-        ? changed
-        : changed
-          && !areJsonValuesEqual(currentValue, baseValue)
-          && !areJsonValuesEqual(clientValue, currentValue);
+      if (areJsonValuesEqual(clientValue, baseValue)) {
+        continue;
+      }
+      const differs = !areJsonValuesEqual(clientValue, currentValue);
+      const refused = conflict === "propose"
+        || (conflict === "immutable"
+          ? held || writer !== undefined || (currentValues.has(key) && differs)
+          : differs && !areJsonValuesEqual(currentValue, baseValue));
       if (refused) {
         conflicts.add(key);
       }

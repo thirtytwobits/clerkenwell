@@ -641,7 +641,9 @@ impl Conformance {
     /// Rust and TypeScript judge every pair of the fixture's edits alike
     /// against each field's conflict policy, one edit as the client's and the
     /// other as the accepted document's. A pair writing two different values
-    /// to the fixture's explicit scalar conflicts.
+    /// to the fixture's explicit scalar conflicts. Each pair is judged again
+    /// from the document each of the fixture's deletes leaves, where an edit
+    /// that keeps the deleted item adds a keyed item.
     pub fn conflict_policy(&self) {
         for (plan, fixture) in self.fixtures() {
             let base = &fixture.wire_document;
@@ -684,6 +686,32 @@ impl Conformance {
                             "{}: the divergent scalars conflict",
                             plan.name
                         );
+                    }
+                }
+            }
+
+            let held = std::iter::once(("the fixture".to_string(), base.clone()))
+                .chain(documents)
+                .collect::<Vec<_>>();
+            for delete in fixture.deletes() {
+                let without = delete.apply(base);
+                for (client_name, client) in &held {
+                    for (current_name, current) in &held {
+                        for kind in WRITER_KINDS {
+                            assert_eq!(
+                                self.bridge.policy_conflicts(
+                                    &fixture.entity,
+                                    &without,
+                                    client,
+                                    current,
+                                    kind,
+                                ),
+                                conflicting_field_paths(plan, &without, client, current, kind),
+                                "{}: {client_name} against {current_name} by {kind:?} after {}",
+                                plan.name,
+                                delete.name
+                            );
+                        }
                     }
                 }
             }

@@ -140,3 +140,70 @@ test("a writer's propose override requires review for a changed field", () => {
   assert.ok(creationConflictingFieldPaths(plan, edit, "agent").includes("title"));
   assert.deepEqual(creationConflictingFieldPaths(plan, edit, "human"), []);
 });
+
+/** The board's first archived column and that column's first card, by identity. */
+function firstArchived(): { column: string; card: string } {
+  const column = (sample("Board")["archive"] as DocumentRecord[])[0];
+  const card = (column?.["cards"] as DocumentRecord[])[0];
+  return { column: column?.["column_id"] as string, card: card?.["card_id"] as string };
+}
+
+/** An archived column no fixture holds, with one card. */
+function addedColumn(title: string): DocumentRecord {
+  const column = structuredClone((sample("Board")["archive"] as DocumentRecord[])[0]) as DocumentRecord;
+  const card = { ...(column["cards"] as DocumentRecord[])[0], card_id: "added-card" };
+  return { ...column, column_id: "added", title, cards: [card] };
+}
+
+/** The board with `column` appended to its archive. */
+function withArchived(column: DocumentRecord): DocumentRecord {
+  const board = sample("Board");
+  (board["archive"] as DocumentRecord[]).push(column);
+  return board;
+}
+
+/** The board with `card` appended to its first archived column. */
+function withArchivedCard(card: DocumentRecord): DocumentRecord {
+  const board = sample("Board");
+  const column = (board["archive"] as DocumentRecord[])[0] as DocumentRecord;
+  (column["cards"] as DocumentRecord[]).push(card);
+  return board;
+}
+
+test("an edit that adds a keyed item sets the item's immutable fields", () => {
+  const { wip_limit: _, ...column } = addedColumn("Added");
+  const card = (column["cards"] as DocumentRecord[])[0] as DocumentRecord;
+  for (const kind of ["human", "agent"] as const) {
+    assert.deepEqual(judge("Board", withArchived(column), sample("Board"), kind), []);
+    assert.deepEqual(judge("Board", withArchivedCard(card), sample("Board"), kind), []);
+  }
+});
+
+test("an immutable field of a keyed item the base holds refuses any change", () => {
+  const { column, card } = firstArchived();
+  const retitled = sample("Board");
+  const recarded = sample("Board");
+  const archived = (board: DocumentRecord) => (board["archive"] as DocumentRecord[])[0] as DocumentRecord;
+  archived(retitled)["title"] = "Retitled";
+  ((archived(recarded)["cards"] as DocumentRecord[])[0] as DocumentRecord)["done"] = false;
+
+  assert.deepEqual(judge("Board", retitled, sample("Board")), [`archive[${column}].title`]);
+  assert.deepEqual(judge("Board", recarded, sample("Board")), [`archive[${column}].cards[${card}].done`]);
+});
+
+test("an edit adds a keyed item the accepted document holds only with the same immutable value", () => {
+  const mine = withArchived(addedColumn("Mine"));
+  assert.deepEqual(judge("Board", mine, withArchived(addedColumn("Theirs"))), ["archive[added].title"]);
+  assert.deepEqual(judge("Board", mine, withArchived(addedColumn("Mine"))), []);
+});
+
+test("a kind of writer adds a keyed item only as it may create a document", () => {
+  const added = withArchived(addedColumn("Added"));
+  const { column } = firstArchived();
+  assert.deepEqual(judge("Board", added, sample("Board"), "agent"), ["archive[added].wip_limit"]);
+  assert.deepEqual(judge("Board", added, sample("Board"), "human"), []);
+  assert.ok(
+    creationConflictingFieldPaths(COLLABORATION_PLANS.Board, sample("Board"), "agent")
+      .includes(`archive[${column}].wip_limit`)
+  );
+});

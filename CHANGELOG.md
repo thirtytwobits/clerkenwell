@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- An edit that adds an item to a keyed sequence sets the item's `immutable` fields, as creating a
+  document sets the document's. A policy declared for the writer's kind judges the new item's
+  field as it judges a created document's.
+
 ## 0.22.0
 
 ### Breaking

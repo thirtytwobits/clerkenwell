@@ -954,7 +954,7 @@
             },
             "required": false,
             "requiredInParent": true,
-            "conflict": "explicit"
+            "conflict": "immutable"
           },
           "archive.*.wip_limit": {
             "storage": {
@@ -966,7 +966,10 @@
               "codec": "optionalNumber"
             },
             "required": false,
-            "conflict": "lastWriterWins"
+            "conflict": "lastWriterWins",
+            "writers": {
+              "agent": "immutable"
+            }
           },
           "archive.*.cards": {
             "storage": {
@@ -1018,7 +1021,7 @@
             },
             "required": false,
             "requiredInParent": true,
-            "conflict": "lastWriterWins"
+            "conflict": "immutable"
           },
           "archive.*.cards.*.note": {
             "storage": {

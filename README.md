@@ -59,7 +59,7 @@ The generator derives the field table and the replica import mutation from the
 | version | what a store has accepted of a document: its incarnation, and for each peer the counter after its last accepted operation; one version covers another of the same incarnation when it holds every operation the other holds |
 | etag | a digest of a document's accepted state |
 | fence | the etag or frontier a write was made from; the server refuses a write whose fence the accepted document has moved past |
-| conflict policy | how concurrent changes to one field are judged: `merge` keeps both, `lastWriterWins` keeps the later, `explicit` refuses the second and names the field, `immutable` refuses any change; a field may judge one kind of writer by another policy |
+| conflict policy | how concurrent changes to one field are judged: `merge` keeps both, `lastWriterWins` keeps the later, `explicit` refuses the second and names the field, `immutable` refuses any change to the value its document or keyed item is created with; a field may judge one kind of writer by another policy |
 | principal | who makes a change: an identity the application authenticated, and its kind (`human`, `agent`, `service` or `system`) |
 | peer block | the peers a principal's replicas write operations under, allocated by the server; an import names the blocks its operations are written under |
 | envelope | the stored record of one document: a checkpoint, the operations kept since it with the principal that made each, the principal each peer is bound to, the document's incarnation and its generation |
