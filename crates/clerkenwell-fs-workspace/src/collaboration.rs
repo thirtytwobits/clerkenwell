@@ -11,7 +11,8 @@ use clerkenwell_doc::CollaborationReplica;
 use clerkenwell_events::Principal;
 use clerkenwell_fs_kernel::{KernelError, KernelResult};
 use clerkenwell_schema::{
-    AuthoringPeerBlock, AuthoringState, CollaborationExchangeMode, GeneratedCollaborationEntitySpec,
+    AuthoringPeerBlock, AuthoringState, CollaborationExchangeMode, CollaborationImportUpdate,
+    GeneratedCollaborationEntitySpec,
 };
 use clerkenwell_store::{
     CollaborationAuthoringState, CollaborationDocumentId, CollaborationDocumentSummary,
@@ -37,22 +38,6 @@ impl CollaborativeResource {
     ) -> Self {
         Self { spec, validate }
     }
-}
-
-/// One collaborative update, as an import mutation carries it.
-#[derive(Debug, Clone)]
-pub struct CollaborationUpdate {
-    pub schema_version: u32,
-    pub operation_id: String,
-    pub exchange_mode: CollaborationExchangeMode,
-    pub base_frontier_base64: String,
-    pub update_base64: String,
-    /// The nonce of every peer block the update's operations are written under.
-    pub peer_nonces: Vec<String>,
-    /// Why the writer made the update, when it said.
-    pub intent: Option<String>,
-    /// What the import is judged against when it commits.
-    pub fence: ImportFence,
 }
 
 /// The peer a writer writes under, as an authoring state delivered it: the
@@ -346,24 +331,15 @@ impl CollaborativeDocuments {
         &self,
         resource_id: &str,
         actor: &Principal,
-        update: CollaborationUpdate,
+        update: impl Into<CollaborationImportUpdate>,
         check: impl Fn(&Value) -> KernelResult<()>,
     ) -> KernelResult<CollaborationImportResult> {
         let _pending = self.pending(resource_id)?;
-        self.service.import(
+        self.service.import_update(
             self.resource.spec,
-            CollaborationImportRequest {
-                document: self.id(resource_id),
-                schema_version: update.schema_version,
-                operation_id: update.operation_id,
-                exchange_mode: update.exchange_mode,
-                base_frontier_base64: update.base_frontier_base64,
-                update_base64: update.update_base64,
-                actor: actor.clone(),
-                peer_nonces: update.peer_nonces,
-                intent: update.intent,
-                fence: update.fence,
-            },
+            self.id(resource_id),
+            actor,
+            update,
             self.check_with(resource_id, check),
         )
     }
@@ -597,6 +573,47 @@ mod tests {
 
     fn note(id: &str) -> Value {
         serde_json::json!({ "note_id": id, "body": "text" })
+    }
+
+    #[test]
+    fn an_import_commits_a_writers_update_and_refuses_an_incremental_one_without_its_base() {
+        let store = tempfile::tempdir().unwrap();
+        let documents = CollaborativeDocuments::new(service(store.path()), &NOTES, None);
+        documents
+            .bootstrap("one", &note("one"), |_| Ok(()))
+            .unwrap();
+        let mut held = documents.writer(&writer(), "one").unwrap();
+        let mut edited = held
+            .replica
+            .materialized_document(&held.accepted.etag)
+            .unwrap();
+        edited["body"] = Value::from("edited");
+        held.replica.replace_document(&edited).unwrap();
+        let update = CollaborationImportUpdate {
+            operation_id: "edit".to_owned(),
+            collaboration_schema_version: 1,
+            expected_etag: None,
+            exchange_mode: CollaborationExchangeMode::Incremental,
+            base_frontier_base64: Some(held.accepted.accepted_frontier_base64.clone()),
+            update_base64: held.incremental_update_base64().unwrap(),
+            peer_nonces: held.peer_nonces(),
+            intent: None,
+        };
+        let unbased = CollaborationImportUpdate {
+            operation_id: "unbased".to_owned(),
+            base_frontier_base64: None,
+            ..update.clone()
+        };
+
+        documents
+            .import("one", &writer(), unbased, |_| Ok(()))
+            .expect_err("an incremental update names the frontier it follows");
+        assert_eq!(documents.require_document("one").unwrap()["body"], "text");
+
+        documents
+            .import("one", &writer(), update, |_| Ok(()))
+            .unwrap();
+        assert_eq!(documents.require_document("one").unwrap()["body"], "edited");
     }
 
     #[test]

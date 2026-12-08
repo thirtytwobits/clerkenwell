@@ -1,17 +1,20 @@
-//! The plan types generated bindings instantiate, and the authoring-state
-//! wire types they name.
+//! The plan types generated bindings instantiate, the authoring-state wire
+//! types they name, and the import types they convert to and from.
 //!
 //! `clerkenwell-codegen` turns a definition into `static` values of the plan
 //! types. Projections and mutations are named by their wire names. Every
 //! collaborative entity's authoring state delivers the same snapshot and
 //! patch, so generated bindings name [`AuthoringState`] and
-//! [`AuthoringStatePatch`] rather than declaring their own. A generated open
-//! object holds its undeclared members in an [`OtherMembers`], a generated
-//! record its members in a [`RecordMembers`], and a generated optional
-//! nullable member reads through [`present`].
+//! [`AuthoringStatePatch`] rather than declaring their own. A generated
+//! import mutation's parameters convert to a [`CollaborationImportUpdate`],
+//! and its result is made from a [`CollaborationImportAcknowledgement`]. A
+//! generated open object holds its undeclared members in an [`OtherMembers`],
+//! a generated record its members in a [`RecordMembers`], and a generated
+//! optional nullable member reads through [`present`].
 
 mod authoring;
 mod constraints;
+mod import;
 mod members;
 mod nullable;
 mod records;
@@ -22,6 +25,7 @@ pub use authoring::{
 };
 pub use clerkenwell_events::ActorKind;
 pub use constraints::{SchemaConstraint, SchemaConstraintValue};
+pub use import::{CollaborationImportAcknowledgement, CollaborationImportUpdate};
 pub use members::{DeclaredMemberError, DeclaredMembers, OtherMembers};
 pub use nullable::present;
 pub use records::{RecordConstraints, RecordMembers};

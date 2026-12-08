@@ -19,6 +19,7 @@ use crate::schema::{
     other_members_schema, primitive_union_types, read_string_array, record_values_schema,
     ref_string, schema_ref_name, schema_ref_type_name, stringify_or_undefined,
 };
+use crate::shorthand::GeneratedImport;
 
 /// A helper enum generated for a string-enum property.
 pub(crate) struct RustPropertyEnum {
@@ -313,6 +314,16 @@ pub fn render_model_module(definition: &Definition, project: &Project) -> Result
     for (definition_name, schema) in definition.declared_def_entries() {
         lines.push(render_definition(definition, definition_name, schema)?);
         lines.push(String::new());
+        for import in definition.generated_imports() {
+            if import.params == definition_name {
+                lines.push(import_update(import));
+                lines.push(String::new());
+            }
+            if import.result == definition_name {
+                lines.push(import_acknowledgement(import));
+                lines.push(String::new());
+            }
+        }
     }
 
     let entity_names = definition.entity_names();
@@ -442,6 +453,73 @@ pub fn render_model_module(definition: &Definition, project: &Project) -> Result
     }
     header.push(String::new());
     Ok(format!("{}\n{body}", header.join("\n")))
+}
+
+/// The conversion of a generated import mutation's parameters to the update
+/// they carry, which a store imports.
+fn import_update(import: &GeneratedImport) -> String {
+    let params = pascal_identifier(&import.params);
+    let update = "clerkenwell_schema::CollaborationImportUpdate";
+    let mut head = format!("impl From<{params}> for {update} {{");
+    if !layout::fits(&head) {
+        head = format!("impl From<{params}>\n    for {update}\n{{");
+    }
+    let mut signature = format!("    fn from(params: {params}) -> Self {{");
+    if !layout::fits(&signature) {
+        signature = format!("    fn from(\n        params: {params},\n    ) -> Self {{");
+    }
+    format!(
+        "/// The update the parameters carry.
+{head}
+{signature}
+        Self {{
+            operation_id: params.operation_id,
+            collaboration_schema_version: params.collaboration_schema_version,
+            expected_etag: match params.fence {{
+                CollaborationImportFence::Frontier {{}} => None,
+                CollaborationImportFence::Etag {{ expected_etag }} => Some(expected_etag),
+            }},
+            exchange_mode: params.exchange_mode,
+            base_frontier_base64: params.base_frontier_base64,
+            update_base64: params.update_base64,
+            peer_nonces: params.peer_nonces,
+            intent: params.intent,
+        }}
+    }}
+}}"
+    )
+}
+
+/// The constructor of a generated import mutation's result from what a store
+/// acknowledges the import with.
+fn import_acknowledgement(import: &GeneratedImport) -> String {
+    let result = pascal_identifier(&import.result);
+    let entity = &import.entity;
+    // Clippy asks for the shorthand where the field is named as the parameter is.
+    let id = match rust_field_identifier(&import.id).as_str() {
+        "id" => "id".to_owned(),
+        field => format!("{field}: id"),
+    };
+    format!(
+        "impl {result} {{
+    /// The result that acknowledges an import into the {entity} `id` names.
+    pub fn acknowledging(
+        id: String,
+        acknowledgement: impl Into<clerkenwell_schema::CollaborationImportAcknowledgement>,
+    ) -> Self {{
+        let acknowledgement = acknowledgement.into();
+        Self {{
+            {id},
+            operation_id: acknowledgement.operation_id,
+            duplicate: acknowledgement.duplicate,
+            collaboration_schema_version: acknowledgement.collaboration_schema_version.into(),
+            etag: acknowledgement.etag,
+            accepted_frontier_base64: acknowledgement.accepted_frontier_base64,
+            missing_update_base64: acknowledgement.missing_update_base64,
+        }}
+    }}
+}}"
+    )
 }
 
 /// The transport enum `enum_name`, tagged by `tag`, with a variant per entry
@@ -2086,4 +2164,22 @@ fn name_enum(enum_name: &str, suffix: &str, values: &[&str]) -> String {
         "}".to_owned(),
     ]
     .join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_import_result_sets_the_member_that_holds_its_documents_id_from_the_id_parameter() {
+        let import = |id: &str| GeneratedImport {
+            entity: "Task".to_owned(),
+            id: id.to_owned(),
+            params: "TaskImportParams".to_owned(),
+            result: "TaskImportResult".to_owned(),
+        };
+        assert!(import_acknowledgement(&import("task_id"))
+            .contains("        Self {\n            task_id: id,\n"));
+        assert!(import_acknowledgement(&import("id")).contains("        Self {\n            id,\n"));
+    }
 }

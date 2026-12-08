@@ -8,6 +8,7 @@ use std::path::Path;
 
 use crate::error::{Error, Result};
 use crate::json::{Json, Object};
+use crate::shorthand::GeneratedImport;
 use crate::validate;
 
 /// A projection definition that has passed the meta-schema and every semantic
@@ -15,6 +16,7 @@ use crate::validate;
 #[derive(Clone, Debug)]
 pub struct Definition {
     document: Object,
+    imports: Vec<GeneratedImport>,
 }
 
 /// Field access for sections the meta-schema has already shaped.
@@ -92,9 +94,8 @@ impl Definition {
                 "Projection definition must be a JSON object.".to_owned(),
             ));
         };
-        let definition = Definition {
-            document: crate::expand::expand(document)?,
-        };
+        let (document, imports) = crate::expand::expand(document)?;
+        let definition = Definition { document, imports };
         validate::check_semantics(&definition)?;
         Ok(definition)
     }
@@ -102,6 +103,12 @@ impl Definition {
     /// The document as parsed.
     pub(crate) fn document(&self) -> &Object {
         &self.document
+    }
+
+    /// The import mutations the generator declares, whose parameters and
+    /// result are the same for every entity but for the document's address.
+    pub(crate) fn generated_imports(&self) -> &[GeneratedImport] {
+        &self.imports
     }
 
     pub(crate) fn version(&self) -> f64 {

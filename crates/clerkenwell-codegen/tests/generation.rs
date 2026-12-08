@@ -1405,3 +1405,61 @@ fn typescript_carries_a_types_and_a_propertys_description() {
         "the model lacks:\n{documented}"
     );
 }
+
+/// The generator converts the parameters and builds the result of an import
+/// mutation it declares, and of no import mutation the definition declares.
+/// The Board's parameters are named at three lengths: one that leaves the
+/// conversion's lines whole, one too long for its `impl` line, and one too
+/// long for its `fn` line as well.
+#[test]
+fn a_generated_import_converts_its_parameters_and_builds_its_result() {
+    let declared = build_outputs(
+        &validate(notebook_document()).expect("valid"),
+        &notebook_config(),
+    )
+    .expect("renders")
+    .rust_model;
+    assert!(!declared.contains("CollaborationImportUpdate"));
+    assert!(!declared.contains("fn acknowledging"));
+
+    for length in [20, 45, 75] {
+        let board_params = format!("BoardImport{}", "X".repeat(length - "BoardImport".len()));
+        let mut input = notebook_document();
+        set(
+            &mut input,
+            "/collaboration/entities/Note/authoringState/importMutation",
+            json(r#"{"name":"note.import"}"#),
+        );
+        set(
+            &mut input,
+            "/collaboration/entities/Board/authoringState/importMutation",
+            json(&format!(
+                r#"{{"name":"board.import","paramsType":"{board_params}"}}"#
+            )),
+        );
+        let definition = validate(input).expect("valid");
+        let rust = build_outputs(&definition, &notebook_config())
+            .expect("renders")
+            .rust_model;
+        for conversion in [
+            "impl From<NoteImportParams> for clerkenwell_schema::CollaborationImportUpdate {\n    fn from(params: NoteImportParams) -> Self {".to_owned(),
+            format!("impl From<{board_params}>"),
+            [
+                "impl NoteImportResult {",
+                "    /// The result that acknowledges an import into the Note `id` names.",
+                "    pub fn acknowledging(",
+                "        id: String,",
+                "        acknowledgement: impl Into<clerkenwell_schema::CollaborationImportAcknowledgement>,",
+                "    ) -> Self {",
+                "        let acknowledgement = acknowledgement.into();",
+                "        Self {",
+                "            note_id: id,",
+            ]
+            .join("\n"),
+            "impl BoardImportResult {\n    /// The result that acknowledges an import into the Board `id` names.".to_owned(),
+        ] {
+            assert!(rust.contains(&conversion), "the model lacks:\n{conversion}");
+        }
+        assert_rustfmt_clean(&definition, &notebook_config());
+    }
+}

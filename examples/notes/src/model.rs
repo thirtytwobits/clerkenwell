@@ -173,6 +173,25 @@ pub struct ReplicaUpdateParams {
     pub intent: Option<String>,
 }
 
+/// The update the parameters carry.
+impl From<ReplicaUpdateParams> for clerkenwell_schema::CollaborationImportUpdate {
+    fn from(params: ReplicaUpdateParams) -> Self {
+        Self {
+            operation_id: params.operation_id,
+            collaboration_schema_version: params.collaboration_schema_version,
+            expected_etag: match params.fence {
+                CollaborationImportFence::Frontier {} => None,
+                CollaborationImportFence::Etag { expected_etag } => Some(expected_etag),
+            },
+            exchange_mode: params.exchange_mode,
+            base_frontier_base64: params.base_frontier_base64,
+            update_base64: params.update_base64,
+            peer_nonces: params.peer_nonces,
+            intent: params.intent,
+        }
+    }
+}
+
 /// What an import left accepted.
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -194,6 +213,25 @@ pub struct ReplicaUpdateResult {
     pub accepted_frontier_base64: String,
     /// The accepted operations the writer lacks: those beyond its base frontier and the update it sent.
     pub missing_update_base64: String,
+}
+
+impl ReplicaUpdateResult {
+    /// The result that acknowledges an import into the Note `id` names.
+    pub fn acknowledging(
+        id: String,
+        acknowledgement: impl Into<clerkenwell_schema::CollaborationImportAcknowledgement>,
+    ) -> Self {
+        let acknowledgement = acknowledgement.into();
+        Self {
+            note_id: id,
+            operation_id: acknowledgement.operation_id,
+            duplicate: acknowledgement.duplicate,
+            collaboration_schema_version: acknowledgement.collaboration_schema_version.into(),
+            etag: acknowledgement.etag,
+            accepted_frontier_base64: acknowledgement.accepted_frontier_base64,
+            missing_update_base64: acknowledgement.missing_update_base64,
+        }
+    }
 }
 
 /// Names the Note document an authoring state follows.

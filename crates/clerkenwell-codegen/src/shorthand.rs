@@ -10,7 +10,22 @@ use crate::validate::check_meta_schema;
 
 const ANNOTATION: &str = "x-clerkenwell";
 
-pub(crate) fn expand(document: &mut Object) -> Result<()> {
+/// An import mutation the generator declares for a collaborative entity.
+#[derive(Clone, Debug)]
+pub(crate) struct GeneratedImport {
+    /// The entity whose documents the mutation imports into.
+    pub entity: String,
+    /// The entity's id, which the mutation's result names the document by.
+    pub id: String,
+    /// The type of the mutation's parameters.
+    pub params: String,
+    /// The type of the mutation's result.
+    pub result: String,
+}
+
+/// Expands `document`'s shorthand, and returns the import mutations the
+/// expansion declares.
+pub(crate) fn expand(document: &mut Object) -> Result<Vec<GeneratedImport>> {
     let collaboration = document
         .object_field("collaboration")
         .object_field("entities");
@@ -30,8 +45,9 @@ pub(crate) fn expand(document: &mut Object) -> Result<()> {
             ))
         })
         .collect();
+    let mut imports = Vec::new();
     if shorthand.is_empty() {
-        return Ok(());
+        return Ok(imports);
     }
 
     let mut plans = collaboration.clone();
@@ -93,14 +109,14 @@ pub(crate) fn expand(document: &mut Object) -> Result<()> {
             output.insert("fields", fields.into());
         }
         if let Some(import) = import {
-            declare_import(
+            imports.push(declare_import(
                 name,
                 entity.str_field("id"),
                 authoring,
                 import,
                 &mut mutations,
                 &mut defs,
-            )?;
+            )?);
             output
                 .get_mut("authoringState")
                 .and_then(Json::as_object_mut)
@@ -117,7 +133,7 @@ pub(crate) fn expand(document: &mut Object) -> Result<()> {
         .insert("entities", plans.into());
     // The expanded field policies and operation declarations obey the same schema as explicit ones.
     check_meta_schema(&Json::Object(document.clone()))?;
-    Ok(())
+    Ok(imports)
 }
 
 fn derive(
@@ -292,7 +308,7 @@ fn declare_import(
     import: &Object,
     mutations: &mut Object,
     defs: &mut Object,
-) -> Result<()> {
+) -> Result<GeneratedImport> {
     let name = import.str_field("name");
     let context = format!("collaboration.entities.{entity}.authoringState.importMutation");
     if mutations.contains_key(name) {
@@ -311,6 +327,7 @@ fn declare_import(
         .unwrap_or_else(|| format!("Imports replica operations for {entity}."));
     mutation.insert("description", description.into());
     let stem = pascal_identifier(entity);
+    let mut types = Vec::new();
     for (role, type_key, default, template, keys) in [
         (
             "params",
@@ -341,8 +358,15 @@ fn declare_import(
             role,
             Object::from_iter([("$ref", format!("#/$defs/{type_name}").into())]).into(),
         );
+        types.push(type_name.to_owned());
     }
     mutation.insert("touches", vec![entity].into());
     mutations.insert(name, mutation.into());
-    Ok(())
+    let [params, result] = types.try_into().expect("parameters and a result");
+    Ok(GeneratedImport {
+        entity: entity.to_owned(),
+        id: id.to_owned(),
+        params,
+        result,
+    })
 }
