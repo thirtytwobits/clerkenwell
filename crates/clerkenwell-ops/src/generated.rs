@@ -88,10 +88,10 @@ pub(crate) fn contribute<A: GeneratedHost>(
         );
     }
     for spec in registry.commands() {
-        let effect = if spec.touches.is_empty() {
-            Effect::Query
-        } else {
+        let effect = if spec.changes_state {
             Effect::Mutation
+        } else {
+            Effect::Query
         };
         let operation = descriptor(
             namespace,

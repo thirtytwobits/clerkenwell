@@ -372,6 +372,17 @@ impl<'a> Command<'a> {
     pub fn touches(&self) -> Vec<&'a str> {
         self.raw.opt_strs_field("touches").unwrap_or_default()
     }
+
+    /// What the definition says of whether the command changes state.
+    pub fn declared_changes_state(&self) -> Option<bool> {
+        self.raw.field("changesState").and_then(Json::as_bool)
+    }
+
+    /// Whether the command changes state: it touches an entity, or the
+    /// definition says it changes state.
+    pub fn changes_state(&self) -> bool {
+        !self.touches().is_empty() || self.declared_changes_state() == Some(true)
+    }
 }
 
 /// The `collaboration` section.

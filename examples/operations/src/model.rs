@@ -95,6 +95,19 @@ pub struct TaskCloseAllResult {
 
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema, PartialEq)]
 #[serde(deny_unknown_fields)]
+pub struct ListRenameParams {
+    #[schemars(transform = SchemaConstraint::new("", "minLength", SchemaConstraintValue::Integer(1)))]
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ListRenameResult {
+    pub previous: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub struct ReplicaUpdateParams {
     pub task_id: String,
     #[schemars(transform = SchemaConstraint::new("", "minLength", SchemaConstraintValue::Integer(1)))]
@@ -146,6 +159,8 @@ pub const TASK_IMPORT_UPDATE_MUTATION: &str = "task.importUpdate";
 
 /// The name of the `task.closeAll` command.
 pub const TASK_CLOSE_ALL_COMMAND: &str = "task.closeAll";
+/// The name of the `list.rename` command.
+pub const LIST_RENAME_COMMAND: &str = "list.rename";
 
 /// A projection the definition declares.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -226,6 +241,8 @@ impl MutationName {
 pub enum CommandName {
     /// The `task.closeAll` command.
     TaskCloseAll,
+    /// The `list.rename` command.
+    ListRename,
 }
 
 #[rustfmt::skip]
@@ -236,6 +253,9 @@ impl CommandName {
             Self::TaskCloseAll => {
                 TASK_CLOSE_ALL_COMMAND
             },
+            Self::ListRename => {
+                LIST_RENAME_COMMAND
+            },
         }
     }
 
@@ -244,6 +264,9 @@ impl CommandName {
         match value {
             TASK_CLOSE_ALL_COMMAND => {
                 Some(Self::TaskCloseAll)
+            },
+            LIST_RENAME_COMMAND => {
+                Some(Self::ListRename)
             },
             _ => None,
         }
@@ -257,7 +280,7 @@ pub const PROJECTION_NAMES: &[&str] = &["tasks.list", "tasks.authoringState"];
 /// The name of every mutation, in the definition's order.
 pub const MUTATION_NAMES: &[&str] = &["task.create", "task.importUpdate"];
 /// The name of every command, in the definition's order.
-pub const COMMAND_NAMES: &[&str] = &["task.closeAll"];
+pub const COMMAND_NAMES: &[&str] = &["task.closeAll", "list.rename"];
 
 /// A projection's snapshot, tagged with the projection's name.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -334,6 +357,9 @@ pub enum ProjectionTransportCommandResult {
     /// The result of `task.closeAll`.
     #[serde(rename = "task.closeAll")]
     TaskCloseAll(TaskCloseAllResult),
+    /// The result of `list.rename`.
+    #[serde(rename = "list.rename")]
+    ListRename(ListRenameResult),
 }
 
 impl ProjectionTransportCommandResult {
@@ -341,6 +367,7 @@ impl ProjectionTransportCommandResult {
     pub const fn command_name(&self) -> CommandName {
         match self {
             Self::TaskCloseAll(_) => CommandName::TaskCloseAll,
+            Self::ListRename(_) => CommandName::ListRename,
         }
     }
 }
@@ -349,6 +376,7 @@ impl GeneratedTransportValue for ProjectionTransportCommandResult {
     fn value(&self) -> serde_json::Result<JsonValue> {
         match self {
             Self::TaskCloseAll(value) => serde_json::to_value(value),
+            Self::ListRename(value) => serde_json::to_value(value),
         }
     }
 }
@@ -375,6 +403,10 @@ pub const TASK_CLOSE_ALL_COMMAND_PARAMS_SCHEMA: &str =
     r#"{"type":"object","additionalProperties":false,"properties":{}}"#;
 /// The JSON Schema of the `task.closeAll` command's result.
 pub const TASK_CLOSE_ALL_COMMAND_RESULT_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"required":["closed"],"properties":{"closed":{"type":"integer","minimum":0}}}"#;
+/// The JSON Schema of the `list.rename` command's parameters.
+pub const LIST_RENAME_COMMAND_PARAMS_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"required":["name"],"properties":{"name":{"type":"string","minLength":1}}}"#;
+/// The JSON Schema of the `list.rename` command's result.
+pub const LIST_RENAME_COMMAND_RESULT_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"required":["previous"],"properties":{"previous":{"type":"string"}}}"#;
 
 /// Every projection the definition declares.
 pub static GENERATED_PROJECTION_SPECS: &[GeneratedProjectionSpec] = &[
@@ -421,13 +453,24 @@ pub static GENERATED_MUTATION_SPECS: &[GeneratedMutationSpec] = &[
 ];
 
 /// Every command the definition declares.
-pub static GENERATED_COMMAND_SPECS: &[GeneratedCommandSpec] = &[GeneratedCommandSpec {
-    name: TASK_CLOSE_ALL_COMMAND,
-    description: "Closes every open task, and returns how many it closed.",
-    touches: &["Task"],
-    params_schema: TASK_CLOSE_ALL_COMMAND_PARAMS_SCHEMA,
-    result_schema: TASK_CLOSE_ALL_COMMAND_RESULT_SCHEMA,
-}];
+pub static GENERATED_COMMAND_SPECS: &[GeneratedCommandSpec] = &[
+    GeneratedCommandSpec {
+        name: TASK_CLOSE_ALL_COMMAND,
+        description: "Closes every open task, and returns how many it closed.",
+        touches: &["Task"],
+        changes_state: true,
+        params_schema: TASK_CLOSE_ALL_COMMAND_PARAMS_SCHEMA,
+        result_schema: TASK_CLOSE_ALL_COMMAND_RESULT_SCHEMA,
+    },
+    GeneratedCommandSpec {
+        name: LIST_RENAME_COMMAND,
+        description: "Names the list of tasks, and returns the name the list had.",
+        touches: &[],
+        changes_state: true,
+        params_schema: LIST_RENAME_COMMAND_PARAMS_SCHEMA,
+        result_schema: LIST_RENAME_COMMAND_RESULT_SCHEMA,
+    },
+];
 
 /// How each entity is authored, and the mutations that touch it.
 pub static GENERATED_ENTITY_AUTHORING_SPECS: &[GeneratedEntityAuthoringSpec] =

@@ -537,6 +537,7 @@ pub static GENERATED_COMMAND_SPECS: &[GeneratedCommandSpec] = &[GeneratedCommand
     name: NOTE_DELETE_COMMAND,
     description: "Deletes a note and reports whether it existed.",
     touches: &["Note"],
+    changes_state: true,
     params_schema: NOTE_DELETE_COMMAND_PARAMS_SCHEMA,
     result_schema: NOTE_DELETE_COMMAND_RESULT_SCHEMA,
 }];

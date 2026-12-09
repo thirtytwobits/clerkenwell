@@ -428,6 +428,14 @@ fn every_semantic_rule_refuses_naming_the_definition_path() {
             &["commands.task.archiveDone.touches", "Activity"],
         ),
         (
+            "command that touches an entity and changes no state",
+            |d| set(d, "/commands/task.archiveDone/changesState", json("false")),
+            &[
+                "commands.task.archiveDone.changesState",
+                "commands.task.archiveDone.touches",
+            ],
+        ),
+        (
             "command result",
             |d| {
                 set(
@@ -1143,6 +1151,43 @@ fn a_command_may_touch_no_entity() {
     let mut document = notebook_document();
     remove(&mut document, "/commands/task.archiveDone/touches");
     validate(document).expect("a command that touches nothing is valid");
+}
+
+/// A command changes state when it touches an entity or the definition says
+/// it changes state, and the generated registry says which commands do.
+///
+/// The notebook's `note.preview` touches no entity and `task.archiveDone`
+/// touches one. The test reads each command's spec out of the generated Rust
+/// for the definition as it is, and for the definition with `note.preview`
+/// declared to change state.
+#[test]
+fn a_command_changes_state_when_it_touches_an_entity_or_says_so() {
+    let changes = |document: Json, command: &str| {
+        let definition = validate(document).expect("the definition is valid");
+        let rust = clerkenwell_codegen::build_outputs(&definition, &notebook_config())
+            .expect("the definition renders")
+            .rust_model;
+        let spec = rust
+            .split("GeneratedCommandSpec {")
+            .find(|spec| spec.contains(&format!("name: {command},")))
+            .unwrap_or_else(|| panic!("no spec of {command}"));
+        if spec.contains("changes_state: true,") {
+            true
+        } else {
+            assert!(spec.contains("changes_state: false,"), "{spec}");
+            false
+        }
+    };
+    let mut declared = notebook_document();
+    set(
+        &mut declared,
+        "/commands/note.preview/changesState",
+        json("true"),
+    );
+
+    assert!(!changes(notebook_document(), "NOTE_PREVIEW_COMMAND"));
+    assert!(changes(notebook_document(), "TASK_ARCHIVE_DONE_COMMAND"));
+    assert!(changes(declared, "NOTE_PREVIEW_COMMAND"));
 }
 
 /// An open object: declared members beside other members of a typed schema.

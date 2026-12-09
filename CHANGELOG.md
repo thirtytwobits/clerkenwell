@@ -16,8 +16,16 @@
   lock file for each document, so the two do not hold each other out: run one release against a
   root.
 
+- `GeneratedCommandSpec` holds `changes_state`. Code that builds a spec by hand sets the field, and
+  generated bindings are regenerated.
+
 ### Added
 
+- A command in a definition may declare `"changesState": true`: it changes state the definition
+  declares no entity for. `clerkenwell-ops` contributes a command that changes state, by that
+  declaration or by an entity it touches, as a mutation under the namespace's write scope, and
+  every other command as a query. `clerkenwell-codegen` refuses a command that touches an entity
+  and declares `"changesState": false`.
 - A store keeps a durable change log across its documents: one entry for each change event a
   document's journal takes and one for each other write to an envelope, numbered from 1 in the
   order the store accepted them and kept for the life of the store.

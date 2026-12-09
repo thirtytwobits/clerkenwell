@@ -522,6 +522,47 @@ async fn each_projection_mutation_and_command_is_an_operation_under_the_definiti
     assert!(listed["modification"].is_u64(), "{listed}");
 }
 
+/// A command the definition says changes state is a mutation that takes
+/// the namespace's write scope, though it touches no entity: the list's name
+/// is state no document holds. A command that touches an entity is a mutation
+/// too.
+///
+/// The list is renamed twice, and the second call returns the name the first
+/// gave. A grant with the read scope alone is refused before the command
+/// runs: a third call still returns the second name.
+#[tokio::test]
+async fn a_command_that_changes_state_no_entity_holds_is_a_mutation() {
+    let set = composed(server());
+    let operation = |name: &str| {
+        set.operations()
+            .find(|operation| operation.name.as_str() == name)
+            .unwrap_or_else(|| panic!("{name}"))
+            .clone()
+    };
+
+    result(&set, "tasks.list.rename", json!({ "name": "Errands" })).await;
+    let renamed = result(&set, "tasks.list.rename", json!({ "name": "Chores" })).await;
+    let refused = call(
+        &set,
+        grant("reader", &["tasks:read"]),
+        "tasks.list.rename",
+        json!({ "name": "Tasks" }),
+    )
+    .await
+    .expect_err("a reader does not rename the list");
+    let after = result(&set, "tasks.list.rename", json!({ "name": "Tasks" })).await;
+
+    for name in ["tasks.list.rename", "tasks.task.closeAll"] {
+        let operation = operation(name);
+        assert_eq!(operation.effect, clapham::Effect::Mutation, "{name}");
+        assert_eq!(operation.scopes, ["tasks:write"], "{name}");
+        assert!(!operation.idempotent, "{name}");
+    }
+    assert_eq!(renamed["result"]["previous"], "Errands");
+    assert_eq!(refused.code, "insufficient_scope");
+    assert_eq!(after["result"]["previous"], "Chores");
+}
+
 #[tokio::test]
 async fn the_generated_operations_leave_the_private_task_out() {
     let set = composed(server());

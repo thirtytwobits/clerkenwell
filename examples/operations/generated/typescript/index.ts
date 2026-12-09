@@ -72,6 +72,14 @@ export type TaskCloseAllResult = {
   "closed": number;
 };
 
+export type ListRenameParams = {
+  "name": string;
+};
+
+export type ListRenameResult = {
+  "previous": string;
+};
+
 export type ReplicaUpdateParams = {
   "task_id": string;
   "operation_id": string;
@@ -106,6 +114,7 @@ export const TASK_CREATE_MUTATION = "task.create";
 export const TASK_IMPORT_UPDATE_MUTATION = "task.importUpdate";
 
 export const TASK_CLOSE_ALL_COMMAND = "task.closeAll";
+export const LIST_RENAME_COMMAND = "list.rename";
 
 export const ENTITY_NAMES = [
   "Task",
@@ -126,6 +135,7 @@ export type MutationName = typeof MUTATION_NAMES[number];
 
 export const COMMAND_NAMES = [
   "task.closeAll",
+  "list.rename",
 ] as const;
 export type CommandName = typeof COMMAND_NAMES[number];
 
@@ -156,10 +166,12 @@ export interface MutationResultByName {
 
 export interface CommandParamsByName {
   "task.closeAll": TaskCloseAllParams;
+  "list.rename": ListRenameParams;
 }
 
 export interface CommandResultByName {
   "task.closeAll": TaskCloseAllResult;
+  "list.rename": ListRenameResult;
 }
 
 export type ProjectionTransportSnapshot = {
@@ -233,7 +245,8 @@ export const MUTATION_EFFECT_PLANS = {
 export const COMMAND_EFFECT_PLANS = {
   "task.closeAll": [
     "Task"
-  ]
+  ],
+  "list.rename": []
 } as const satisfies Record<CommandName, readonly EntityName[]>;
 
 export type GeneratedAuthoringPlan = AuthoringPlan<MutationName>;

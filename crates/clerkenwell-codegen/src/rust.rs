@@ -778,6 +778,10 @@ fn registry_metadata(definition: &Definition) -> String {
                     ("description", literal(command.description())),
                     ("touches", literals(&command.touches())),
                     (
+                        "changes_state",
+                        Expr::atom(command.changes_state().to_string()),
+                    ),
+                    (
                         "params_schema",
                         schema_path(command.name, "COMMAND", "PARAMS"),
                     ),

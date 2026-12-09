@@ -23,7 +23,7 @@ pub mod operations;
 
 use std::num::{NonZeroU32, NonZeroUsize};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use clerkenwell_axum::RpcFailure;
@@ -46,14 +46,14 @@ use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 
 use model::{
-    GeneratedCollaborationEntitySpec, ProjectionTransportCommandResult,
-    ProjectionTransportMutationResult, ProjectionTransportPatch, ProjectionTransportSnapshot,
-    ReplicaUpdateParams, ReplicaUpdateResult, TaskCloseAllResult, TaskCreateParams,
-    TaskCreateResult, TaskStatus, TaskSummary, TasksListPatch, TasksListPatchKind,
-    TasksListSnapshot, GENERATED_COLLABORATION_SPECS, GENERATED_COMMAND_SPECS,
+    GeneratedCollaborationEntitySpec, ListRenameParams, ListRenameResult,
+    ProjectionTransportCommandResult, ProjectionTransportMutationResult, ProjectionTransportPatch,
+    ProjectionTransportSnapshot, ReplicaUpdateParams, ReplicaUpdateResult, TaskCloseAllResult,
+    TaskCreateParams, TaskCreateResult, TaskStatus, TaskSummary, TasksListPatch,
+    TasksListPatchKind, TasksListSnapshot, GENERATED_COLLABORATION_SPECS, GENERATED_COMMAND_SPECS,
     GENERATED_ENTITY_AUTHORING_SPECS, GENERATED_MUTATION_SPECS, GENERATED_PROJECTION_SPECS,
-    NAMESPACE, TASKS_LIST_PROJECTION, TASK_CLOSE_ALL_COMMAND, TASK_CREATE_MUTATION,
-    TASK_IMPORT_UPDATE_MUTATION,
+    LIST_RENAME_COMMAND, NAMESPACE, TASKS_LIST_PROJECTION, TASK_CLOSE_ALL_COMMAND,
+    TASK_CREATE_MUTATION, TASK_IMPORT_UPDATE_MUTATION,
 };
 
 /// The task's collaboration plan.
@@ -125,6 +125,8 @@ pub struct Tasks {
     /// Each change to a task, as the store announced it.
     announcements: Arc<AnnouncementFeed<()>>,
     created: AtomicU64,
+    /// The name of the list of tasks, which no document holds.
+    name: Mutex<String>,
 }
 
 impl Tasks {
@@ -183,6 +185,7 @@ impl Tasks {
             modifications,
             announcements,
             created: AtomicU64::new(1),
+            name: Mutex::new("Tasks".to_owned()),
         }
     }
 
@@ -487,19 +490,29 @@ impl ProjectionHost for Tasks {
         &self,
         principal: &Principal,
         command: &str,
-        _params: Value,
+        params: Value,
     ) -> Result<Modified<ProjectionTransportCommandResult>, RpcFailure> {
-        if command != TASK_CLOSE_ALL_COMMAND {
-            return Err(RpcFailure::new(
-                ProjectionErrorCode::UnsupportedCommand,
-                format!("The tasks server does not run \"{command}\"."),
-                None,
-            ));
-        }
-        let result = self.close_all(principal)?;
-        // Each change it made reaches the task list as the store announces it.
+        let result = match command {
+            // Each change it made reaches the task list as the store announces it.
+            TASK_CLOSE_ALL_COMMAND => {
+                ProjectionTransportCommandResult::TaskCloseAll(self.close_all(principal)?)
+            }
+            LIST_RENAME_COMMAND => {
+                let ListRenameParams { name } = decode(params)?;
+                let mut held = self.name.lock().unwrap_or_else(|held| held.into_inner());
+                let previous = std::mem::replace(&mut *held, name);
+                ProjectionTransportCommandResult::ListRename(ListRenameResult { previous })
+            }
+            _ => {
+                return Err(RpcFailure::new(
+                    ProjectionErrorCode::UnsupportedCommand,
+                    format!("The tasks server does not run \"{command}\"."),
+                    None,
+                ));
+            }
+        };
         Ok(Modified {
-            result: ProjectionTransportCommandResult::TaskCloseAll(result),
+            result,
             modification: None,
         })
     }

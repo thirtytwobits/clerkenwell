@@ -301,6 +301,7 @@ pub fn fixture(seed: Seed) -> Fixture {
         }),
         case("tasks.task.create", json!({ "title": "" })),
         case("tasks.task.closeAll", json!({})),
+        case("tasks.list.rename", json!({ "name": "Errands" })),
     ];
     let mut owner = case("clerkenwell.document.get", document(PRIVATE_TASK));
     owner.auth = grant("owner", EVERY_SCOPE);
