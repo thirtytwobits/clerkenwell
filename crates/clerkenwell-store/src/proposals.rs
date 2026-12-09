@@ -246,6 +246,9 @@ impl CollaborationService {
     }
 
     /// Store the incremental operations prepared on the proposer's branch.
+    /// The validator judges the document that accepting the proposal now
+    /// would leave: the draft merged with every change accepted since the
+    /// frontier it was written from.
     pub fn propose<E: From<StoreError>>(
         &self,
         doc: &CollaborationDocumentId,
@@ -257,17 +260,23 @@ impl CollaborationService {
         let resident = self.proposal_resident(doc)?;
         let base = Self::replica(plan, doc, &resident)?;
         let block = self.allocate_peers(proposer, doc);
-        let (update_base64, candidate, changed) = (|| {
+        let (update_base64, changed) = (|| {
             let mut branch = base.branch(&draft.base_frontier_base64, block.base)?;
             let before = branch.accepted_frontier_base64();
             branch.replace_document(&draft.edited)?;
             Ok((
                 branch.export_incremental_update_base64(&draft.base_frontier_base64)?,
-                branch.materialized_document(&resident.envelope.etag())?,
                 branch.accepted_frontier_base64() != before,
             ))
         })()
         .map_err(|e| replica_error(doc, e))?;
+        let mut merged = load_authoring_document(plan, doc, &resident.envelope)?;
+        merged
+            .adopt_versioned_update_base64(resident.envelope.schema_version, &update_base64)
+            .map_err(|e| replica_error(doc, e))?;
+        let candidate = merged
+            .materialized_document(&resident.envelope.etag())
+            .map_err(|e| replica_error(doc, e))?;
         let held = Self::materialized(plan, doc, &resident)?;
         validate(&CollaborationCandidate {
             document: &candidate,

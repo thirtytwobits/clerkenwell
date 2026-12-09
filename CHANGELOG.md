@@ -8,6 +8,8 @@
   document the store holds, which a creation and a migration lack. Every `CollaborationService`
   method that takes a validator gives it one, and so does every `CollaborativeDocuments` method
   that takes a check.
+- A proposal's validator judges, when the proposal is made, the document that accepting it would
+  leave: a draft written from an earlier frontier is merged with every change accepted since.
 - `OperationsHost::validate` takes the `DocumentScope` of the document it judges, which names the
   document and the parameters that choose its store, and the candidate.
 - `ProjectionHost::validate_proposal` takes the `ProposalTarget` of the proposal and the
