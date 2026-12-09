@@ -28,8 +28,10 @@
 //! `conformance`, behind the `conformance` feature, is the test suite every
 //! adapter of the storage port runs.
 
+mod change_log;
 #[cfg(any(test, feature = "conformance"))]
 pub mod conformance;
+pub use change_log::{StoreChange, StoreWatch};
 mod envelope;
 mod history;
 pub use history::{ChangePage, DocumentWatch};
@@ -567,9 +569,45 @@ pub struct StoredEnvelope {
     pub bytes: Vec<u8>,
 }
 
+/// Where one journalled change sits in its document's history: the
+/// incarnation it belongs to and the generation it accepted.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct JournalPosition {
+    pub incarnation: String,
+    pub generation: u64,
+}
+
+impl JournalPosition {
+    /// The position of `event`, a journalled event.
+    fn of(event: &ChangeEvent) -> Self {
+        Self {
+            incarnation: event.data.incarnation.clone(),
+            generation: event
+                .generation
+                .expect("a journalled event has a generation"),
+        }
+    }
+}
+
+/// One entry of a store's change log.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoggedChange {
+    /// The entry's place in the log. The first entry's is 1, and each later
+    /// entry's is one more than that of the entry before it.
+    pub sequence: u64,
+    pub document: CollaborationDocumentId,
+    /// The journalled change the entry is of. `None` when the entry is of
+    /// the removal of `document`'s envelope.
+    pub position: Option<JournalPosition>,
+}
+
 /// Where envelopes are kept. The service reads, builds and judges every
 /// envelope; a port keeps each document's bytes and replaces or removes them
 /// only from the version the writer read.
+///
+/// A port keeps the store's change log. Each kept swap and each removal
+/// appends its entries in the same step as it changes the envelope: the log
+/// holds the entries of every write the port made, and of no other.
 ///
 /// An adapter passes `conformance`, the suite behind the `conformance`
 /// feature: its tests implement the suite's `Harness` and invoke
@@ -599,22 +637,30 @@ pub trait CollaborationStoragePort: std::fmt::Debug + Send + Sync {
 
     /// Keeps `bytes` as `document`'s envelope if its stored version is still
     /// `expected` (`None`: nothing is stored), and returns their version,
-    /// which the port gives to no other bytes of `document`. Returns `None`
-    /// and changes nothing when the stored version has moved.
+    /// which the port gives to no other bytes of `document`. A kept swap
+    /// appends one entry to the change log for each of `changes`, in order.
+    /// Returns `None` and changes nothing when the stored version has moved.
     fn compare_and_swap(
         &self,
         document: &CollaborationDocumentId,
         expected: Option<&str>,
         bytes: &[u8],
+        changes: &[JournalPosition],
     ) -> StoreResult<Option<String>>;
 
     /// Removes `document`'s envelope if its stored version is still
-    /// `expected`. Returns false and changes nothing when it has moved.
+    /// `expected`, and appends one entry to the change log, which names
+    /// `document` and no position. Returns false and changes nothing when
+    /// the stored version has moved.
     fn compare_and_remove(
         &self,
         document: &CollaborationDocumentId,
         expected: &str,
     ) -> StoreResult<bool>;
+
+    /// The entries of the change log whose sequence is greater than `after`,
+    /// oldest first, and at most `limit` of them.
+    fn change_log(&self, after: u64, limit: usize) -> StoreResult<Vec<LoggedChange>>;
 
     /// Durably stages a journal block of `document` under `digest`, the
     /// SHA-256 of `bytes`, before its referencing head is published. A port
@@ -1001,8 +1047,14 @@ impl CollaborationService {
                 return Ok(());
             }
             let mut envelope = read.envelope.clone();
-            envelope.history = Some(self.prior_head(doc, &envelope)?);
-            if self.swap(doc, Some(&read.version), &envelope)?.is_some() {
+            let baseline = self.prior_head(doc, &envelope)?;
+            let journalled = [JournalPosition::of(&baseline.event)];
+            envelope.history = Some(baseline);
+            if self
+                .swap(doc, Some(&read.version), &envelope, &journalled)?
+                .is_some()
+            {
+                self.journal_wake.send_replace(());
                 return Ok(());
             }
         }
@@ -1125,7 +1177,7 @@ impl CollaborationService {
             if let Some(current) = self.load(&document)? {
                 return Ok(current);
             }
-            if self.swap(&document, None, &envelope)?.is_some() {
+            if self.swap(&document, None, &envelope, &[])?.is_some() {
                 return Ok(envelope);
             }
         }
@@ -1225,17 +1277,23 @@ impl CollaborationService {
 
     /// Stores `envelope` as `document`'s if the stored version is still
     /// `expected`, returning the document as the service now holds it, or
-    /// `None` when the stored version has moved.
+    /// `None` when the stored version has moved. `journalled` names each
+    /// event `envelope` adds to the document's journal, oldest first, for
+    /// the store's change log.
     fn swap(
         &self,
         document: &CollaborationDocumentId,
         expected: Option<&str>,
         envelope: &DurableCollaborationEnvelope,
+        journalled: &[JournalPosition],
     ) -> StoreResult<Option<Arc<Resident>>> {
         let peers = self.validate_envelope(document, envelope)?;
         let bytes = serde_json::to_vec_pretty(envelope)
             .map_err(|error| StoreError::internal(error.to_string()))?;
-        let Some(version) = self.storage.compare_and_swap(document, expected, &bytes)? else {
+        let Some(version) = self
+            .storage
+            .compare_and_swap(document, expected, &bytes, journalled)?
+        else {
             return Ok(None);
         };
         let resident = Arc::new(Resident::new(version, None, envelope.clone(), peers));
@@ -1317,6 +1375,13 @@ impl CollaborationService {
         let mut prior = current_envelope
             .map(|e| self.prior_head(&document, e))
             .transpose()?;
+        // A document that had no journal is given a baseline, which the
+        // commit journals with its own event.
+        let mut journalled: Vec<JournalPosition> = prior
+            .iter()
+            .filter(|_| current_envelope.is_some_and(|e| e.history.is_none()))
+            .map(|baseline| JournalPosition::of(&baseline.event))
+            .collect();
         let mut closed = None;
         let migrated = current_envelope.is_some_and(|e| e.incarnation != envelope.incarnation);
         if let Some(head) = prior.as_ref().filter(|_| migrated) {
@@ -1325,6 +1390,7 @@ impl CollaborationService {
                 prior.as_ref(),
                 self.terminal(&document, head, &commit.actor)?,
             )?;
+            journalled.push(JournalPosition::of(&terminal.event));
             closed = Some(terminal.event.clone());
             prior = Some(terminal);
         } else if current.is_none() {
@@ -1381,6 +1447,7 @@ impl CollaborationService {
             clerkenwell_doc::document_changes(plan, before.as_deref(), Some(materialized))
                 .map_err(|e| replica_error(&document, e))?;
         let head = self.append_node(&document, prior.as_ref(), event)?;
+        journalled.push(JournalPosition::of(&head.event));
         envelope.history = Some(head.clone());
         // Hold the presence read lock through CAS so a subscription and an agent commit have a definite order.
         let accepted = {
@@ -1391,7 +1458,7 @@ impl CollaborationService {
             if head.event.data.accepted_by.is_none() {
                 presence.check_direct(&document, &commit.actor, envelope.proposal_policy)?;
             }
-            self.swap(&document, expected.as_deref(), &envelope)?
+            self.swap(&document, expected.as_deref(), &envelope, &journalled)?
         };
         let Some(accepted) = accepted else {
             return Ok(CollaborationCommitOutcome::Stale);
@@ -2441,14 +2508,19 @@ impl CollaborationService {
             if self.has_valid_tombstone(&source, &stored.bytes) {
                 return Ok(None);
             }
-            let (prior, removed) = self.deletion_predecessor(document, &stored.bytes);
+            let (prior, adopted, removed) = self.deletion_predecessor(document, &stored.bytes);
             if let Some(prior) = prior {
                 let node = self.append_node(
                     document,
                     Some(&prior),
                     self.terminal(document, &prior, actor)?,
                 )?;
-                if self.write_tombstone(document, &stored.version, node)? {
+                let journalled: Vec<JournalPosition> = adopted
+                    .then(|| JournalPosition::of(&prior.event))
+                    .into_iter()
+                    .chain([JournalPosition::of(&node.event)])
+                    .collect();
+                if self.write_tombstone(document, &stored.version, node, &journalled)? {
                     return Ok(removed);
                 }
             } else if self.remove(document, &stored.version)? {
@@ -2460,13 +2532,19 @@ impl CollaborationService {
         Ok(None)
     }
 
-    /// The journal head that can accept a terminal event, and the version of
-    /// the checkpoint being removed. Recovery can read either independently.
+    /// The journal head that can accept a terminal event, whether the
+    /// deletion gives a document that had no journal that head as its
+    /// baseline, and the version of the checkpoint being removed. Recovery
+    /// can read the head and the version independently.
     fn deletion_predecessor(
         &self,
         document: &CollaborationDocumentId,
         bytes: &[u8],
-    ) -> (Option<history::HistoryNode>, Option<CollaborationVersion>) {
+    ) -> (
+        Option<history::HistoryNode>,
+        bool,
+        Option<CollaborationVersion>,
+    ) {
         #[derive(Deserialize)]
         struct Journal {
             history: history::HistoryNode,
@@ -2476,13 +2554,14 @@ impl CollaborationService {
             generation: Value,
         }
 
-        let (head, removed) = match decode_envelope(bytes) {
+        let (head, adopted, removed) = match decode_envelope(bytes) {
             Ok(mut envelope) => {
                 if envelope.entity != document.entity
                     || envelope.resource_id != document.resource_id
                 {
-                    return (None, None);
+                    return (None, false, None);
                 }
+                let adopted = envelope.history.is_none();
                 let removed = validate_checkpoint(document, &envelope).ok().map(|peers| {
                     CollaborationVersion {
                         incarnation: envelope.incarnation.clone(),
@@ -2516,6 +2595,7 @@ impl CollaborationService {
                         )
                         .is_ok()
                     }),
+                    adopted,
                     removed,
                 )
             }
@@ -2531,7 +2611,7 @@ impl CollaborationService {
                             .ok()?;
                         Some(journal.history)
                     });
-                (head, None)
+                (head, false, None)
             }
         };
         // A fully consumed sequence or generation has no position for a deletion.
@@ -2539,6 +2619,7 @@ impl CollaborationService {
             head.filter(|node| {
                 node.event.generation != Some(u64::MAX) && node.event.data.sequence < u64::MAX
             }),
+            adopted,
             removed,
         )
     }
@@ -2767,6 +2848,12 @@ impl CollaborationService {
             .storage
             .preserve(document, &evidence_label(reason), &stored.bytes)?;
         let prior = self.prior_head(document, &envelope)?;
+        let mut journalled: Vec<JournalPosition> = envelope
+            .history
+            .is_none()
+            .then(|| JournalPosition::of(&prior.event))
+            .into_iter()
+            .collect();
         let etag_before = envelope.etag();
         let frontier_before = self.accepted_frontier(&envelope);
         envelope.retained_operations.clear();
@@ -2787,9 +2874,10 @@ impl CollaborationService {
         event.data.frontier_before = frontier_before.clone();
         event.data.frontier_after = frontier_before;
         let head = self.append_node(document, Some(&prior), event)?;
+        journalled.push(JournalPosition::of(&head.event));
         envelope.history = Some(head.clone());
         if self
-            .swap(document, Some(&stored.version), &envelope)?
+            .swap(document, Some(&stored.version), &envelope, &journalled)?
             .is_none()
         {
             return Err(StoreError::conflict(format!(

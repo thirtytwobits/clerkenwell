@@ -9,9 +9,9 @@
 //! interleave. Each entity's directory names the entity it holds in its
 //! `entity` file, so two entities whose names map to one directory are
 //! refused rather than mixed. The store's records, its audit stream in
-//! `audit.ndjson` and quarantined evidence under `quarantine/`, are kept where
-//! the adapter is told to keep them: beside the envelopes unless another place
-//! is given.
+//! `audit.ndjson`, its change log in `changes.ndjson` and quarantined evidence
+//! under `quarantine/`, are kept where the adapter is told to keep them: beside
+//! the envelopes unless another place is given.
 //!
 //! Each operation opens the collaboration root and the records directory as
 //! `cap-std` directories, and reaches every file under them through those
@@ -27,14 +27,16 @@ use cap_fs_ext::DirExt;
 use cap_std::fs::{Dir, Metadata};
 use clerkenwell_store::{
     CollaborationAuditQuery, CollaborationAuditRecord, CollaborationDocumentId,
-    CollaborationStoragePort, PeerKey, StoreError, StoreResult, StoredEnvelope, ENVELOPE_VERSION,
-    PEER_KEY_MIN_BYTES,
+    CollaborationStoragePort, JournalPosition, LoggedChange, PeerKey, StoreError, StoreResult,
+    StoredEnvelope, ENVELOPE_VERSION, PEER_KEY_MIN_BYTES,
 };
 use fs2::FileExt;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+mod change_log;
 
 const AUDIT_FILE: &str = "audit.ndjson";
 const AUDIT_LOCK_FILE: &str = "audit.lock";
@@ -525,8 +527,14 @@ fn path_component(text: &str) -> String {
 
 /// How many of `file`'s bytes end with its last newline.
 fn complete_length(file: &mut std::fs::File) -> std::io::Result<u64> {
+    let length = file.seek(SeekFrom::End(0))?;
+    complete_within(file, length)
+}
+
+/// How many of `file`'s first `length` bytes end with the last newline among them.
+fn complete_within(file: &mut std::fs::File, length: u64) -> std::io::Result<u64> {
     const CHUNK: u64 = 4096;
-    let mut end = file.seek(SeekFrom::End(0))?;
+    let mut end = length;
     let mut buffer = vec![0u8; CHUNK as usize];
     while end > 0 {
         let start = end.saturating_sub(CHUNK);
@@ -657,6 +665,7 @@ impl CollaborationStoragePort for FileCollaborationStorage {
         document: &CollaborationDocumentId,
         expected: Option<&str>,
         bytes: &[u8],
+        changes: &[JournalPosition],
     ) -> StoreResult<Option<String>> {
         let directory = self.claim_entity(&document.entity)?;
         let name = Self::envelope_name(document);
@@ -669,8 +678,16 @@ impl CollaborationStoragePort for FileCollaborationStorage {
                 directory.sync(self.durability, "the envelope")?;
                 return Ok(None);
             }
-            directory.write(self.durability, &name, bytes)?;
-            Ok(Some(sha256_hex(bytes)))
+            let version = sha256_hex(bytes);
+            self.logging(|log| {
+                log.append(
+                    document,
+                    Some(&version),
+                    changes.iter().cloned().map(Some).collect(),
+                )?;
+                directory.write(self.durability, &name, bytes)
+            })?;
+            Ok(Some(version))
         })
     }
 
@@ -694,10 +711,17 @@ impl CollaborationStoragePort for FileCollaborationStorage {
             if current.as_deref().map(sha256_hex).as_deref() != Some(expected) {
                 return Ok(false);
             }
-            directory.remove_file_if_exists(&name)?;
-            directory.sync(self.durability, "the removal")?;
+            self.logging(|log| {
+                log.append(document, None, vec![None])?;
+                directory.remove_file_if_exists(&name)?;
+                directory.sync(self.durability, "the removal")
+            })?;
             Ok(true)
         })
+    }
+
+    fn change_log(&self, after: u64, limit: usize) -> StoreResult<Vec<LoggedChange>> {
+        self.logged(after, limit)
     }
 
     fn stage_history(
@@ -1159,24 +1183,24 @@ mod tests {
         let storage =
             FileCollaborationStorage::new(root.path(), WriteDurability::System, clock()).unwrap();
         let id = document("one");
-        let first = storage.compare_and_swap(&id, None, b"first").unwrap();
+        let first = storage.compare_and_swap(&id, None, b"first", &[]).unwrap();
         assert!(first.is_some(), "a swap against nothing stored writes");
         assert!(
             storage
-                .compare_and_swap(&id, None, b"again")
+                .compare_and_swap(&id, None, b"again", &[])
                 .unwrap()
                 .is_none(),
             "a swap against nothing stored refuses once something is"
         );
         let stale = storage
-            .compare_and_swap(&id, Some("not the version"), b"stale")
+            .compare_and_swap(&id, Some("not the version"), b"stale", &[])
             .unwrap();
         assert!(stale.is_none());
         let stored = storage.read(&storage.source(&id)).unwrap().unwrap();
         assert_eq!(stored.bytes, b"first");
         assert_eq!(Some(stored.version.as_str()), first.as_deref());
         let second = storage
-            .compare_and_swap(&id, first.as_deref(), b"second")
+            .compare_and_swap(&id, first.as_deref(), b"second", &[])
             .unwrap();
         assert!(second.is_some());
         assert_ne!(second, first, "a changed envelope has a new version");
@@ -1189,7 +1213,7 @@ mod tests {
             FileCollaborationStorage::new(root.path(), WriteDurability::System, clock()).unwrap();
         let id = document("one");
         let version = storage
-            .compare_and_swap(&id, None, b"kept")
+            .compare_and_swap(&id, None, b"kept", &[])
             .unwrap()
             .unwrap();
         assert!(!storage.compare_and_remove(&id, "moved").unwrap());
@@ -1206,11 +1230,16 @@ mod tests {
             FileCollaborationStorage::new(root.path(), WriteDurability::System, clock()).unwrap();
         for resource_id in ["b", "a", "c"] {
             storage
-                .compare_and_swap(&document(resource_id), None, resource_id.as_bytes())
+                .compare_and_swap(&document(resource_id), None, resource_id.as_bytes(), &[])
                 .unwrap();
         }
         storage
-            .compare_and_swap(&CollaborationDocumentId::new("Folder", "w"), None, b"w")
+            .compare_and_swap(
+                &CollaborationDocumentId::new("Folder", "w"),
+                None,
+                b"w",
+                &[],
+            )
             .unwrap();
         let sources = storage.sources("Note").unwrap();
         assert_eq!(sources.len(), 3);
@@ -1313,7 +1342,7 @@ mod tests {
             FileCollaborationStorage::new(&root, WriteDurability::System, clock()).unwrap();
         let current = format!("{{\"envelope_version\":{ENVELOPE_VERSION}}}");
         storage
-            .compare_and_swap(&document("kept"), None, current.as_bytes())
+            .compare_and_swap(&document("kept"), None, current.as_bytes(), &[])
             .unwrap();
         prepare_cache_root(&root, WriteDurability::System).unwrap();
         assert!(
@@ -1324,7 +1353,7 @@ mod tests {
             "a root in this build's format keeps its envelopes"
         );
         storage
-            .compare_and_swap(&document("older"), None, b"{\"envelope_version\":3}")
+            .compare_and_swap(&document("older"), None, b"{\"envelope_version\":3}", &[])
             .unwrap();
         prepare_cache_root(&root, WriteDurability::System).unwrap();
         assert!(
@@ -1335,7 +1364,7 @@ mod tests {
             "a root holding an envelope in another format is removed whole"
         );
         storage
-            .compare_and_swap(&document("kept"), None, current.as_bytes())
+            .compare_and_swap(&document("kept"), None, current.as_bytes(), &[])
             .unwrap();
         std::fs::write(root.join(FORMAT_MARKER_FILE), b"1\n").unwrap();
         prepare_cache_root(&root, WriteDurability::System).unwrap();
@@ -1354,7 +1383,7 @@ mod tests {
             .with_records_at(records.path())
             .unwrap();
         storage
-            .compare_and_swap(&document("one"), None, b"kept")
+            .compare_and_swap(&document("one"), None, b"kept", &[])
             .unwrap();
         let listed = |dir: &Path| -> Vec<String> {
             let mut names: Vec<String> = std::fs::read_dir(dir)
@@ -1377,6 +1406,10 @@ mod tests {
         let kept = listed(records.path());
         assert!(kept.iter().any(|name| name == AUDIT_FILE), "{kept:?}");
         assert!(kept.iter().any(|name| name == QUARANTINE_DIR), "{kept:?}");
+        assert!(
+            kept.iter().any(|name| name == change_log::CHANGE_LOG_FILE),
+            "{kept:?}"
+        );
         assert_eq!(
             storage
                 .audit(&CollaborationAuditQuery::default())
@@ -1397,7 +1430,7 @@ mod tests {
             FileCollaborationStorage::new(root.path(), WriteDurability::System, clock()).unwrap();
         let current = format!("{{\"envelope_version\":{ENVELOPE_VERSION}}}");
         storage
-            .compare_and_swap(&document("current"), None, current.as_bytes())
+            .compare_and_swap(&document("current"), None, current.as_bytes(), &[])
             .unwrap();
         storage
             .preserve(&document("evidence"), "old", b"{\"envelope_version\":1}")
@@ -1408,11 +1441,11 @@ mod tests {
             "evidence under quarantine is not an envelope the store reads"
         );
         storage
-            .compare_and_swap(&document("older"), None, b"{\"envelope_version\":3}")
+            .compare_and_swap(&document("older"), None, b"{\"envelope_version\":3}", &[])
             .unwrap();
         assert_eq!(foreign_envelope_format(root.path()).unwrap(), Some(3));
         storage
-            .compare_and_swap(&document("bare"), None, b"{}")
+            .compare_and_swap(&document("bare"), None, b"{}", &[])
             .unwrap();
         assert!(foreign_envelope_format(root.path()).unwrap().is_some());
     }
@@ -1471,7 +1504,7 @@ mod tests {
             let storage = FileCollaborationStorage::new(root.path(), durability, clock()).unwrap();
             let id = document("one");
             let version = storage
-                .compare_and_swap(&id, None, b"kept")
+                .compare_and_swap(&id, None, b"kept", &[])
                 .unwrap()
                 .unwrap();
             assert!(storage.compare_and_remove(&id, &version).unwrap());
@@ -1562,11 +1595,13 @@ mod tests {
         let storage =
             FileCollaborationStorage::new(root.path(), WriteDurability::System, clock()).unwrap();
         let kept = storage
-            .compare_and_swap(&document("one"), None, b"kept")
+            .compare_and_swap(&document("one"), None, b"kept", &[])
             .unwrap()
             .unwrap();
         let other = CollaborationDocumentId::new("note", "one");
-        assert!(storage.compare_and_swap(&other, None, b"other").is_err());
+        assert!(storage
+            .compare_and_swap(&other, None, b"other", &[])
+            .is_err());
         assert!(storage.compare_and_remove(&other, &kept).is_err());
         assert!(storage.sources("note").is_err());
         let stored = storage.read(&storage.source(&document("one"))).unwrap();
@@ -1587,11 +1622,16 @@ mod tests {
             "a read writes nothing"
         );
         storage
-            .compare_and_swap(&document("one"), None, b"kept")
+            .compare_and_swap(&document("one"), None, b"kept", &[])
             .unwrap()
             .unwrap();
         assert!(storage
-            .compare_and_swap(&CollaborationDocumentId::new("note", "two"), None, b"x")
+            .compare_and_swap(
+                &CollaborationDocumentId::new("note", "two"),
+                None,
+                b"x",
+                &[]
+            )
             .is_err());
     }
 
@@ -1601,7 +1641,7 @@ mod tests {
         let id = document("one");
         FileCollaborationStorage::new(root.path(), WriteDurability::System, clock())
             .unwrap()
-            .compare_and_swap(&id, None, b"kept")
+            .compare_and_swap(&id, None, b"kept", &[])
             .unwrap();
         let before = FileCollaborationStorage::new(
             root.path(),
@@ -1644,7 +1684,7 @@ mod tests {
         let storage =
             FileCollaborationStorage::new(root.path(), WriteDurability::System, clock()).unwrap();
         assert!(storage
-            .compare_and_swap(&document("one"), None, b"kept")
+            .compare_and_swap(&document("one"), None, b"kept", &[])
             .is_err());
         assert!(storage.compare_and_remove(&document("one"), "any").is_err());
         assert!(storage.sources("Note").is_err());
@@ -1662,7 +1702,7 @@ mod tests {
         for entity in ["Quarantine", "Envelope-Format", "envelope.format"] {
             let id = CollaborationDocumentId::new(entity, "one");
             assert!(
-                storage.compare_and_swap(&id, None, b"x").is_err(),
+                storage.compare_and_swap(&id, None, b"x", &[]).is_err(),
                 "{entity}"
             );
             assert!(storage.sources(entity).is_err(), "{entity}");
@@ -1684,7 +1724,7 @@ mod tests {
         let storage =
             FileCollaborationStorage::new(root.path(), WriteDurability::System, clock()).unwrap();
         storage
-            .compare_and_swap(&document("kept"), None, b"kept")
+            .compare_and_swap(&document("kept"), None, b"kept", &[])
             .unwrap();
         std::fs::write(outside.path().join("foreign.json"), b"{}").unwrap();
         let linked = root
@@ -1776,7 +1816,7 @@ mod tests {
         std::fs::rename(&short, &source).unwrap();
         for error in [
             storage.read(&source).unwrap_err(),
-            storage.compare_and_swap(&id, None, b"x").unwrap_err(),
+            storage.compare_and_swap(&id, None, b"x", &[]).unwrap_err(),
         ] {
             assert!(
                 error.message.contains("not a regular file"),
@@ -1793,7 +1833,7 @@ mod tests {
             let storage = FileCollaborationStorage::new(root.path(), durability, clock()).unwrap();
             let id = document("one");
             let version = storage
-                .compare_and_swap(&id, None, b"kept")
+                .compare_and_swap(&id, None, b"kept", &[])
                 .unwrap()
                 .unwrap();
             assert!(storage.compare_and_remove(&id, &version).unwrap());
@@ -1914,7 +1954,7 @@ mod tests {
         for entity in ["Con", "AUX", "Com1", "lpt9"] {
             let id = CollaborationDocumentId::new(entity, "one");
             assert!(
-                storage.compare_and_swap(&id, None, b"x").is_err(),
+                storage.compare_and_swap(&id, None, b"x", &[]).is_err(),
                 "{entity}"
             );
             assert!(storage.sources(entity).is_err(), "{entity}");
@@ -1950,16 +1990,16 @@ mod tests {
             let root = tempfile::tempdir().unwrap();
             let storage = FileCollaborationStorage::new(root.path(), durability, clock()).unwrap();
             let id = document("one");
-            let written = storage.compare_and_swap(&id, None, b"landed").unwrap();
+            let written = storage.compare_and_swap(&id, None, b"landed", &[]).unwrap();
             assert!(written.is_some());
             for stale in [None, Some("stale")] {
                 assert!(storage
-                    .compare_and_swap(&id, stale, b"landed")
+                    .compare_and_swap(&id, stale, b"landed", &[])
                     .unwrap()
                     .is_none());
             }
             assert!(storage
-                .compare_and_swap(&id, written.as_deref(), b"next")
+                .compare_and_swap(&id, written.as_deref(), b"next", &[])
                 .unwrap()
                 .is_some());
         }
@@ -2067,13 +2107,13 @@ mod tests {
         let storage =
             FileCollaborationStorage::new(root.path(), WriteDurability::System, clock()).unwrap();
         storage
-            .compare_and_swap(&document("inside"), None, b"inside")
+            .compare_and_swap(&document("inside"), None, b"inside", &[])
             .unwrap();
         let elsewhere =
             FileCollaborationStorage::new(outside.path(), WriteDurability::System, clock())
                 .unwrap();
         elsewhere
-            .compare_and_swap(&document("outside"), None, b"outside")
+            .compare_and_swap(&document("outside"), None, b"outside", &[])
             .unwrap();
         let source = elsewhere.source(&document("outside"));
         assert!(std::path::Path::new(&source).is_file());
@@ -2095,7 +2135,9 @@ mod tests {
         let storage =
             FileCollaborationStorage::new(root.path(), WriteDurability::System, clock()).unwrap();
         let id = document("one");
-        storage.compare_and_swap(&id, None, b"envelope").unwrap();
+        storage
+            .compare_and_swap(&id, None, b"envelope", &[])
+            .unwrap();
         let source = storage.source(&id);
         assert!(storage.read(&source).unwrap().is_some());
         let note = root.path().join("note");

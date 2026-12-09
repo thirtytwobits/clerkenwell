@@ -7,20 +7,22 @@ use clerkenwell_events::Principal;
 use clerkenwell_fs_kernel::hashing::sha256_hex;
 use clerkenwell_store::{
     CollaborationAuditEvent, CollaborationAuditQuery, CollaborationAuditRecord,
-    CollaborationDocumentId, CollaborationStoragePort, StoreError, StoreResult, StoredEnvelope,
+    CollaborationDocumentId, CollaborationStoragePort, JournalPosition, LoggedChange, StoreError,
+    StoreResult, StoredEnvelope,
 };
-use rusqlite::{params, OptionalExtension};
+use rusqlite::{params, OptionalExtension, TransactionBehavior};
 
 /// The start of each place [`CollaborationStoragePort::preserve`] names.
 const EVIDENCE: &str = "evidence/";
 
 /// Collaboration storage kept in a [`Database`]: envelopes, staged history blocks, preserved
-/// envelopes and audit records are rows.
+/// envelopes, audit records and the entries of the change log are rows.
 ///
 /// An envelope's version is the SHA-256 of its bytes, and its stamp is its version, read without
-/// its bytes. A swap or a removal is one statement, which changes the envelope's row only while
-/// the row holds the version the writer read. A source is the document's entity and resource
-/// with a `/` between them, each `%` and `/` of the entity percent-encoded.
+/// its bytes. A swap or a removal is one transaction, which changes the envelope's row only
+/// while the row holds the version the writer read, and appends the write's entries to the
+/// change log. A source is the document's entity and resource with a `/` between them, each `%`
+/// and `/` of the entity percent-encoded.
 #[derive(Debug, Clone)]
 pub struct SqliteCollaborationStorage {
     database: Database,
@@ -47,6 +49,25 @@ fn named(source: &str) -> Option<(String, &str)> {
 /// The failure of `action` on storage.
 fn failed(action: impl std::fmt::Display) -> impl FnOnce(rusqlite::Error) -> StoreError {
     move |error| StoreError::internal(format!("Could not {action}: {error}"))
+}
+
+/// Appends an entry of `document` at `position` to the change log, under the sequence after the
+/// last entry's. A row keeps a generation as the signed integer of the same bits.
+fn log(
+    writing: &rusqlite::Transaction<'_>,
+    document: &CollaborationDocumentId,
+    position: Option<&JournalPosition>,
+) -> rusqlite::Result<usize> {
+    writing.execute(
+        "INSERT INTO change_log (entity, resource, incarnation, generation)
+         VALUES (?1, ?2, ?3, ?4)",
+        params![
+            document.entity,
+            document.resource_id,
+            position.map(|position| &position.incarnation),
+            position.map(|position| position.generation.cast_signed()),
+        ],
+    )
 }
 
 /// An audit record's milliseconds as its row keeps them.
@@ -139,32 +160,43 @@ impl CollaborationStoragePort for SqliteCollaborationStorage {
         document: &CollaborationDocumentId,
         expected: Option<&str>,
         bytes: &[u8],
+        changes: &[JournalPosition],
     ) -> StoreResult<Option<String>> {
         let version = sha256_hex(bytes);
-        let connection = self.database.connection();
-        let kept = match expected {
-            None => connection.execute(
-                "INSERT INTO envelope (entity, resource, version, bytes) VALUES (?1, ?2, ?3, ?4)
-                 ON CONFLICT DO NOTHING",
-                params![document.entity, document.resource_id, version, bytes],
-            ),
-            Some(expected) => connection.execute(
-                "UPDATE envelope SET version = ?3, bytes = ?4
-                 WHERE entity = ?1 AND resource = ?2 AND version = ?5",
-                params![
-                    document.entity,
-                    document.resource_id,
-                    version,
-                    bytes,
-                    expected
-                ],
-            ),
-        }
+        let mut connection = self.database.connection();
+        let kept = (|| {
+            let writing = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let kept = match expected {
+                None => writing.execute(
+                    "INSERT INTO envelope (entity, resource, version, bytes)
+                     VALUES (?1, ?2, ?3, ?4) ON CONFLICT DO NOTHING",
+                    params![document.entity, document.resource_id, version, bytes],
+                ),
+                Some(expected) => writing.execute(
+                    "UPDATE envelope SET version = ?3, bytes = ?4
+                     WHERE entity = ?1 AND resource = ?2 AND version = ?5",
+                    params![
+                        document.entity,
+                        document.resource_id,
+                        version,
+                        bytes,
+                        expected
+                    ],
+                ),
+            }? == 1;
+            if kept {
+                for position in changes {
+                    log(&writing, document, Some(position))?;
+                }
+            }
+            writing.commit()?;
+            Ok(kept)
+        })()
         .map_err(failed(format_args!(
             "keep the envelope at {}",
             self.source(document)
         )))?;
-        Ok((kept == 1).then_some(version))
+        Ok(kept.then_some(version))
     }
 
     fn compare_and_remove(
@@ -172,18 +204,57 @@ impl CollaborationStoragePort for SqliteCollaborationStorage {
         document: &CollaborationDocumentId,
         expected: &str,
     ) -> StoreResult<bool> {
-        let removed = self
-            .database
-            .connection()
-            .execute(
+        let mut connection = self.database.connection();
+        (|| {
+            let writing = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let removed = writing.execute(
                 "DELETE FROM envelope WHERE entity = ?1 AND resource = ?2 AND version = ?3",
                 params![document.entity, document.resource_id, expected],
+            )? == 1;
+            if removed {
+                log(&writing, document, None)?;
+            }
+            writing.commit()?;
+            Ok(removed)
+        })()
+        .map_err(failed(format_args!(
+            "remove the envelope at {}",
+            self.source(document)
+        )))
+    }
+
+    fn change_log(&self, after: u64, limit: usize) -> StoreResult<Vec<LoggedChange>> {
+        // A sequence or a limit past what a row holds reads as the greatest a row holds.
+        let after = i64::try_from(after).unwrap_or(i64::MAX);
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        let connection = self.database.connection();
+        connection
+            .prepare(
+                "SELECT sequence, entity, resource, incarnation, generation FROM change_log
+                 WHERE sequence > ?1 ORDER BY sequence LIMIT ?2",
             )
-            .map_err(failed(format_args!(
-                "remove the envelope at {}",
-                self.source(document)
-            )))?;
-        Ok(removed == 1)
+            .and_then(|mut statement| {
+                statement
+                    .query_map([after, limit], |row| {
+                        let incarnation: Option<String> = row.get(3)?;
+                        let generation: Option<i64> = row.get(4)?;
+                        Ok(LoggedChange {
+                            sequence: row.get::<_, i64>(0)?.cast_unsigned(),
+                            document: CollaborationDocumentId::new(
+                                row.get::<_, String>(1)?,
+                                row.get::<_, String>(2)?,
+                            ),
+                            position: incarnation.zip(generation).map(
+                                |(incarnation, generation)| JournalPosition {
+                                    incarnation,
+                                    generation: generation.cast_unsigned(),
+                                },
+                            ),
+                        })
+                    })?
+                    .collect()
+            })
+            .map_err(failed("read the change log"))
     }
 
     fn stage_history(
@@ -400,7 +471,7 @@ mod tests {
                 let document = CollaborationDocumentId::new(entity, resource);
                 let bytes = format!("{entity:?} {resource:?}").into_bytes();
                 storage
-                    .compare_and_swap(&document, None, &bytes)
+                    .compare_and_swap(&document, None, &bytes, &[])
                     .unwrap()
                     .unwrap();
                 assert_eq!(sources.insert(storage.source(&document), bytes), None);
@@ -411,26 +482,80 @@ mod tests {
         }
     }
 
-    /// An envelope outlives the port that kept it: a second port over a database opened again at
-    /// the same path reads the envelope at the version the first port gave.
+    /// An envelope and the change log outlive the port that kept them: a second port over a
+    /// database opened again at the same path reads the envelope at the version the first port
+    /// gave and the entries the first port logged, and numbers its own entries on from them.
     #[test]
-    fn an_envelope_outlives_the_port_that_kept_it() {
+    fn an_envelope_and_the_change_log_outlive_the_port_that_kept_them() {
         let scratch = tempfile::tempdir().unwrap();
         let path = scratch.path().join("store.sqlite");
         let open = || {
             SqliteCollaborationStorage::new(Database::open(&path, WriteDurability::System).unwrap())
         };
         let document = CollaborationDocumentId::new("note", "a");
+        let position = |generation| JournalPosition {
+            incarnation: "first".into(),
+            generation,
+        };
         let first = open();
         let version = first
-            .compare_and_swap(&document, None, b"kept")
+            .compare_and_swap(&document, None, b"kept", &[position(1)])
             .unwrap()
             .unwrap();
         let source = first.source(&document);
+        let logged = first.change_log(0, usize::MAX).unwrap();
+        assert_eq!(logged.len(), 1);
         drop(first);
 
-        let stored = open().read(&source).unwrap().unwrap();
-        assert_eq!((stored.version, stored.bytes), (version, b"kept".to_vec()));
+        let second = open();
+        let stored = second.read(&source).unwrap().unwrap();
+        assert_eq!(
+            (stored.version, stored.bytes),
+            (version.clone(), b"kept".to_vec())
+        );
+        assert_eq!(second.change_log(0, usize::MAX).unwrap(), logged);
+
+        second
+            .compare_and_swap(&document, Some(&version), b"again", &[position(2)])
+            .unwrap()
+            .unwrap();
+        let entries = second.change_log(1, usize::MAX).unwrap();
+        assert_eq!(
+            entries,
+            [LoggedChange {
+                sequence: 2,
+                document,
+                position: Some(position(2)),
+            }]
+        );
+    }
+
+    /// A generation is logged and read back whole across the range of a `u64`, which is wider
+    /// than the integer a row holds.
+    #[test]
+    fn a_generation_is_logged_whole_whatever_its_size() {
+        let harness = SqliteHarness::new();
+        let storage = harness.storage();
+        let document = CollaborationDocumentId::new("note", "a");
+        let positions: Vec<JournalPosition> =
+            [0, 1, i64::MAX as u64, i64::MAX as u64 + 1, u64::MAX]
+                .into_iter()
+                .map(|generation| JournalPosition {
+                    incarnation: "first".into(),
+                    generation,
+                })
+                .collect();
+        storage
+            .compare_and_swap(&document, None, b"kept", &positions)
+            .unwrap()
+            .unwrap();
+        let logged: Vec<Option<JournalPosition>> = storage
+            .change_log(0, usize::MAX)
+            .unwrap()
+            .into_iter()
+            .map(|entry| entry.position)
+            .collect();
+        assert_eq!(logged, positions.into_iter().map(Some).collect::<Vec<_>>());
     }
 
     /// A place the port did not name holds no evidence.

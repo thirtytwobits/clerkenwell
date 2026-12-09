@@ -158,6 +158,15 @@ pub struct ChangeCursor {
     pub generation: u64,
 }
 
+/// An exclusive position in one store's change log, which numbers its entries
+/// from 1. A reader that resumes from a cursor reads the entries after it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct StoreCursor {
+    pub store: String,
+    pub sequence: u64,
+}
+
 impl ChangeEvent {
     /// The exclusive resume position of a journalled event.
     pub fn cursor(&self) -> Option<ChangeCursor> {

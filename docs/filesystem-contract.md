@@ -335,8 +335,8 @@ An envelope is kept at `<root>/<entity directory>/<sha-256 of the resource id>.j
   their incarnation and can link directly to an earlier block for paged reads. Each referenced
   block is durable before the envelope is replaced. A deletion writes a tombstone holding the
   terminal event.
-- The records are `audit.ndjson` and `quarantine/`. They are kept beside the envelopes, or under
-  the records directory when one is given.
+- The records are `audit.ndjson`, `changes.ndjson` and `quarantine/`. They are kept beside the
+  envelopes, or under the records directory when one is given.
 
 Each operation opens the root and the records directory as `cap-std` directories and reaches
 every file under them through those handles, so a path or a link that would leave either fails.
@@ -350,6 +350,13 @@ an envelope this layout generates, and resolve it to its entity directory and fi
 `compare_and_swap` writes only when the stored version equals the expected one. On a mismatch it
 returns `None`, after syncing the entity directory. `compare_and_remove` removes only when the
 stored version equals the expected one.
+
+`changes.ndjson` is the store's change log. A write to an envelope appends one line to the log and
+then changes the envelope, both under the lock file `changes.lock`, so a store's envelope writes
+run one at a time. A line names the document, the version the write leaves its envelope at, and
+the entries the write logs. The last line is part of the log only while its document's envelope is
+at the version the line names: a write stopped between its line and its envelope logs nothing, and
+the next write replaces the line. A read of the log takes the same lock and changes nothing.
 
 `FileCollaborationStorage` passes `clerkenwell_store::conformance`, behind the `conformance`
 feature, as every adapter of the storage port does.

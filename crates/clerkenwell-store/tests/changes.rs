@@ -343,6 +343,7 @@ fn legacy_history_starts_at_an_explicit_baseline_and_earlier_attribution_is_unkn
             &doc,
             Some(&stored.version),
             &serde_json::to_vec(&legacy).unwrap(),
+            &[],
         )
         .unwrap()
         .unwrap();
@@ -436,6 +437,7 @@ fn deletion_closes_readable_history_when_the_checkpoint_is_unreadable() {
             &doc,
             Some(&stored.version),
             &serde_json::to_vec(&broken).unwrap(),
+            &[],
         )
         .unwrap()
         .unwrap();
@@ -492,7 +494,7 @@ fn corrupt_tombstones_remain_visible_and_recoverable() {
         }
         let bytes = serde_json::to_vec(&damaged).unwrap();
         storage
-            .compare_and_swap(&doc, version.take().as_deref(), &bytes)
+            .compare_and_swap(&doc, version.take().as_deref(), &bytes, &[])
             .unwrap()
             .unwrap();
 
@@ -530,7 +532,7 @@ fn resetting_unreadable_bytes_announces_one_deletion_without_a_cursor() {
     let source = storage.source(&doc);
     let stored = storage.read(&source).unwrap().unwrap();
     storage
-        .compare_and_swap(&doc, Some(&stored.version), b"damaged")
+        .compare_and_swap(&doc, Some(&stored.version), b"damaged", &[])
         .unwrap()
         .unwrap();
     let heard = Arc::new(Mutex::new(Vec::new()));
@@ -584,6 +586,7 @@ fn an_unindexed_journal_remains_readable_across_an_indexed_append() {
             &doc,
             Some(&stored.version),
             &serde_json::to_vec(&envelope).unwrap(),
+            &[],
         )
         .unwrap()
         .unwrap();
@@ -749,6 +752,7 @@ fn reset_removes_an_invalid_journal_head_and_announces_no_resume_cursor() {
                     &doc,
                     expected_version.take().as_deref(),
                     &serde_json::to_vec(&damaged).unwrap(),
+                    &[],
                 )
                 .unwrap()
                 .unwrap();
@@ -831,7 +835,7 @@ fn inspection_and_reindex_count_a_corrupt_tombstone_alongside_live_documents() {
     tombstone["deleted_history"]["event"]["data"]["sequence"] = json!(0);
     let bytes = serde_json::to_vec(&tombstone).unwrap();
     storage
-        .compare_and_swap(&damaged, Some(&stored.version), &bytes)
+        .compare_and_swap(&damaged, Some(&stored.version), &bytes, &[])
         .unwrap()
         .unwrap();
 

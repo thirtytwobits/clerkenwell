@@ -1,9 +1,13 @@
 //! Each rule of the storage port's contract, as a test an adapter runs through
 //! [`collaboration_storage_conformance!`](crate::collaboration_storage_conformance).
 
-use super::{digest, note, recovery, refusal, task, Fixture, Harness, NOTE, NO_VERSION, TASK};
+use super::{
+    digest, logged, note, position, recovery, refusal, task, Fixture, Harness, NOTE, NO_VERSION,
+    TASK,
+};
 use crate::{
-    CollaborationAuditQuery, CollaborationAuditRecord, CollaborationDocumentId, StoredEnvelope,
+    CollaborationAuditQuery, CollaborationAuditRecord, CollaborationDocumentId, LoggedChange,
+    StoredEnvelope,
 };
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Barrier;
@@ -24,12 +28,14 @@ fn without(sources: &[String], source: &str) -> Vec<String> {
         .collect()
 }
 
-/// A port that was given nothing keeps no envelope and no audit record.
+/// A port that was given nothing keeps no envelope and no audit record, and
+/// its change log holds no entry.
 pub fn a_port_given_nothing_keeps_nothing(harness: &dyn Harness) {
     let fixture = Fixture::new(harness);
     assert!(fixture.sources(NOTE).is_empty());
     assert!(fixture.kept(&note("a")).is_none());
     assert!(fixture.audit().is_empty());
+    assert!(fixture.log().is_empty());
 }
 
 /// An envelope is read at the source the port names for its document, as the
@@ -41,7 +47,7 @@ pub fn an_envelope_is_read_at_the_source_the_port_names_for_its_document(harness
     let source = fixture.port.source(&document);
     let version = fixture
         .port
-        .compare_and_swap(&document, None, b"first")
+        .compare_and_swap(&document, None, b"first", &[])
         .unwrap()
         .expect("a swap over nothing is kept where nothing is");
     assert_eq!(fixture.port.source(&document), source);
@@ -168,7 +174,7 @@ pub fn a_swap_keeps_bytes_only_over_the_version_the_writer_read(harness: &dyn Ha
     let document = note("a");
 
     assert_eq!(
-        port.compare_and_swap(&document, Some(NO_VERSION), b"lost")
+        port.compare_and_swap(&document, Some(NO_VERSION), b"lost", &[])
             .unwrap(),
         None,
         "a swap over a version where nothing is stored"
@@ -176,12 +182,13 @@ pub fn a_swap_keeps_bytes_only_over_the_version_the_writer_read(harness: &dyn Ha
     assert!(fixture.kept(&document).is_none());
 
     let first = port
-        .compare_and_swap(&document, None, b"first")
+        .compare_and_swap(&document, None, b"first", &[])
         .unwrap()
         .expect("a swap over nothing is kept where nothing is");
     for stale in [None, Some(NO_VERSION)] {
         assert_eq!(
-            port.compare_and_swap(&document, stale, b"lost").unwrap(),
+            port.compare_and_swap(&document, stale, b"lost", &[])
+                .unwrap(),
             None,
             "a swap over {stale:?}"
         );
@@ -189,13 +196,13 @@ pub fn a_swap_keeps_bytes_only_over_the_version_the_writer_read(harness: &dyn Ha
     }
 
     let second = port
-        .compare_and_swap(&document, Some(&first), b"second")
+        .compare_and_swap(&document, Some(&first), b"second", &[])
         .unwrap()
         .expect("a swap over the stored version is kept");
     assert_eq!(fixture.kept(&document), envelope(&second, b"second"));
 
     assert_eq!(
-        port.compare_and_swap(&document, Some(&first), b"lost")
+        port.compare_and_swap(&document, Some(&first), b"lost", &[])
             .unwrap(),
         None,
         "a swap over the version another swap replaced"
@@ -234,14 +241,14 @@ pub fn a_removal_takes_only_the_version_the_writer_read(harness: &dyn Harness) {
     );
 
     assert_eq!(
-        port.compare_and_swap(&document, Some(&second), b"lost")
+        port.compare_and_swap(&document, Some(&second), b"lost", &[])
             .unwrap(),
         None,
         "a swap over a removed version"
     );
     assert!(fixture.kept(&document).is_none());
     let third = port
-        .compare_and_swap(&document, None, b"third")
+        .compare_and_swap(&document, None, b"third", &[])
         .unwrap()
         .expect("a swap over nothing is kept after a removal");
     assert_eq!(fixture.kept(&document), envelope(&third, b"third"));
@@ -290,7 +297,7 @@ pub fn a_write_changes_only_its_document(harness: &dyn Harness) {
     let second = fixture.write(&document, b"second");
     unchanged("a second swap");
     assert_eq!(
-        port.compare_and_swap(&document, Some(&first), b"lost")
+        port.compare_and_swap(&document, Some(&first), b"lost", &[])
             .unwrap(),
         None
     );
@@ -326,6 +333,7 @@ pub fn of_swaps_racing_over_one_version_one_is_kept(harness: &dyn Harness) {
                             document,
                             expected,
                             format!("{round} {writer}").as_bytes(),
+                            &[],
                         )
                         .unwrap()
                     })
@@ -682,17 +690,239 @@ pub fn discarding_audit_records_keeps_those_from_the_cutoff_on(harness: &dyn Har
     assert_eq!(fixture.audit(), [later]);
 }
 
-/// `source`, `sources`, `read`, `stamp`, `history_block` and `audit` change
-/// nothing, whether what they are asked for is kept or not: every envelope,
-/// history block, piece of evidence and audit record reads afterwards as it
-/// did before, and a document that was only read has no envelope.
+/// A kept swap appends one entry to the change log for each change it names,
+/// in the order it names them, and a swap that names none appends none. Each
+/// entry names the swap's document and one position. The first entry's
+/// sequence is 1 and each later entry's is one more than the entry's before
+/// it, whichever documents the entries are of.
+pub fn a_kept_swap_logs_each_change_it_names_in_order(harness: &dyn Harness) {
+    let fixture = Fixture::new(harness);
+    let (document, other) = (note("a"), task("a"));
+
+    fixture.write_logging(&document, b"first", &[position("one", 1)]);
+    let mut log = vec![logged(1, &document, Some(position("one", 1)))];
+    assert_eq!(fixture.log(), log);
+
+    fixture.write_logging(
+        &document,
+        b"second",
+        &[position("one", 2), position("two", 1)],
+    );
+    log.push(logged(2, &document, Some(position("one", 2))));
+    log.push(logged(3, &document, Some(position("two", 1))));
+    assert_eq!(fixture.log(), log);
+
+    fixture.write(&document, b"third");
+    assert_eq!(fixture.log(), log, "a swap that names no change");
+
+    // Another document's changes may name the positions this one's did.
+    fixture.write_logging(&other, b"first", &[position("one", 1)]);
+    log.push(logged(4, &other, Some(position("one", 1))));
+    fixture.write_logging(&document, b"fourth", &[position("two", 2)]);
+    log.push(logged(5, &document, Some(position("two", 2))));
+    assert_eq!(fixture.log(), log);
+}
+
+/// A swap that is not kept appends nothing to the change log: one over a
+/// version where nothing is stored, one over nothing where an envelope is
+/// stored, and one over a version another swap replaced.
+pub fn a_swap_that_is_not_kept_logs_nothing(harness: &dyn Harness) {
+    let fixture = Fixture::new(harness);
+    let port = &fixture.port;
+    let document = note("a");
+    let lost = [position("one", 9)];
+
+    assert_eq!(
+        port.compare_and_swap(&document, Some(NO_VERSION), b"lost", &lost)
+            .unwrap(),
+        None
+    );
+    assert!(fixture.log().is_empty());
+
+    let first = fixture.write_logging(&document, b"first", &[position("one", 1)]);
+    fixture.write_logging(&document, b"second", &[position("one", 2)]);
+    let log = fixture.log();
+    for stale in [None, Some(first.as_str()), Some(NO_VERSION)] {
+        assert_eq!(
+            port.compare_and_swap(&document, stale, b"lost", &lost)
+                .unwrap(),
+            None,
+            "a swap over {stale:?}"
+        );
+        assert_eq!(fixture.log(), log, "after a swap over {stale:?}");
+    }
+}
+
+/// A removal appends one entry to the change log, which names its document
+/// and no position, and a removal that removes nothing appends none. The log
+/// keeps the entries of a document whose envelope is removed, and takes the
+/// entries of the document when it is written again.
+pub fn a_removal_logs_an_entry_that_names_its_document_and_no_position(harness: &dyn Harness) {
+    let fixture = Fixture::new(harness);
+    let port = &fixture.port;
+    let document = note("a");
+
+    assert!(!port.compare_and_remove(&document, NO_VERSION).unwrap());
+    assert!(
+        fixture.log().is_empty(),
+        "a removal where nothing is stored"
+    );
+
+    let first = fixture.write_logging(&document, b"first", &[position("one", 1)]);
+    let second = fixture.write(&document, b"second");
+    let mut log = vec![logged(1, &document, Some(position("one", 1)))];
+    for stale in [first.as_str(), NO_VERSION] {
+        assert!(!port.compare_and_remove(&document, stale).unwrap());
+        assert_eq!(fixture.log(), log, "after a removal of {stale:?}");
+    }
+
+    assert!(port.compare_and_remove(&document, &second).unwrap());
+    log.push(logged(2, &document, None));
+    assert_eq!(fixture.log(), log);
+    assert!(!port.compare_and_remove(&document, &second).unwrap());
+    assert_eq!(fixture.log(), log, "after a removal of what is gone");
+
+    fixture.write_logging(&document, b"again", &[position("two", 1)]);
+    log.push(logged(3, &document, Some(position("two", 1))));
+    fixture.remove(&document);
+    log.push(logged(4, &document, None));
+    assert_eq!(fixture.log(), log);
+}
+
+/// A read of the change log answers the entries whose sequence is greater
+/// than the one it names, oldest first, and no more of them than its limit:
+/// from before the first entry, from each entry, from the last entry and from
+/// past it, under limits of none, fewer than remain, as many and more.
+pub fn the_change_log_is_read_after_a_sequence_up_to_a_limit(harness: &dyn Harness) {
+    let fixture = Fixture::new(harness);
+    let (document, other) = (note("a"), task("a"));
+    fixture.write_logging(&document, b"one", &[position("one", 1)]);
+    fixture.write_logging(&other, b"one", &[position("one", 1), position("one", 2)]);
+    fixture.write_logging(&document, b"two", &[position("one", 2)]);
+    fixture.remove(&other);
+    fixture.write_logging(
+        &document,
+        b"three",
+        &[position("one", 3), position("two", 1)],
+    );
+    let log = fixture.log();
+    assert_eq!(log.len(), 7);
+
+    for after in 0..log.len() + 3 {
+        for limit in [0, 1, 2, log.len(), log.len() + 5, usize::MAX] {
+            let expected: Vec<LoggedChange> = log.iter().skip(after).take(limit).cloned().collect();
+            assert_eq!(
+                fixture.port.change_log(after as u64, limit).unwrap(),
+                expected,
+                "after {after}, up to {limit}"
+            );
+        }
+    }
+    assert!(
+        fixture
+            .port
+            .change_log(u64::MAX, usize::MAX)
+            .unwrap()
+            .is_empty(),
+        "after the greatest sequence"
+    );
+}
+
+/// When several writers write at once, the change log holds one entry for
+/// each change of each swap the port kept and none for a swap it refused,
+/// under sequences that run from 1 with none missing. The entries of one
+/// document stand in the order its swaps were kept.
+///
+/// Each writer writes a document of its own, and all of them replace one
+/// shared document, whose envelope counts the swaps kept over it: a writer
+/// reads the count, and swaps in the next over the version it read, logging
+/// the count it writes as a generation. A swap is kept only over the count
+/// before it, so the shared document's entries must count up from 1. The
+/// writers start together from a barrier, and the rule holds however they
+/// are scheduled.
+pub fn writers_at_once_log_an_entry_for_each_write_the_port_keeps(harness: &dyn Harness) {
+    const WRITERS: usize = 4;
+    const OWN: u64 = 12;
+    const SHARED: u64 = 24;
+    let fixture = Fixture::new(harness);
+    let port = &*fixture.port;
+    let shared = &task("shared");
+    let barrier = &Barrier::new(WRITERS);
+    std::thread::scope(|scope| {
+        for writer in 0..WRITERS {
+            scope.spawn(move || {
+                let own = note(&format!("writer {writer}"));
+                let mut version = None;
+                barrier.wait();
+                for generation in 1..=OWN {
+                    version = port
+                        .compare_and_swap(
+                            &own,
+                            version.as_deref(),
+                            &generation.to_le_bytes(),
+                            &[position("own", generation)],
+                        )
+                        .unwrap();
+                    assert!(version.is_some(), "a swap no other writer contends for");
+                    let kept = port.read(&port.source(shared)).unwrap();
+                    let count = kept.as_ref().map_or(0, |kept| {
+                        u64::from_le_bytes(kept.bytes[..].try_into().expect("a count"))
+                    });
+                    if count < SHARED {
+                        port.compare_and_swap(
+                            shared,
+                            kept.as_ref().map(|kept| kept.version.as_str()),
+                            &(count + 1).to_le_bytes(),
+                            &[position("shared", count + 1)],
+                        )
+                        .unwrap();
+                    }
+                }
+            });
+        }
+    });
+
+    let log = fixture.log();
+    assert_eq!(
+        log.iter().map(|entry| entry.sequence).collect::<Vec<_>>(),
+        (1..=log.len() as u64).collect::<Vec<_>>()
+    );
+    let generations = |document: &CollaborationDocumentId| -> Vec<u64> {
+        log.iter()
+            .filter(|entry| entry.document == *document)
+            .map(|entry| entry.position.as_ref().expect("a swap's entry").generation)
+            .collect()
+    };
+    let count = fixture.kept(shared).map_or(0, |kept| {
+        u64::from_le_bytes(kept.bytes[..].try_into().expect("a count"))
+    });
+    assert_eq!(generations(shared), (1..=count).collect::<Vec<_>>());
+    for writer in 0..WRITERS {
+        assert_eq!(
+            generations(&note(&format!("writer {writer}"))),
+            (1..=OWN).collect::<Vec<_>>(),
+            "writer {writer}"
+        );
+    }
+    assert_eq!(log.len() as u64, WRITERS as u64 * OWN + count);
+}
+
+/// `source`, `sources`, `read`, `stamp`, `history_block`, `audit` and
+/// `change_log` change nothing, whether what they are asked for is kept or
+/// not: every envelope, history block, piece of evidence, audit record and
+/// change log entry reads afterwards as it did before, and a document that
+/// was only read has no envelope.
 pub fn reads_change_nothing(harness: &dyn Harness) {
     let fixture = Fixture::new(harness);
     let port = &fixture.port;
     let documents = [note("a"), note("b"), task("a")];
     let absent = note("absent");
     for document in &documents {
-        fixture.write(document, document.resource_id.as_bytes());
+        fixture.write_logging(
+            document,
+            document.resource_id.as_bytes(),
+            &[position("one", 1)],
+        );
     }
     port.stage_history(&documents[0], digest(b"block"), b"block")
         .unwrap();
@@ -711,6 +941,7 @@ pub fn reads_change_nothing(harness: &dyn Harness) {
             port.history_block(&documents[0], digest(b"block")).unwrap(),
             fixture.evidence(&place),
             fixture.audit(),
+            fixture.log(),
         )
     };
     let before = state();
@@ -734,6 +965,9 @@ pub fn reads_change_nothing(harness: &dyn Harness) {
             until_unix_ms: Some(50),
         })
         .unwrap();
+        for (after, limit) in [(0, 2), (1, usize::MAX), (9, 1)] {
+            port.change_log(after, limit).unwrap();
+        }
     }
     assert_eq!(state(), before);
 }

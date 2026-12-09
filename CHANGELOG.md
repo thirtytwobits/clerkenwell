@@ -2,8 +2,24 @@
 
 ## Unreleased
 
+### Breaking
+
+- `CollaborationStoragePort` keeps the store's change log. `compare_and_swap` takes the
+  `JournalPosition` of each change the write journals and, when the swap is kept, appends one entry
+  for each in the same step as it changes the envelope. `compare_and_remove` appends one entry that
+  names the document and no position. `change_log` reads the entries after a sequence. Every
+  adapter of the port implements the three.
+- `FileCollaborationStorage` keeps the change log in `changes.ndjson`, among the store's records,
+  and writes a store's envelopes one at a time under `changes.lock`.
+
 ### Added
 
+- A store keeps a durable change log across its documents: one entry for each change event a
+  document's journal takes, numbered from 1 in the order the store accepted them, and kept for the
+  life of the store. `CollaborationService::change_log` reads the `StoreChange` entries after a
+  `StoreCursor`, `watch_store` returns a `StoreWatch` that replays them and then follows the log,
+  and `CollaborationService::change` reads the change event at a `ChangeCursor`. The memory, file
+  and SQLite adapters keep the log, and the storage conformance suite holds an adapter to it.
 - `clerkenwell_store::conformance`, behind the `conformance` feature, is the test suite every
   adapter of `CollaborationStoragePort` passes. An adapter's tests implement its `Harness` and
   invoke `collaboration_storage_conformance!`, which runs each rule of the port's contract as a
