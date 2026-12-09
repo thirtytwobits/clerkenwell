@@ -74,6 +74,16 @@
       "touches": [
         "Task"
       ]
+    },
+    "list.rename": {
+      "description": "Names the list of tasks, and returns the name the list had.",
+      "params": {
+        "$ref": "#/$defs/ListRenameParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ListRenameResult"
+      },
+      "changesState": true
     }
   },
   "collaboration": {
@@ -289,6 +299,31 @@
         "closed": {
           "type": "integer",
           "minimum": 0
+        }
+      }
+    },
+    "ListRenameParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "ListRenameResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "previous"
+      ],
+      "properties": {
+        "previous": {
+          "type": "string"
         }
       }
     },

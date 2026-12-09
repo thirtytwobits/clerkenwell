@@ -126,8 +126,8 @@ pub struct GeneratedMutationSpec {
     pub result_schema: &'static str,
 }
 
-/// A command, what it does, the entities it may change, and the schemas of
-/// its parameters and result.
+/// A command, what it does, the entities it may change, whether it changes
+/// state, and the schemas of its parameters and result.
 ///
 /// Each schema is a JSON Schema document as JSON text: the definition's
 /// schema, with the `$defs` entries it reaches.
@@ -137,6 +137,9 @@ pub struct GeneratedCommandSpec {
     /// What the command does, as the definition describes it.
     pub description: &'static str,
     pub touches: &'static [&'static str],
+    /// Whether the command changes state: an entity it touches, or state
+    /// the definition declares no entity for.
+    pub changes_state: bool,
     pub params_schema: &'static str,
     pub result_schema: &'static str,
 }

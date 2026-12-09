@@ -243,6 +243,11 @@ pub(crate) fn check_semantics(definition: &Definition) -> Result<()> {
                 ));
             }
         }
+        if command.declared_changes_state() == Some(false) && !command.touches().is_empty() {
+            return refuse(format!(
+                "commands.{name}.changesState is false and commands.{name}.touches names an entity."
+            ));
+        }
     }
 
     check_generated_output_names(definition)?;

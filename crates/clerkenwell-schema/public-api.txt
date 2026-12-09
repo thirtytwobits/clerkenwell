@@ -127,6 +127,7 @@ variant clerkenwell_schema::GeneratedCollaborationValueCodec::StringList
 variant clerkenwell_schema::GeneratedCollaborationValueCodec::StructuredJson
 struct clerkenwell_schema::GeneratedCommandSpec
 derive clerkenwell_schema::GeneratedCommandSpec: Clone, Copy, Debug, Eq, PartialEq
+field clerkenwell_schema::GeneratedCommandSpec::changes_state: bool
 field clerkenwell_schema::GeneratedCommandSpec::description: &'static str
 field clerkenwell_schema::GeneratedCommandSpec::name: &'static str
 field clerkenwell_schema::GeneratedCommandSpec::params_schema: &'static str
