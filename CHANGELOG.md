@@ -36,11 +36,13 @@
   following the change log from the `StoreCursor` the copy last reported. The copy stages the
   journal blocks the target lacks before each envelope, a copy stopped at any write is run again
   from the cursor it was given, and a service opened on the target under the store's name serves
-  what the store serves. Copies run between the memory, file and SQLite adapters.
+  what the store serves. Copies run between the memory, file and SQLite adapters. A copy refuses
+  an envelope of the store that does not name its document, as `collaboration_state_corrupt`.
 - `CollaborationService::digest` reports a `StoreDigest`: one value for the store's state and
   the change-log position that state is at. Two stores report the same digest exactly when they
   hold the same envelopes, so a store and its copy agree. The service keeps the digest by
-  following the change log, and `digest_of_storage` computes it from every stored envelope.
+  following the change log, and `digest_of_storage` computes it from every stored envelope. Each
+  refuses an envelope that does not name its document, as `collaboration_state_corrupt`.
 - `FileCollaborationStorage::held` takes the storage's root for one process: while the storage or
   a clone of it lives, a second hold on the root is refused with `workspace_held`. The hold adds
   no file to the root, and the operating system releases it when the process exits.
