@@ -18,8 +18,8 @@ use clerkenwell_store::{
     CollaborationAuditEvent, CollaborationAuditQuery, CollaborationAuditRecord,
     CollaborationCandidate, CollaborationDocumentEdit, CollaborationDocumentId,
     CollaborationDocumentRead, CollaborationImportResult, CollaborationService,
-    CollaborationStoragePort, CollaborationTextEdit, StoreError, StoreErrorKind, StoreResult,
-    StoredEnvelope,
+    CollaborationStoragePort, CollaborationTextEdit, JournalPosition, LoggedChange, StoreError,
+    StoreErrorKind, StoreResult, StoredEnvelope,
 };
 use serde_json::{json, Value};
 use support::{accept, bodies, field, key, operator, writer, NOTE_PLAN, PLANS, POLICY};
@@ -573,12 +573,14 @@ impl CollaborationStoragePort for Overlapping {
         document: &CollaborationDocumentId,
         expected: Option<&str>,
         bytes: &[u8],
+        changes: &[JournalPosition],
     ) -> StoreResult<Option<String>> {
         let interposed = self.interposed.lock().unwrap().take();
         if let Some(interposed) = interposed {
             interposed();
         }
-        self.storage.compare_and_swap(document, expected, bytes)
+        self.storage
+            .compare_and_swap(document, expected, bytes, changes)
     }
 
     fn compare_and_remove(
@@ -587,6 +589,10 @@ impl CollaborationStoragePort for Overlapping {
         expected: &str,
     ) -> StoreResult<bool> {
         self.storage.compare_and_remove(document, expected)
+    }
+
+    fn change_log(&self, after: u64, limit: usize) -> StoreResult<Vec<LoggedChange>> {
+        self.storage.change_log(after, limit)
     }
 
     fn stage_history(

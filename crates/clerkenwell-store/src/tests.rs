@@ -894,7 +894,7 @@ fn corruption_is_reported_and_checkpoint_repair_preserves_evidence() {
     envelope.retained_operations[0].update_sha256 = "corrupt".to_string();
     let corrupt_bytes = serde_json::to_vec_pretty(&envelope).expect("encode corrupt envelope");
     storage
-        .compare_and_swap(&document, Some(&original.version), &corrupt_bytes)
+        .compare_and_swap(&document, Some(&original.version), &corrupt_bytes, &[])
         .expect("install corruption")
         .expect("the envelope is unchanged");
 

@@ -396,26 +396,10 @@ impl CollaborationService {
             }
         }
         let selected = through.or(after);
-        // Jump across closed incarnations until the requested incarnation is found.
-        let (first, head) = loop {
-            let cursor = node.event.cursor().expect("validated journal head");
-            let first = self.first_generation(doc, &node)?;
-            let count = cursor
-                .generation
-                .checked_sub(first)
-                .ok_or_else(|| corrupt_state(doc, "invalid first generation"))?;
-            if count >= node.event.data.sequence {
-                return Err(corrupt_state(doc, "invalid incarnation length"));
-            }
-            if selected.is_none_or(|c| c.incarnation == cursor.incarnation) {
-                break (first, cursor);
-            }
-            let previous = node.event.data.sequence - count - 1;
-            if previous == 0 {
-                return Err(unavailable(None));
-            }
-            node = self.seek(doc, node, previous)?;
-        };
+        let first;
+        (node, first) =
+            self.incarnation_head(doc, node, selected.map(|c| c.incarnation.as_str()))?;
+        let head = node.event.cursor().expect("validated journal head");
         let earliest = ChangeCursor {
             generation: first,
             ..head.clone()
@@ -462,6 +446,63 @@ impl CollaborationService {
             records: records.into(),
             through: upper,
         })
+    }
+
+    /// The newest node of `incarnation` that `node` reaches, or `node` when
+    /// none is named, with the first generation the journal holds of that
+    /// node's incarnation.
+    fn incarnation_head(
+        &self,
+        doc: &CollaborationDocumentId,
+        mut node: HistoryNode,
+        incarnation: Option<&str>,
+    ) -> StoreResult<(HistoryNode, u64)> {
+        // Jump across closed incarnations until the requested incarnation is found.
+        loop {
+            let first = self.first_generation(doc, &node)?;
+            let count = node
+                .event
+                .generation
+                .expect("validated journal head")
+                .checked_sub(first)
+                .ok_or_else(|| corrupt_state(doc, "invalid first generation"))?;
+            if count >= node.event.data.sequence {
+                return Err(corrupt_state(doc, "invalid incarnation length"));
+            }
+            if incarnation.is_none_or(|named| named == node.event.data.incarnation) {
+                return Ok((node, first));
+            }
+            let previous = node.event.data.sequence - count - 1;
+            if previous == 0 {
+                return Err(unavailable(None));
+            }
+            node = self.seek(doc, node, previous)?;
+        }
+    }
+
+    /// The journalled change `at` is the cursor of.
+    pub fn change(&self, at: &ChangeCursor) -> StoreResult<ChangeEvent> {
+        if at.store != self.source.as_ref() {
+            return Err(StoreError::invalid_request(
+                "History cursor names another store.",
+            ));
+        }
+        let doc = CollaborationDocumentId::new(at.entity.clone(), at.resource_id.clone());
+        let (node, first) =
+            self.incarnation_head(&doc, self.journal_head(&doc)?, Some(&at.incarnation))?;
+        let newest = node.event.generation.expect("validated journal head");
+        if at.generation < first || at.generation > newest {
+            return Err(unavailable(Some(&ChangeCursor {
+                generation: first,
+                ..at.clone()
+            })));
+        }
+        let sequence = node.event.data.sequence - (newest - at.generation);
+        let node = self.seek(&doc, node, sequence)?;
+        if node.event.cursor().as_ref() != Some(at) {
+            return Err(corrupt_state(&doc, "invalid indexed journal cursor"));
+        }
+        Ok(node.event)
     }
 
     /// Replays after the cursor and follows the same incarnation. Without a
@@ -636,11 +677,15 @@ impl CollaborationService {
         }
     }
 
+    /// Replaces `doc`'s envelope with a tombstone that holds `node`, its
+    /// terminal event, if the stored version is still `version`.
+    /// `journalled` names each event the tombstone adds to the journal.
     pub(crate) fn write_tombstone(
         &self,
         doc: &CollaborationDocumentId,
         version: &str,
         node: HistoryNode,
+        journalled: &[JournalPosition],
     ) -> StoreResult<bool> {
         let bytes = serde_json::to_vec(&Tombstone {
             deleted_history: node.clone(),
@@ -649,7 +694,7 @@ impl CollaborationService {
         .map_err(encoding)?;
         if self
             .storage
-            .compare_and_swap(doc, Some(version), &bytes)?
+            .compare_and_swap(doc, Some(version), &bytes, journalled)?
             .is_none()
         {
             return Ok(false);

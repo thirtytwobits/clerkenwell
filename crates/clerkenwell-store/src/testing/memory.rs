@@ -7,7 +7,8 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     CollaborationAuditQuery, CollaborationAuditRecord, CollaborationDocumentId,
-    CollaborationStoragePort, StoreError, StoreResult, StoredEnvelope,
+    CollaborationStoragePort, JournalPosition, LoggedChange, StoreError, StoreResult,
+    StoredEnvelope,
 };
 
 #[derive(Debug, Default)]
@@ -19,6 +20,8 @@ struct MemoryState {
     /// first.
     evidence: Vec<(String, Vec<u8>)>,
     audit: Vec<CollaborationAuditRecord>,
+    /// The change log, whose entry at index `i` has the sequence `i + 1`.
+    changes: Vec<(CollaborationDocumentId, Option<JournalPosition>)>,
     reads: usize,
     #[cfg(test)]
     block_reads: usize,
@@ -129,6 +132,7 @@ impl CollaborationStoragePort for MemoryStorage {
         document: &CollaborationDocumentId,
         expected: Option<&str>,
         bytes: &[u8],
+        changes: &[JournalPosition],
     ) -> StoreResult<Option<String>> {
         let source = self.source(document);
         let mut state = self.state();
@@ -154,6 +158,11 @@ impl CollaborationStoragePort for MemoryStorage {
                 bytes: bytes.to_vec(),
             },
         );
+        state.changes.extend(
+            changes
+                .iter()
+                .map(|position| (document.clone(), Some(position.clone()))),
+        );
         Ok(Some(version))
     }
 
@@ -174,7 +183,24 @@ impl CollaborationStoragePort for MemoryStorage {
             return Ok(false);
         }
         state.envelopes.remove(&source);
+        state.changes.push((document.clone(), None));
         Ok(true)
+    }
+
+    fn change_log(&self, after: u64, limit: usize) -> StoreResult<Vec<LoggedChange>> {
+        let state = self.state();
+        Ok(state
+            .changes
+            .iter()
+            .enumerate()
+            .skip(usize::try_from(after).unwrap_or(usize::MAX))
+            .take(limit)
+            .map(|(before, (document, position))| LoggedChange {
+                sequence: before as u64 + 1,
+                document: document.clone(),
+                position: position.clone(),
+            })
+            .collect())
     }
 
     fn stage_history(

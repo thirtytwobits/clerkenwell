@@ -49,6 +49,13 @@ const SCHEMA: &str = "
         resource TEXT NOT NULL,
         event TEXT NOT NULL
     );
+    CREATE TABLE change_log (
+        sequence INTEGER PRIMARY KEY,
+        entity TEXT NOT NULL,
+        resource TEXT NOT NULL,
+        incarnation TEXT,
+        generation INTEGER
+    );
     CREATE TABLE log_document (
         entity TEXT NOT NULL,
         resource TEXT NOT NULL,

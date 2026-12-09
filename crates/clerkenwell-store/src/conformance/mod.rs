@@ -15,7 +15,8 @@ pub mod rules;
 
 use crate::{
     CollaborationAuditEvent, CollaborationAuditQuery, CollaborationAuditRecord,
-    CollaborationDocumentId, CollaborationRecoveryAction, CollaborationStoragePort, StoredEnvelope,
+    CollaborationDocumentId, CollaborationRecoveryAction, CollaborationStoragePort,
+    JournalPosition, LoggedChange, StoredEnvelope,
 };
 use clerkenwell_events::{ActorKind, Principal};
 use sha2::{Digest, Sha256};
@@ -60,6 +61,11 @@ macro_rules! collaboration_storage_conformance {
             an_audit_query_answers_the_records_it_selects,
             audit_records_outlive_the_envelope_they_are_about,
             discarding_audit_records_keeps_those_from_the_cutoff_on,
+            a_kept_swap_logs_each_change_it_names_in_order,
+            a_swap_that_is_not_kept_logs_nothing,
+            a_removal_logs_an_entry_that_names_its_document_and_no_position,
+            the_change_log_is_read_after_a_sequence_up_to_a_limit,
+            writers_at_once_log_an_entry_for_each_write_the_port_keeps,
             reads_change_nothing,
         );
         #[test]
@@ -105,13 +111,29 @@ impl<'a> Fixture<'a> {
     }
 
     /// Keeps `bytes` as `document`'s envelope over whatever the port keeps
-    /// for it, and returns their version.
+    /// for it, logging no change, and returns their version.
     fn write(&self, document: &CollaborationDocumentId, bytes: &[u8]) -> String {
+        self.write_logging(document, bytes, &[])
+    }
+
+    /// Keeps `bytes` as `document`'s envelope over whatever the port keeps
+    /// for it, logging `changes`, and returns their version.
+    fn write_logging(
+        &self,
+        document: &CollaborationDocumentId,
+        bytes: &[u8],
+        changes: &[JournalPosition],
+    ) -> String {
         let expected = self.kept(document).map(|kept| kept.version);
         self.port
-            .compare_and_swap(document, expected.as_deref(), bytes)
+            .compare_and_swap(document, expected.as_deref(), bytes, changes)
             .unwrap()
             .expect("a swap over the version just read is kept")
+    }
+
+    /// Every entry of the port's change log.
+    fn log(&self) -> Vec<LoggedChange> {
+        self.port.change_log(0, usize::MAX).unwrap()
     }
 
     /// Removes the envelope the port keeps for `document`.
@@ -148,6 +170,27 @@ fn note(resource: &str) -> CollaborationDocumentId {
 
 fn task(resource: &str) -> CollaborationDocumentId {
     CollaborationDocumentId::new(TASK, resource)
+}
+
+/// The place of the change that accepted `generation` in `incarnation`.
+fn position(incarnation: &str, generation: u64) -> JournalPosition {
+    JournalPosition {
+        incarnation: incarnation.to_owned(),
+        generation,
+    }
+}
+
+/// The entry at `sequence` of a change log, of `document` at `position`.
+fn logged(
+    sequence: u64,
+    document: &CollaborationDocumentId,
+    position: Option<JournalPosition>,
+) -> LoggedChange {
+    LoggedChange {
+        sequence,
+        document: document.clone(),
+        position,
+    }
 }
 
 /// The digest a history block of `bytes` is staged and read under.

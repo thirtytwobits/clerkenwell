@@ -5,7 +5,8 @@
 //! was given and the place each preservation was kept.
 
 use crate::{
-    CollaborationAuditQuery, CollaborationAuditRecord, CollaborationDocumentId, StoredEnvelope,
+    CollaborationAuditQuery, CollaborationAuditRecord, CollaborationDocumentId, JournalPosition,
+    LoggedChange, StoredEnvelope,
 };
 use std::collections::HashMap;
 
@@ -15,6 +16,8 @@ pub(super) struct Model {
     blocks: HashMap<(CollaborationDocumentId, [u8; 32]), Vec<u8>>,
     evidence: Vec<(String, Vec<u8>)>,
     audit: Vec<CollaborationAuditRecord>,
+    /// The change log, oldest entry first.
+    log: Vec<(CollaborationDocumentId, Option<JournalPosition>)>,
 }
 
 impl Model {
@@ -44,8 +47,38 @@ impl Model {
             .insert(document.clone(), StoredEnvelope { version, bytes });
     }
 
+    /// Removes `document`'s envelope, which logs the removal.
     pub(super) fn remove(&mut self, document: &CollaborationDocumentId) {
         self.envelopes.remove(document);
+        self.log.push((document.clone(), None));
+    }
+
+    /// Logs `changes` of `document`, as a kept swap does.
+    pub(super) fn log(&mut self, document: &CollaborationDocumentId, changes: &[JournalPosition]) {
+        self.log.extend(
+            changes
+                .iter()
+                .map(|position| (document.clone(), Some(position.clone()))),
+        );
+    }
+
+    /// How many entries the change log holds.
+    pub(super) fn logged(&self) -> u64 {
+        self.log.len() as u64
+    }
+
+    /// The entries of the change log after `after`, at most `limit` of them.
+    pub(super) fn change_log(&self, after: u64, limit: usize) -> Vec<LoggedChange> {
+        (1..)
+            .zip(&self.log)
+            .filter(|(sequence, _)| *sequence > after)
+            .take(limit)
+            .map(|(sequence, (document, position))| LoggedChange {
+                sequence,
+                document: document.clone(),
+                position: position.clone(),
+            })
+            .collect()
     }
 
     /// The documents of `entity` that have an envelope.

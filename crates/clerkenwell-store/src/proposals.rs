@@ -401,7 +401,7 @@ impl CollaborationService {
             let mut envelope = resident.envelope.clone();
             let result = update(&mut envelope)?;
             if self
-                .swap(doc, Some(&resident.version), &envelope)?
+                .swap(doc, Some(&resident.version), &envelope, &[])?
                 .is_some()
             {
                 self.journal_wake.send_replace(());

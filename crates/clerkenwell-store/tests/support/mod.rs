@@ -14,8 +14,8 @@ use clerkenwell_store::testing::MemoryStorage;
 use clerkenwell_store::{
     CollaborationAuditQuery, CollaborationAuditRecord, CollaborationAuthoringState,
     CollaborationCandidate, CollaborationDocumentId, CollaborationImportRequest,
-    CollaborationService, CollaborationStoragePort, CommitPolicy, ImportFence, PeerBlock, PeerKey,
-    StoreResult, StoredEnvelope,
+    CollaborationService, CollaborationStoragePort, CommitPolicy, ImportFence, JournalPosition,
+    LoggedChange, PeerBlock, PeerKey, StoreResult, StoredEnvelope,
 };
 use serde_json::Value;
 use std::num::NonZeroU32;
@@ -223,10 +223,11 @@ impl CollaborationStoragePort for Renamed {
         document: &CollaborationDocumentId,
         expected: Option<&str>,
         bytes: &[u8],
+        changes: &[JournalPosition],
     ) -> StoreResult<Option<String>> {
         Ok(self
             .0
-            .compare_and_swap(document, expected.map(Self::inner_version), bytes)?
+            .compare_and_swap(document, expected.map(Self::inner_version), bytes, changes)?
             .map(Self::outer_version))
     }
 
@@ -237,6 +238,10 @@ impl CollaborationStoragePort for Renamed {
     ) -> StoreResult<bool> {
         self.0
             .compare_and_remove(document, Self::inner_version(expected))
+    }
+
+    fn change_log(&self, after: u64, limit: usize) -> StoreResult<Vec<LoggedChange>> {
+        self.0.change_log(after, limit)
     }
 
     fn stage_history(

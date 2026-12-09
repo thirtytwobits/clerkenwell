@@ -152,7 +152,7 @@ impl Tasks {
         let storage = MemoryStorage::default();
         for (id, envelope) in envelopes {
             storage
-                .compare_and_swap(&task(id), None, envelope)
+                .compare_and_swap(&task(id), None, envelope, &[])
                 .expect("memory storage keeps an envelope")
                 .expect("a new store holds no task");
         }

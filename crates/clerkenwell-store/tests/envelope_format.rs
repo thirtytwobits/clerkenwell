@@ -61,6 +61,7 @@ fn rewrite_envelope(
             &note(),
             Some(&stored.version),
             &serde_json::to_vec_pretty(&envelope).expect("json"),
+            &[],
         )
         .expect("write")
         .expect("unchanged since read");

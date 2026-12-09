@@ -4,7 +4,7 @@
 
 use clerkenwell_fs_kernel::durability::WriteDurability;
 use clerkenwell_sqlite::{Database, SqliteCollaborationStorage};
-use clerkenwell_store::{CollaborationDocumentId, CollaborationStoragePort};
+use clerkenwell_store::{CollaborationDocumentId, CollaborationStoragePort, JournalPosition};
 use std::io::{BufRead, BufReader};
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -31,6 +31,14 @@ fn envelope(turn: u64) -> Vec<u8> {
     turn.to_le_bytes().repeat(SIZE / 8)
 }
 
+/// The change a writer logs with the envelope of its `turn`: the turn, as a generation.
+fn change(turn: u64) -> [JournalPosition; 1] {
+    [JournalPosition {
+        incarnation: "first".into(),
+        generation: turn,
+    }]
+}
+
 /// The turn the envelope `bytes` begins with.
 fn turn_of(bytes: &[u8]) -> u64 {
     u64::from_le_bytes(bytes[..8].try_into().unwrap())
@@ -38,8 +46,9 @@ fn turn_of(bytes: &[u8]) -> u64 {
 
 /// The writer the test below runs as a process of its own and stops. Given a database by
 /// [`DATABASE`], it reads the envelope there and replaces it with the envelope of each next turn
-/// in a loop that never ends, each over the version the write before gave, printing the turn
-/// before it writes. Run with no database named, as the test runner runs it, it does nothing.
+/// in a loop that never ends, each over the version the write before gave and each logging its
+/// turn, printing the turn before it writes. Run with no database named, as the test runner runs
+/// it, it does nothing.
 #[test]
 fn the_writer_the_test_stops() {
     let Some(path) = std::env::var_os(DATABASE) else {
@@ -52,14 +61,15 @@ fn the_writer_the_test_stops() {
         turn += 1;
         println!("{WRITING}{turn}");
         version = storage
-            .compare_and_swap(&document(), Some(&version), &envelope(turn))
+            .compare_and_swap(&document(), Some(&version), &envelope(turn), &change(turn))
             .unwrap()
             .unwrap();
     }
 }
 
 /// A database reopened after its writer was stopped during a write holds the envelope the write
-/// replaced or the envelope it wrote, whole.
+/// replaced or the envelope it wrote, whole, and its change log holds the entry of each write
+/// through the one whose envelope it holds, and of no other.
 ///
 /// The test keeps an envelope and then, eight times, runs the writer above as a process of its
 /// own, reads the turns the writer prints, and kills the process on reading the turn that
@@ -67,15 +77,17 @@ fn the_writer_the_test_stops() {
 /// megabyte, so the kill reaches it in that write or in a later one. The test then reads the
 /// turns the writer printed before it died, opens the database again, and requires the envelope
 /// there to be, byte for byte, that of the last turn printed or that of the turn before it. Each
-/// round's writer writes over the version the round before left, so the rounds also show that
-/// the database takes writes after a stop. The test waits on nothing but the writer's output.
+/// write logs its turn, so the change log must then count from the first turn to the turn of
+/// the envelope the database holds. Each round's writer writes over the version the round before
+/// left, so the rounds also show that the database takes writes after a stop. The test waits on
+/// nothing but the writer's output.
 #[test]
 fn a_write_the_process_is_stopped_during_leaves_the_envelope_it_replaced_or_the_one_it_wrote() {
     let scratch = tempfile::tempdir().unwrap();
     let path = scratch.path().join("store.sqlite");
     let storage = open(&path);
     storage
-        .compare_and_swap(&document(), None, &envelope(0))
+        .compare_and_swap(&document(), None, &envelope(0), &change(0))
         .unwrap()
         .unwrap();
     drop(storage);
@@ -119,6 +131,17 @@ fn a_write_the_process_is_stopped_during_leaves_the_envelope_it_replaced_or_the_
              begin with turn {}",
             stored.bytes.len(),
             turn_of(&stored.bytes)
+        );
+        let logged: Vec<u64> = storage
+            .change_log(0, usize::MAX)
+            .unwrap()
+            .into_iter()
+            .map(|entry| entry.position.expect("a swap's entry").generation)
+            .collect();
+        assert_eq!(
+            logged,
+            (0..=turn_of(&stored.bytes)).collect::<Vec<_>>(),
+            "the turns logged when the write of turn {last} was stopped"
         );
     }
 }

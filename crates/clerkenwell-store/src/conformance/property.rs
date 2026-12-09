@@ -1,15 +1,16 @@
 //! The property test: random sequences of operations, run against an adapter
 //! and against the reference model, comparing how every write ends and what
 //! every read returns. The sequences include swaps and removals over stale,
-//! removed and unknown versions, history blocks offered under the digest of
-//! other bytes, and evidence preserved again under a label already used.
+//! removed and unknown versions, swaps that log no change, one or several,
+//! history blocks offered under the digest of other bytes, and evidence
+//! preserved again under a label already used.
 //!
 //! Each run is seeded, so a failure names the seed and the steps that led to
 //! it, and repeats.
 
 use super::model::Model;
-use super::{digest, recovery, refusal, Fixture, Harness, NOTE, NO_VERSION, TASK};
-use crate::{CollaborationAuditQuery, CollaborationDocumentId, StoreResult};
+use super::{digest, position, recovery, refusal, Fixture, Harness, NOTE, NO_VERSION, TASK};
+use crate::{CollaborationAuditQuery, CollaborationDocumentId, JournalPosition, StoreResult};
 use rand::rngs::SmallRng;
 use rand::{Rng, SeedableRng};
 use std::collections::HashMap;
@@ -39,6 +40,9 @@ const BLOCKS: [&[u8]; 5] = [
     b"block four",
     b"block five",
 ];
+
+/// The incarnations a run's logged changes name.
+const INCARNATIONS: [&str; 2] = ["first", "second"];
 
 /// The labels a run preserves evidence under.
 const LABELS: [&str; 3] = ["quarantine", "repair", "../outside"];
@@ -124,7 +128,8 @@ impl<'a> Run<'a> {
 
     fn step(&mut self) {
         let document = self.document();
-        match self.rng.random_range(0..40) {
+        match self.rng.random_range(0..44) {
+            40..=43 => self.read_log(),
             0..=11 => self.swap(&document),
             12..=13 => self.remove(&document),
             14..=17 => {
@@ -177,6 +182,23 @@ impl<'a> Run<'a> {
         }
     }
 
+    /// The changes a swap logs: mostly one, sometimes none or several.
+    fn changes(&mut self) -> Vec<JournalPosition> {
+        let count = match self.rng.random_range(0..10) {
+            0..=1 => 0,
+            2..=7 => 1,
+            _ => self.rng.random_range(2..4),
+        };
+        (0..count)
+            .map(|_| {
+                position(
+                    INCARNATIONS[self.rng.random_range(0..INCARNATIONS.len())],
+                    self.rng.random_range(0..6),
+                )
+            })
+            .collect()
+    }
+
     /// A moment at or before the one after the last audit record's.
     fn moment(&mut self) -> u128 {
         u128::from(self.rng.random_range(0..=self.now + 1))
@@ -185,16 +207,18 @@ impl<'a> Run<'a> {
     fn swap(&mut self, document: &CollaborationDocumentId) {
         let expected = self.expected(document);
         let bytes = self.bytes();
+        let changes = self.changes();
         self.note(format!(
-            "swap {} over {expected:?} to {bytes:?}",
+            "swap {} over {expected:?} to {bytes:?}, logging {changes:?}",
             name(document)
         ));
         let stands = self.model.stands(document, expected.as_deref());
-        let given =
-            self.ok(self
-                .fixture
-                .port
-                .compare_and_swap(document, expected.as_deref(), &bytes));
+        let given = self.ok(self.fixture.port.compare_and_swap(
+            document,
+            expected.as_deref(),
+            &bytes,
+            &changes,
+        ));
         match (stands, given) {
             (true, Some(version)) => {
                 let named = self
@@ -206,6 +230,7 @@ impl<'a> Run<'a> {
                 }
                 self.versions.push(version.clone());
                 self.model.keep(document, version, bytes);
+                self.model.log(document, &changes);
             }
             (false, None) => {}
             (true, None) => self.fail("the swap over the stored version was refused"),
@@ -214,6 +239,7 @@ impl<'a> Run<'a> {
             )),
         }
         self.compare_envelope(document);
+        self.compare_log(0, usize::MAX);
     }
 
     fn remove(&mut self, document: &CollaborationDocumentId) {
@@ -232,6 +258,16 @@ impl<'a> Run<'a> {
             self.model.remove(document);
         }
         self.compare_envelope(document);
+        self.compare_log(0, usize::MAX);
+    }
+
+    /// Reads the change log after a sequence at, before or past its end, up
+    /// to a limit that falls short of, meets or passes what is there.
+    fn read_log(&mut self) {
+        let after = self.rng.random_range(0..=self.model.logged() + 2);
+        let limit = self.rng.random_range(0..=self.model.logged() as usize + 2);
+        self.note(format!("change log after {after}, up to {limit}"));
+        self.compare_log(after, limit);
     }
 
     fn stamp(&mut self, document: &CollaborationDocumentId) {
@@ -392,6 +428,17 @@ impl<'a> Run<'a> {
         }
     }
 
+    fn compare_log(&self, after: u64, limit: usize) {
+        let read = self.ok(self.fixture.port.change_log(after, limit));
+        let expected = self.model.change_log(after, limit);
+        if read != expected {
+            self.fail(format!(
+                "the change log after {after}, up to {limit}, reads as {read:?} where the \
+                 contract holds {expected:?}"
+            ));
+        }
+    }
+
     fn compare_audit(&self, query: &CollaborationAuditQuery) {
         let answered = self.ok(self.fixture.port.audit(query));
         let expected = self.model.audit(query);
@@ -413,6 +460,7 @@ impl<'a> Run<'a> {
             self.compare_sources(entity);
         }
         self.compare_audit(&CollaborationAuditQuery::default());
+        self.compare_log(0, usize::MAX);
         for (document, digest, block) in self.model.blocks() {
             if self.ok(self.fixture.port.history_block(document, digest)) != block {
                 self.fail(format!(

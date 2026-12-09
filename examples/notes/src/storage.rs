@@ -10,7 +10,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use clerkenwell_store::{
     CollaborationAuditQuery, CollaborationAuditRecord, CollaborationDocumentId,
-    CollaborationStoragePort, StoreError, StoreResult, StoredEnvelope,
+    CollaborationStoragePort, JournalPosition, LoggedChange, StoreError, StoreResult,
+    StoredEnvelope,
 };
 use sha2::{Digest, Sha256};
 
@@ -22,6 +23,9 @@ struct Kept {
     /// Each piece of evidence by the place it was preserved at.
     evidence: BTreeMap<String, Vec<u8>>,
     audit: Vec<CollaborationAuditRecord>,
+    /// The change log, oldest entry first: the entry at index `i` has the
+    /// sequence `i + 1`.
+    changes: Vec<(CollaborationDocumentId, Option<JournalPosition>)>,
 }
 
 /// Envelopes kept in memory, each under a version that counts the writes
@@ -70,12 +74,20 @@ impl CollaborationStoragePort for MemoryStorage {
         document: &CollaborationDocumentId,
         expected: Option<&str>,
         bytes: &[u8],
+        changes: &[JournalPosition],
     ) -> StoreResult<Option<String>> {
         let source = self.source(document);
         let mut kept = self.kept();
         if Self::version(&kept, &source).as_deref() != expected {
             return Ok(None);
         }
+        // One lock holds the envelope and the log, so the entries are kept
+        // with the bytes or not at all.
+        kept.changes.extend(
+            changes
+                .iter()
+                .map(|position| (document.clone(), Some(position.clone()))),
+        );
         kept.next_version += 1;
         let version = kept.next_version.to_string();
         kept.envelopes.insert(
@@ -99,7 +111,24 @@ impl CollaborationStoragePort for MemoryStorage {
             return Ok(false);
         }
         kept.envelopes.remove(&source);
+        kept.changes.push((document.clone(), None));
         Ok(true)
+    }
+
+    fn change_log(&self, after: u64, limit: usize) -> StoreResult<Vec<LoggedChange>> {
+        Ok(self
+            .kept()
+            .changes
+            .iter()
+            .enumerate()
+            .skip(usize::try_from(after).unwrap_or(usize::MAX))
+            .take(limit)
+            .map(|(before, (document, position))| LoggedChange {
+                sequence: before as u64 + 1,
+                document: document.clone(),
+                position: position.clone(),
+            })
+            .collect())
     }
 
     fn stage_history(
