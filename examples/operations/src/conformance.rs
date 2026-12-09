@@ -162,8 +162,8 @@ fn case(operation: &str, input: Value) -> Case {
     case
 }
 
-/// What an edit wrote: the document without the etag its derived member
-/// mints, its generation, and whether it was a retry.
+/// What a creation or an edit wrote: the document without the etag its
+/// derived member mints, its generation, and whether it was a retry.
 fn written(result: &Value) -> Value {
     let mut document = result["document"].clone();
     if let Some(document) = document.as_object_mut() {
@@ -251,6 +251,21 @@ pub fn fixture(seed: Seed) -> Fixture {
                 "entity": "Task", "id": "task-9", "operation_id": "absent",
                 "field_path": "notes", "frontier_base64": "AA==", "read": "",
                 "replacement": "Absent.",
+            }),
+        ),
+        case(
+            "clerkenwell.document.create",
+            json!({
+                "entity": "Task", "id": "task-trip", "operation_id": "plan",
+                "document": { "title": "Plan the trip", "notes": "", "status": "open" },
+            }),
+        )
+        .compare(written),
+        case(
+            "clerkenwell.document.create",
+            json!({
+                "entity": "Task", "id": "task-1", "operation_id": "report",
+                "document": { "title": "Write the report", "notes": "", "status": "open" },
             }),
         ),
         case("clerkenwell.recovery.stores", json!({})),

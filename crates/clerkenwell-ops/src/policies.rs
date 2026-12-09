@@ -10,7 +10,9 @@ use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use crate::documents::{EditInput, EditTextInput, GetInput, ListInput, EDIT, EDIT_TEXT, GET, LIST};
+use crate::documents::{
+    CreateInput, EditInput, EditTextInput, GetInput, ListInput, CREATE, EDIT, EDIT_TEXT, GET, LIST,
+};
 
 /// What a document operation reaches: one document of an entity, or, for
 /// `clerkenwell.document.list`, every document of it.
@@ -87,6 +89,7 @@ where
         ),
         policy::<ListInput, _, _>(LIST, check.clone(), ListInput::scope),
         policy::<GetInput, _, _>(GET, check.clone(), GetInput::scope),
+        policy::<CreateInput, _, _>(CREATE, check.clone(), CreateInput::scope),
         policy::<EditInput, _, _>(EDIT, check.clone(), EditInput::scope),
         policy::<EditTextInput, _, _>(EDIT_TEXT, check, EditTextInput::scope),
     ]

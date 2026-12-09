@@ -1,4 +1,4 @@
-//! Reading and editing an application's collaborative documents.
+//! Creating, reading and editing an application's collaborative documents.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
@@ -7,9 +7,9 @@ use clapham::{Call, Category, Contribution, Effect, Locality, Refusal, TypedOper
 use clerkenwell_schema::GeneratedCollaborationEntitySpec;
 use clerkenwell_session::AuthoringStates;
 use clerkenwell_store::{
-    CollaborationDocumentEdit, CollaborationDocumentId, CollaborationDocumentRead,
-    CollaborationDocumentSummary, CollaborationImportResult, CollaborationService,
-    CollaborationTextEdit, CollaborationVersion, StoreError,
+    CollaborationDocumentCreation, CollaborationDocumentEdit, CollaborationDocumentId,
+    CollaborationDocumentRead, CollaborationDocumentSummary, CollaborationImportResult,
+    CollaborationService, CollaborationTextEdit, CollaborationVersion, StoreError,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -44,6 +44,30 @@ pub(crate) struct GetInput {
     /// entity declares any.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub store: BTreeMap<String, String>,
+}
+
+/// A document to create.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CreateInput {
+    #[schemars(length(min = 1))]
+    pub entity: String,
+    /// The id the document is kept under.
+    #[schemars(length(min = 1))]
+    pub id: String,
+    /// The parameters that choose the store that keeps the document, where
+    /// its entity declares any.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub store: BTreeMap<String, String>,
+    /// Names the creation: a retry under it is answered with the result the
+    /// creation was accepted with.
+    #[schemars(length(min = 1))]
+    pub operation_id: String,
+    /// The document as its first version holds it.
+    pub document: Value,
+    /// Why the document is made.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub intent: Option<String>,
 }
 
 /// A whole document, edited from the one read at `etag`.
@@ -112,6 +136,12 @@ impl ListInput {
 }
 
 impl GetInput {
+    pub(crate) fn scope(&self) -> DocumentScope {
+        DocumentScope::new(&self.entity, Some(&self.id), &self.store)
+    }
+}
+
+impl CreateInput {
     pub(crate) fn scope(&self) -> DocumentScope {
         DocumentScope::new(&self.entity, Some(&self.id), &self.store)
     }
@@ -204,6 +234,33 @@ impl From<CollaborationDocumentRead> for Document {
     }
 }
 
+/// The document a creation left accepted.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Created {
+    pub document: Value,
+    pub etag: String,
+    pub generation: u64,
+    pub version: DocumentVersion,
+    /// The frontier a text edit names as the document it read.
+    pub accepted_frontier_base64: String,
+    /// Whether the call was a retry of a creation already accepted.
+    pub duplicate: bool,
+}
+
+impl From<CollaborationImportResult> for Created {
+    fn from(imported: CollaborationImportResult) -> Self {
+        Self {
+            document: imported.materialized,
+            etag: imported.etag,
+            generation: imported.generation,
+            version: imported.version.into(),
+            accepted_frontier_base64: imported.accepted_frontier_base64,
+            duplicate: imported.duplicate,
+        }
+    }
+}
+
 /// The document an edit left accepted.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -233,11 +290,12 @@ impl From<CollaborationImportResult> for Edited {
 
 pub(crate) const LIST: &str = "clerkenwell.document.list";
 pub(crate) const GET: &str = "clerkenwell.document.get";
+pub(crate) const CREATE: &str = "clerkenwell.document.create";
 pub(crate) const EDIT: &str = "clerkenwell.document.edit";
 pub(crate) const EDIT_TEXT: &str = "clerkenwell.document.editText";
 
-/// Why an edit was not committed: the store refused or failed it, or the
-/// application refused the document it would leave.
+/// Why a creation or an edit was not committed: the store refused or failed
+/// it, or the application refused the document it would leave.
 pub(crate) enum EditFailure {
     Store(StoreError),
     Invalid(Invalid),
@@ -292,6 +350,7 @@ pub(crate) fn contribute(
     let authoring = Arc::new(authoring);
     let (list_authoring, list_host) = (authoring.clone(), host.clone());
     let (get_authoring, get_host) = (authoring.clone(), host.clone());
+    let (create_authoring, create_host) = (authoring.clone(), host.clone());
     let (edit_authoring, edit_host) = (authoring.clone(), host.clone());
     let (text_authoring, text_host) = (authoring, host);
     contribution
@@ -331,6 +390,35 @@ pub(crate) fn contribute(
                         .map_err(refusals::store)?
                         .ok_or_else(|| absent(&document))?;
                     Ok(Document::from(read))
+                }
+            },
+        )
+        .typed_operation(
+            declared::<CreateInput, Created>(
+                CREATE,
+                "Creates a collaborative document: takes the document and the id it is kept under. An id its store holds is refused.",
+                Effect::Mutation,
+                DOCUMENTS_WRITE,
+            )
+            .refusal(VALIDATION_FAILED.0, VALIDATION_FAILED.1),
+            move |call: Call, input: CreateInput| {
+                let (authoring, host) = (create_authoring.clone(), create_host.clone());
+                async move {
+                    let actor = principal(&*host, &call)?;
+                    let (plan, service) = store(&authoring, &input.entity, &input.store)?;
+                    creatable(plan, &input.id)?;
+                    let created = service.create(
+                        plan,
+                        CollaborationDocumentCreation {
+                            document: CollaborationDocumentId::new(plan.name, input.id),
+                            operation_id: input.operation_id,
+                            created: input.document,
+                            actor,
+                            intent: input.intent,
+                        },
+                        |document| host.validate(plan.name, document).map_err(EditFailure::Invalid),
+                    )?;
+                    Ok(Created::from(created))
                 }
             },
         )
@@ -466,6 +554,18 @@ pub(crate) fn located(
     Ok((plan, service, document))
 }
 
+/// Refuses the creation of a document `id` of `plan`'s entity when the
+/// entity has one document and `id` does not name that document.
+fn creatable(plan: &GeneratedCollaborationEntitySpec, id: &str) -> Result<(), Refusal> {
+    match plan.authoring_document {
+        Some(only) if only != id => Err(refusals::invalid_params(
+            format!("{} has one document, \"{only}\".", plan.name),
+            json!({ "entity": plan.name, "id": only }),
+        )),
+        _ => Ok(()),
+    }
+}
+
 /// The refusal of a document no store keeps.
 fn absent(document: &CollaborationDocumentId) -> Refusal {
     let mut refusal = Refusal::new(
@@ -481,4 +581,44 @@ fn absent(document: &CollaborationDocumentId) -> Refusal {
         "resource_id": document.resource_id,
     }));
     refusal
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The plan of an entity whose one document is `document`, or of an
+    /// entity whose documents are named by their ids.
+    const fn plan(document: Option<&'static str>) -> GeneratedCollaborationEntitySpec {
+        GeneratedCollaborationEntitySpec {
+            name: "Catalogue",
+            id_field: "catalogue_id",
+            schema_version: 1,
+            authoring_projection: "catalogue.authoringState",
+            authoring_document: document,
+            authoring_store_params: &[],
+            import_mutation: "catalogue.importUpdate",
+            root_container: "catalogue",
+            fields: &[],
+        }
+    }
+
+    #[test]
+    fn an_entity_with_one_document_is_created_under_that_document_s_id_alone() {
+        let catalogue = plan(Some("catalogue"));
+
+        let refused = creatable(&catalogue, "shelf").expect_err("refused");
+
+        assert_eq!(refused.code, "invalid_params");
+        assert_eq!(refused.category, Category::InvalidInput);
+        assert!(creatable(&catalogue, "catalogue").is_ok());
+    }
+
+    #[test]
+    fn an_entity_whose_documents_are_named_by_their_ids_is_created_under_any_id() {
+        let catalogue = plan(None);
+
+        assert!(creatable(&catalogue, "shelf").is_ok());
+        assert!(creatable(&catalogue, "catalogue").is_ok());
+    }
 }

@@ -14,11 +14,19 @@
 
 ### Added
 
+- `clerkenwell.document.create` creates a collaborative document under the id its caller names,
+  as the caller's principal. It needs `clerkenwell:documents.write`, names a resource policy that
+  `document_policies` makes, and refuses an id its store holds as `collaboration_document_exists`.
+- `CollaborationService::create` writes a principal's new document under a peer allocated to the
+  principal and commits it as the document's first version. A retry of a creation the document
+  retains is answered as a duplicate.
 - `Conformance::identities` exchanges keyed items whose identities hold `.`, `%`, `/`, NUL and
   braces between Rust and TypeScript replicas.
 
 ### Fixed
 
+- A retry of the import that created a document, carrying the update its operation was accepted
+  with, is answered as a duplicate.
 - Keyed items whose identities differ only by dots, such as card `b.card.c` of column `a` and card
   `c` of column `a.card.b`, have containers of their own.
 - A Rust replica accepts an identity that holds `{` or `}`, and a TypeScript replica one that

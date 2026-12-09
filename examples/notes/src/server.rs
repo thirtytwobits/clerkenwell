@@ -13,9 +13,7 @@ use std::sync::Arc;
 use axum::http::request::Parts;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use clerkenwell_axum::RpcFailure;
-use clerkenwell_doc::CollaborationReplica;
 use clerkenwell_events::{ActorKind, Principal};
-use clerkenwell_schema::CollaborationExchangeMode;
 use clerkenwell_session::transport::ProjectionErrorCode;
 use clerkenwell_session::{
     announce_store_changes, AnnouncementFeed, AuthoringStates, Held, ModificationCounter, Modified,
@@ -23,8 +21,8 @@ use clerkenwell_session::{
     ProjectionSubscription,
 };
 use clerkenwell_store::{
-    CollaborationDocumentId, CollaborationImportRequest, CollaborationService, CollaborationStores,
-    ImportFence, StoreError,
+    CollaborationDocumentCreation, CollaborationDocumentId, CollaborationService,
+    CollaborationStores, StoreError,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
@@ -134,36 +132,23 @@ impl NotesServer {
         Ok(notes)
     }
 
-    /// Creates a note `principal` titles, written under a block of peers
-    /// allocated to it.
+    /// Creates a note `principal` titles, written under a peer the store
+    /// allocates to it.
     fn create(
         &self,
         principal: &Principal,
         params: NoteCreateParams,
     ) -> Result<NoteMutationResult, RpcFailure> {
         let note_id = format!("note-{}", self.created.fetch_add(1, Ordering::Relaxed));
-        let document = note(&note_id);
-        let seed = json!({ "title": params.title, "body": "", "status": "draft" });
-        let block = self.service.allocate_peers(principal, &document);
-        let created = CollaborationReplica::from_document(NOTE, &seed, block.base)
-            .and_then(|replica| replica.export_update_base64())
-            .map_err(|error| {
-                RpcFailure::new(ProjectionErrorCode::InvalidParams, error.to_string(), None)
-            })?;
-        let imported = self
+        let created = self
             .service
-            .import(
+            .create(
                 NOTE,
-                CollaborationImportRequest {
-                    document,
-                    schema_version: NOTE.schema_version,
+                CollaborationDocumentCreation {
+                    document: note(&note_id),
                     operation_id: format!("create-{note_id}"),
-                    exchange_mode: CollaborationExchangeMode::Bootstrap,
-                    base_frontier_base64: String::new(),
-                    update_base64: created,
-                    fence: ImportFence::Frontier,
+                    created: json!({ "title": params.title, "body": "", "status": "draft" }),
                     actor: principal.clone(),
-                    peer_nonces: vec![block.nonce],
                     intent: None,
                 },
                 validate,
@@ -171,7 +156,7 @@ impl NotesServer {
             .map_err(refused)?;
         Ok(NoteMutationResult {
             note_id,
-            etag: imported.etag,
+            etag: created.etag,
         })
     }
 

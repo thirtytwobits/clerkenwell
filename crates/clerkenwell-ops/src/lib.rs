@@ -1,6 +1,6 @@
 //! Clerkenwell's operations, contributed to Clapham.
 //!
-//! The `clerkenwell` namespace reads and edits an application's
+//! The `clerkenwell` namespace creates, reads and edits an application's
 //! collaborative documents and recovers its stores' documents. The
 //! namespace of the application's definition holds one operation per
 //! projection, mutation and command it declares, run by its server.
@@ -40,7 +40,7 @@ pub const NAMESPACE: &str = "clerkenwell";
 
 /// The scope a grant needs to list and read documents.
 pub const DOCUMENTS_READ: &str = "clerkenwell:documents.read";
-/// The scope a grant needs to edit documents.
+/// The scope a grant needs to create and edit documents.
 pub const DOCUMENTS_WRITE: &str = "clerkenwell:documents.write";
 /// The scope a grant needs to list stores, verify, export and audit
 /// documents.
