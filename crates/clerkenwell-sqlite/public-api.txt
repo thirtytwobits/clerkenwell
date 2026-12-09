@@ -1,0 +1,16 @@
+# The public API of clerkenwell_sqlite. Written by `cargo run -p clerkenwell-public-api`.
+# Types named from: clerkenwell_fs_kernel, clerkenwell_fs_logs, clerkenwell_store
+
+struct clerkenwell_sqlite::Database { .. }
+derive clerkenwell_sqlite::Database: Clone
+impl fmt::Debug for clerkenwell_sqlite::Database
+fn clerkenwell_sqlite::Database::open(path: &Path, durability: WriteDurability) -> KernelResult<Self>
+struct clerkenwell_sqlite::SqliteCollaborationStorage { .. }
+derive clerkenwell_sqlite::SqliteCollaborationStorage: Clone, Debug
+impl CollaborationStoragePort for clerkenwell_sqlite::SqliteCollaborationStorage
+fn clerkenwell_sqlite::SqliteCollaborationStorage::evidence(&self, place: &str) -> StoreResult<Option<Vec<u8>>>
+fn clerkenwell_sqlite::SqliteCollaborationStorage::new(database: Database) -> Self
+struct clerkenwell_sqlite::SqliteLogStore { .. }
+impl LogStore for clerkenwell_sqlite::SqliteLogStore
+impl fmt::Debug for clerkenwell_sqlite::SqliteLogStore
+fn clerkenwell_sqlite::SqliteLogStore::new(database: Database, leases: Arc<dyn Leases>, clock: WallClock) -> Self

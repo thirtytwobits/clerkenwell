@@ -29,6 +29,7 @@ pub const RECORDED: &[&str] = &[
     "clerkenwell-ops",
     "clerkenwell-schema",
     "clerkenwell-session",
+    "clerkenwell-sqlite",
     "clerkenwell-store",
 ];
 

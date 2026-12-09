@@ -1,0 +1,185 @@
+//! Copyright (c) Scott A Dixon
+//!
+//! The SQLite database a store is held in.
+
+use clerkenwell_fs_kernel::durability::WriteDurability;
+use clerkenwell_fs_kernel::{KernelError, KernelResult};
+use rusqlite::{Connection, TransactionBehavior};
+use std::fmt;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+/// The format of a database this release writes and reads, which the database keeps as its
+/// `user_version`.
+const FORMAT: i64 = 1;
+
+/// The tables of a database in [`FORMAT`].
+///
+/// An audit record's `timestamp` is its milliseconds as sixteen bytes, most significant first, so
+/// that timestamps order as they are kept. A log position is kept less 2^63, so that every
+/// position is an `INTEGER` and positions order as they are kept.
+const SCHEMA: &str = "
+    CREATE TABLE envelope (
+        entity TEXT NOT NULL,
+        resource TEXT NOT NULL,
+        version TEXT NOT NULL,
+        bytes BLOB NOT NULL,
+        PRIMARY KEY (entity, resource)
+    );
+    CREATE TABLE history_block (
+        entity TEXT NOT NULL,
+        resource TEXT NOT NULL,
+        digest BLOB NOT NULL,
+        bytes BLOB NOT NULL,
+        PRIMARY KEY (entity, resource, digest)
+    );
+    CREATE TABLE evidence (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        entity TEXT NOT NULL,
+        resource TEXT NOT NULL,
+        label TEXT NOT NULL,
+        bytes BLOB NOT NULL
+    );
+    CREATE TABLE audit (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        timestamp BLOB NOT NULL,
+        actor_id TEXT NOT NULL,
+        actor TEXT NOT NULL,
+        entity TEXT NOT NULL,
+        resource TEXT NOT NULL,
+        event TEXT NOT NULL
+    );
+    CREATE TABLE log_document (
+        entity TEXT NOT NULL,
+        resource TEXT NOT NULL,
+        incarnation BLOB NOT NULL,
+        writes INTEGER NOT NULL,
+        format INTEGER NOT NULL,
+        head TEXT NOT NULL,
+        next INTEGER NOT NULL,
+        last INTEGER,
+        PRIMARY KEY (entity, resource)
+    );
+    CREATE TABLE log_record (
+        incarnation BLOB NOT NULL,
+        position INTEGER NOT NULL,
+        author TEXT NOT NULL,
+        recorded TEXT NOT NULL,
+        blobs TEXT NOT NULL,
+        payload TEXT NOT NULL,
+        PRIMARY KEY (incarnation, position)
+    );
+";
+
+/// One SQLite database, which holds a store. Clones share the database's connection, and each
+/// use of the database through them takes its turn on that connection.
+///
+/// The database is in SQLite's write-ahead-log mode: while it is open, its file stands with a
+/// `-wal` file and a `-shm` file beside it, and the three together are the database.
+#[derive(Clone)]
+pub struct Database {
+    path: Arc<PathBuf>,
+    connection: Arc<Mutex<Connection>>,
+}
+
+impl fmt::Debug for Database {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Database")
+            .field("path", &self.path)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Database {
+    /// The database at `path`, created when absent, whose writes go as far as `durability` asks
+    /// before the store relies on them. A database in a format another release wrote is refused.
+    pub fn open(path: &Path, durability: WriteDurability) -> KernelResult<Self> {
+        let failed = |error: rusqlite::Error| {
+            KernelError::internal(format!("The SQLite database {}: {error}", path.display()))
+        };
+        let mut connection = Connection::open(path).map_err(failed)?;
+        connection
+            .pragma_update(None, "journal_mode", "WAL")
+            .map_err(failed)?;
+        let synchronous = match durability {
+            WriteDurability::Device => "FULL",
+            WriteDurability::System => "NORMAL",
+        };
+        connection
+            .pragma_update(None, "synchronous", synchronous)
+            .map_err(failed)?;
+        // On macOS a sync reaches the drive only when it flushes the drive's cache.
+        connection
+            .pragma_update(None, "fullfsync", durability == WriteDurability::Device)
+            .map_err(failed)?;
+        let transaction = connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(failed)?;
+        let format: i64 = transaction
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .map_err(failed)?;
+        match format {
+            0 => {
+                transaction.execute_batch(SCHEMA).map_err(failed)?;
+                transaction
+                    .pragma_update(None, "user_version", FORMAT)
+                    .map_err(failed)?;
+            }
+            FORMAT => {}
+            other => {
+                return Err(KernelError::internal(format!(
+                    "The SQLite database {} is in format {other}, which another release wrote.",
+                    path.display()
+                )))
+            }
+        }
+        transaction.commit().map_err(failed)?;
+        Ok(Self {
+            path: Arc::new(path.to_owned()),
+            connection: Arc::new(Mutex::new(connection)),
+        })
+    }
+
+    /// The database's connection, held against every other use of the database through this
+    /// handle and its clones.
+    pub(crate) fn connection(&self) -> MutexGuard<'_, Connection> {
+        self.connection
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A database whose `user_version` is not the format this release writes is refused, and is
+    /// left as it was: the test sets a later version through a connection of its own and reads
+    /// the version back after the refusal.
+    #[test]
+    fn a_database_in_a_format_another_release_wrote_is_refused() {
+        let scratch = tempfile::tempdir().unwrap();
+        let path = scratch.path().join("store.sqlite");
+        drop(Database::open(&path, WriteDurability::System).unwrap());
+        let later = FORMAT + 1;
+        let outside = Connection::open(&path).unwrap();
+        outside.pragma_update(None, "user_version", later).unwrap();
+
+        assert!(Database::open(&path, WriteDurability::System).is_err());
+        let kept: i64 = outside
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .unwrap();
+        assert_eq!(kept, later);
+    }
+
+    /// A database opens at either durability, again once it exists.
+    #[test]
+    fn a_database_opens_at_each_durability() {
+        let scratch = tempfile::tempdir().unwrap();
+        let path = scratch.path().join("store.sqlite");
+        for durability in [WriteDurability::Device, WriteDurability::System] {
+            Database::open(&path, durability).unwrap();
+        }
+    }
+}

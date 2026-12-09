@@ -19,6 +19,7 @@
 | `clerkenwell-fs-logs` | ordered log documents, blobs, their storage ports and adapter conformance suites |
 | `clerkenwell-fs-upgrades` | journalled workspace upgrades and recovery |
 | `clerkenwell-fs-ops` | workspace, upgrade, journal and recovery operations contributed to Clapham |
+| `clerkenwell-sqlite` | a store held in one SQLite database: collaboration storage and log documents as rows |
 
 The filesystem crates implement the [filesystem contract](filesystem-contract.md).
 

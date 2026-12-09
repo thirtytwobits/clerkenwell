@@ -10,6 +10,12 @@
   test, and a property test against a reference model. `CollaborationStoragePort` documents two
   rules the suite holds an adapter to: a version is given to no other bytes of its document, and
   a history block whose bytes are not its digest's is refused.
+- `clerkenwell-sqlite` holds a store in one SQLite database. `SqliteCollaborationStorage` adapts
+  `CollaborationStoragePort` and `SqliteLogStore` adapts `LogStore`, each over a `Database` opened
+  at a path, and each passes its port's conformance suite. A database reopened after its process
+  was stopped during a write holds the envelope the write replaced or the envelope it wrote.
+- `LogImage::next_position` is public: the next position an image leaves, refused when the
+  image's positions do not increase along the log.
 
 ### Fixed
 
