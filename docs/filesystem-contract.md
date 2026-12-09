@@ -329,14 +329,16 @@ An envelope is kept at `<root>/<entity directory>/<sha-256 of the resource id>.j
   letters, digits, `-` and `_` written as `-`. Reserved and device names are refused.
 - The directory's `entity` file names the entity it holds. A second entity that maps to the same
   directory is refused.
-- Writes take a lock file per document. An accepted envelope contains its newest change event
-  and the SHA-256 of the preceding history block. Earlier blocks are kept by digest with the
-  extension `.change` in the entity directory. Journal nodes record the first generation of
-  their incarnation and can link directly to an earlier block for paged reads. Each referenced
-  block is durable before the envelope is replaced. A deletion writes a tombstone holding the
-  terminal event.
-- The records are `audit.ndjson`, `changes.ndjson` and `quarantine/`. They are kept beside the
-  envelopes, or under the records directory when one is given.
+- An accepted envelope contains its newest change event and the SHA-256 of the preceding
+  history block. Earlier blocks are kept by digest with the extension `.change` in the entity
+  directory. Journal nodes record the first generation of their incarnation and can link
+  directly to an earlier block for paged reads. Each referenced block is durable before the
+  envelope is replaced. A deletion writes a tombstone holding the terminal event.
+- The records are `audit.ndjson`, `changes.ndjson`, the lock files `audit.lock` and
+  `changes.lock`, and `quarantine/`. They are kept beside the envelopes, or under the records
+  directory when one is given. The root of a store with a records directory holds the entity
+  directories, and each entity directory its `entity` file, its envelopes and its history
+  blocks.
 
 Each operation opens the root and the records directory as `cap-std` directories and reaches
 every file under them through those handles, so a path or a link that would leave either fails.
@@ -351,12 +353,19 @@ an envelope this layout generates, and resolve it to its entity directory and fi
 returns `None`, after syncing the entity directory. `compare_and_remove` removes only when the
 stored version equals the expected one.
 
-`changes.ndjson` is the store's change log. A write to an envelope appends one line to the log and
-then changes the envelope, both under the lock file `changes.lock`, so a store's envelope writes
-run one at a time. A line names the document, the version the write leaves its envelope at, and
+`changes.ndjson` is the store's change log. Every write to an envelope or to an `entity` file
+holds the lock file `changes.lock`, so a store's writes run one at a time. A write to an envelope
+appends one line to the log and then changes the envelope. A line names the document, the version
+the write leaves its envelope at, and
 the entries the write logs. The last line is part of the log only while its document's envelope is
 at the version the line names: a write stopped between its line and its envelope logs nothing, and
 the next write replaces the line. A read of the log takes the same lock and changes nothing.
+
+`FileCollaborationStorage::held` takes the root for one process. The hold is an exclusive
+advisory lock on the root directory itself: the root gains no file, and the operating system
+releases the hold when the process exits. While a storage holds a root, a second hold on the root
+is refused with `workspace_held`. The lock is of the machine the process runs on, and a file
+system that another machine also mounts may not carry it to that machine.
 
 `FileCollaborationStorage` passes `clerkenwell_store::conformance`, behind the `conformance`
 feature, as every adapter of the storage port does.

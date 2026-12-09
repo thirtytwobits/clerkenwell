@@ -29,6 +29,9 @@
 //! adapter of the storage port runs.
 
 mod change_log;
+mod copy;
+mod digest;
+pub use digest::StoreDigest;
 #[cfg(any(test, feature = "conformance"))]
 pub mod conformance;
 pub use change_log::{StoreChange, StoreWatch};
@@ -578,6 +581,17 @@ pub struct JournalPosition {
 }
 
 impl JournalPosition {
+    /// What a kept swap that names `changes` appends to the change log: the
+    /// position each entry names, in order. A swap that names no change
+    /// appends one entry, which names no position.
+    pub fn logged(changes: &[Self]) -> impl Iterator<Item = Option<Self>> + '_ {
+        changes
+            .is_empty()
+            .then_some(None)
+            .into_iter()
+            .chain(changes.iter().cloned().map(Some))
+    }
+
     /// The position of `event`, a journalled event.
     fn of(event: &ChangeEvent) -> Self {
         Self {
@@ -597,7 +611,8 @@ pub struct LoggedChange {
     pub sequence: u64,
     pub document: CollaborationDocumentId,
     /// The journalled change the entry is of. `None` when the entry is of
-    /// the removal of `document`'s envelope.
+    /// a write that journalled no change: a swap that named none, or the
+    /// removal of `document`'s envelope.
     pub position: Option<JournalPosition>,
 }
 
@@ -607,7 +622,7 @@ pub struct LoggedChange {
 ///
 /// A port keeps the store's change log. Each kept swap and each removal
 /// appends its entries in the same step as it changes the envelope: the log
-/// holds the entries of every write the port made, and of no other.
+/// holds an entry for every write the port made, and none for any other.
 ///
 /// An adapter passes `conformance`, the suite behind the `conformance`
 /// feature: its tests implement the suite's `Harness` and invoke
@@ -638,8 +653,9 @@ pub trait CollaborationStoragePort: std::fmt::Debug + Send + Sync {
     /// Keeps `bytes` as `document`'s envelope if its stored version is still
     /// `expected` (`None`: nothing is stored), and returns their version,
     /// which the port gives to no other bytes of `document`. A kept swap
-    /// appends one entry to the change log for each of `changes`, in order.
-    /// Returns `None` and changes nothing when the stored version has moved.
+    /// appends one entry to the change log for each of `changes`, in order,
+    /// or one entry that names no position when `changes` is empty. Returns
+    /// `None` and changes nothing when the stored version has moved.
     fn compare_and_swap(
         &self,
         document: &CollaborationDocumentId,
@@ -728,6 +744,9 @@ pub struct CollaborationService {
     source: Arc<str>,
     residency: Arc<Residency>,
     journal_wake: tokio::sync::watch::Sender<()>,
+    /// What the service keeps to report the store's digest, once it has
+    /// reported one.
+    digests: Arc<std::sync::Mutex<Option<digest::KeptDigests>>>,
     presence: Arc<RwLock<proposals::Presence>>,
     traceparent: Option<String>,
     #[cfg(test)]
@@ -910,6 +929,7 @@ impl CollaborationService {
             policy,
             key,
             journal_wake: tokio::sync::watch::channel(()).0,
+            digests: Default::default(),
             presence: Default::default(),
             traceparent: None,
             residency: Arc::new(Residency::new(counters.clone())),

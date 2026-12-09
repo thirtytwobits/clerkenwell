@@ -53,8 +53,12 @@ impl Model {
         self.log.push((document.clone(), None));
     }
 
-    /// Logs `changes` of `document`, as a kept swap does.
+    /// Logs `changes` of `document`, as a kept swap does: an entry for each,
+    /// or one that names no position when there are none.
     pub(super) fn log(&mut self, document: &CollaborationDocumentId, changes: &[JournalPosition]) {
+        if changes.is_empty() {
+            self.log.push((document.clone(), None));
+        }
         self.log.extend(
             changes
                 .iter()

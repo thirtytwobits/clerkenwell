@@ -161,10 +161,13 @@ fn clerkenwell_store::CollaborationService::change(&self, at: &ChangeCursor) -> 
 fn clerkenwell_store::CollaborationService::change_log(&self, after: Option<&StoreCursor>, limit: NonZeroUsize) -> StoreResult<Vec<StoreChange>>
 fn clerkenwell_store::CollaborationService::changes(&self) -> &ChangeFeed
 fn clerkenwell_store::CollaborationService::checkpoint(&self, plan: &'static GeneratedCollaborationEntitySpec, document: &CollaborationDocumentId) -> StoreResult<CollaborationAuthoringState>
+fn clerkenwell_store::CollaborationService::copy_to(&self, target: &dyn CollaborationStoragePort, after: Option<&StoreCursor>) -> StoreResult<StoreCursor>
 fn clerkenwell_store::CollaborationService::counters(&self) -> CollaborationRuntimeCountersSnapshot
 fn clerkenwell_store::CollaborationService::create<E: From<StoreError>>(&self, plan: &'static GeneratedCollaborationEntitySpec, creation: CollaborationDocumentCreation, validate: impl Fn(&CollaborationCandidate<'_>) -> Result<(), E>) -> Result<CollaborationImportResult, E>
 fn clerkenwell_store::CollaborationService::delete(&self, actor: &Principal, document: &CollaborationDocumentId) -> StoreResult<Option<CollaborationVersion>>
 fn clerkenwell_store::CollaborationService::detail(&self, plan: &'static GeneratedCollaborationEntitySpec, document: &CollaborationDocumentId) -> StoreResult<Option<Value>>
+fn clerkenwell_store::CollaborationService::digest(&self) -> StoreResult<StoreDigest>
+fn clerkenwell_store::CollaborationService::digest_of_storage(&self) -> StoreResult<String>
 fn clerkenwell_store::CollaborationService::discard_audit_before(&self, cutoff: SystemTime) -> StoreResult<usize>
 fn clerkenwell_store::CollaborationService::edit<E: From<StoreError>>(&self, plan: &'static GeneratedCollaborationEntitySpec, edit: CollaborationDocumentEdit, validate: impl Fn(&CollaborationCandidate<'_>) -> Result<(), E>) -> Result<CollaborationImportResult, E>
 fn clerkenwell_store::CollaborationService::edit_text<E: From<StoreError>>(&self, plan: &'static GeneratedCollaborationEntitySpec, edit: CollaborationTextEdit, validate: impl Fn(&CollaborationCandidate<'_>) -> Result<(), E>) -> Result<CollaborationImportResult, E>
@@ -256,6 +259,7 @@ struct clerkenwell_store::JournalPosition
 derive clerkenwell_store::JournalPosition: Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize
 field clerkenwell_store::JournalPosition::generation: u64
 field clerkenwell_store::JournalPosition::incarnation: String
+fn clerkenwell_store::JournalPosition::logged(changes: &[Self]) -> impl Iterator<Item = Option<Self>> + '_
 struct clerkenwell_store::LoggedChange
 derive clerkenwell_store::LoggedChange: Clone, Debug, Eq, PartialEq
 field clerkenwell_store::LoggedChange::document: CollaborationDocumentId
@@ -304,6 +308,10 @@ derive clerkenwell_store::StoreChange: Clone, Debug, Deserialize, Eq, JsonSchema
 field clerkenwell_store::StoreChange::change: Option<ChangeCursor>
 field clerkenwell_store::StoreChange::cursor: StoreCursor
 field clerkenwell_store::StoreChange::document: CollaborationDocumentId
+struct clerkenwell_store::StoreDigest
+derive clerkenwell_store::StoreDigest: Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize
+field clerkenwell_store::StoreDigest::cursor: StoreCursor
+field clerkenwell_store::StoreDigest::digest: String
 struct clerkenwell_store::StoreError
 derive clerkenwell_store::StoreError: Clone, Debug
 impl std::error::Error for clerkenwell_store::StoreError

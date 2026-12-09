@@ -4,14 +4,18 @@
 //! stores derive peer blocks from.
 //!
 //! Each envelope is one JSON file under its entity's directory. A write goes
-//! through a temporary file, a sync and a rename under a per-document lock
-//! file, so a reader never sees a partial envelope and two writers never
-//! interleave. Each entity's directory names the entity it holds in its
+//! through a temporary file, a sync and a rename, so a reader never sees a
+//! partial envelope, and writes run one at a time under a lock file among the
+//! store's records. Each entity's directory names the entity it holds in its
 //! `entity` file, so two entities whose names map to one directory are
 //! refused rather than mixed. The store's records, its audit stream in
-//! `audit.ndjson`, its change log in `changes.ndjson` and quarantined evidence
-//! under `quarantine/`, are kept where the adapter is told to keep them: beside
-//! the envelopes unless another place is given.
+//! `audit.ndjson`, its change log in `changes.ndjson`, their lock files and
+//! quarantined evidence under `quarantine/`, are kept where the adapter is
+//! told to keep them: beside the envelopes unless another place is given. The
+//! root then holds the entity directories and nothing else of the store's.
+//!
+//! A store that one process must have to itself takes the hold of
+//! [`FileCollaborationStorage::held`].
 //!
 //! Each operation opens the collaboration root and the records directory as
 //! `cap-std` directories, and reaches every file under them through those
@@ -22,6 +26,7 @@
 use crate::clock::WallClock;
 use crate::durability::WriteDurability;
 use crate::hashing::sha256_hex;
+use crate::workspace_lock::WorkspaceLock;
 use anyhow::{anyhow, Context, Result as AnyhowResult};
 use cap_fs_ext::DirExt;
 use cap_std::fs::{Dir, Metadata};
@@ -44,7 +49,6 @@ const QUARANTINE_DIR: &str = "quarantine";
 const FORMAT_MARKER_FILE: &str = "envelope-format";
 const PEER_KEY_FILE: &str = "peer-key";
 const ENTITY_FILE: &str = "entity";
-const ENTITY_LOCK_FILE: &str = "entity.lock";
 
 /// How long a file must have gone unchanged before its metadata alone shows
 /// any later change: a file timestamp can lag the clock by a timer tick, or by
@@ -63,6 +67,8 @@ pub struct FileCollaborationStorage {
     durability: WriteDurability,
     /// Where evidence names and metadata stamps read the time.
     clock: WallClock,
+    /// The hold on the root, when this storage has the root to itself.
+    hold: Option<Arc<WorkspaceLock>>,
 }
 
 /// A directory the store keeps state under. Each operation opens it as a `cap-std` directory
@@ -293,7 +299,22 @@ impl FileCollaborationStorage {
             root,
             durability,
             clock,
+            hold: None,
         })
+    }
+
+    /// The same storage, with its root to itself. The root is created when it does not exist.
+    /// While this storage or a clone of it lives, a second hold on the root is refused with
+    /// `workspace_held`, whichever process asks. The hold is taken on the root directory
+    /// itself, so the root gains no file, and the operating system releases it when the
+    /// process exits, however it exits. It is an advisory lock of the machine the process
+    /// runs on: a file system that another machine also mounts may not carry it there.
+    pub fn held(mut self) -> AnyhowResult<Self> {
+        self.root
+            .create(self.durability)
+            .map_err(|error| anyhow!(error.message))?;
+        self.hold = Some(Arc::new(WorkspaceLock::acquire(&self.root.path)?));
+        Ok(self)
     }
 
     /// The same envelopes, with the store's records kept under `records`
@@ -355,6 +376,7 @@ impl FileCollaborationStorage {
 
     /// `entity`'s directory, created when absent, with `entity` named as the one it holds
     /// before anything else is written there; refused when it is a link or names another.
+    /// The caller holds the store's write lock.
     fn claim_entity(&self, entity: &str) -> StoreResult<Place> {
         let name = Self::entity_name(entity)?;
         let directory = self
@@ -362,12 +384,7 @@ impl FileCollaborationStorage {
             .create(self.durability)?
             .create_child(self.durability, &name)?;
         if directory.read_optional(ENTITY_FILE)?.is_none() {
-            directory.with_lock(ENTITY_LOCK_FILE, "the entity directory", || match directory
-                .read_optional(ENTITY_FILE)?
-            {
-                Some(_) => Ok(()),
-                None => directory.write(self.durability, ENTITY_FILE, entity.as_bytes()),
-            })?;
+            directory.write(self.durability, ENTITY_FILE, entity.as_bytes())?;
         }
         Self::verify_entity(&directory, entity)?;
         Ok(directory)
@@ -375,10 +392,6 @@ impl FileCollaborationStorage {
 
     fn envelope_name(document: &CollaborationDocumentId) -> String {
         format!("{}.json", sha256_hex(document.resource_id.as_bytes()))
-    }
-
-    fn lock_name(document: &CollaborationDocumentId) -> String {
-        format!("{}.lock", sha256_hex(document.resource_id.as_bytes()))
     }
 
     /// The entity directory and envelope file `source` names, resolved under the root:
@@ -667,10 +680,9 @@ impl CollaborationStoragePort for FileCollaborationStorage {
         bytes: &[u8],
         changes: &[JournalPosition],
     ) -> StoreResult<Option<String>> {
-        let directory = self.claim_entity(&document.entity)?;
         let name = Self::envelope_name(document);
-        let what = format!("{}/{}", document.entity, document.resource_id);
-        directory.with_lock(&Self::lock_name(document), &what, || {
+        self.writing(|log| {
+            let directory = self.claim_entity(&document.entity)?;
             let current = directory.read_optional(&name)?;
             if current.as_deref().map(sha256_hex).as_deref() != expected {
                 // What is there may be a write that returned an error after its rename landed;
@@ -679,14 +691,12 @@ impl CollaborationStoragePort for FileCollaborationStorage {
                 return Ok(None);
             }
             let version = sha256_hex(bytes);
-            self.logging(|log| {
-                log.append(
-                    document,
-                    Some(&version),
-                    changes.iter().cloned().map(Some).collect(),
-                )?;
-                directory.write(self.durability, &name, bytes)
-            })?;
+            log.append(
+                document,
+                Some(&version),
+                JournalPosition::logged(changes).collect(),
+            )?;
+            directory.write(self.durability, &name, bytes)?;
             Ok(Some(version))
         })
     }
@@ -700,22 +710,19 @@ impl CollaborationStoragePort for FileCollaborationStorage {
             return Ok(false);
         };
         let name = Self::envelope_name(document);
-        let what = format!("{}/{}", document.entity, document.resource_id);
-        directory.with_lock(&Self::lock_name(document), &what, || {
+        if directory.read_optional(&name)?.is_none() {
+            // An earlier removal may have unlinked it without syncing its directory.
+            directory.sync(self.durability, "the removal")?;
+            return Ok(false);
+        }
+        self.writing(|log| {
             let current = directory.read_optional(&name)?;
-            if current.is_none() {
-                // An earlier removal may have unlinked it without syncing its directory.
-                directory.sync(self.durability, "the removal")?;
-                return Ok(false);
-            }
             if current.as_deref().map(sha256_hex).as_deref() != Some(expected) {
                 return Ok(false);
             }
-            self.logging(|log| {
-                log.append(document, None, vec![None])?;
-                directory.remove_file_if_exists(&name)?;
-                directory.sync(self.durability, "the removal")
-            })?;
+            log.append(document, None, vec![None])?;
+            directory.remove_file_if_exists(&name)?;
+            directory.sync(self.durability, "the removal")?;
             Ok(true)
         })
     }
@@ -730,11 +737,14 @@ impl CollaborationStoragePort for FileCollaborationStorage {
         digest: [u8; 32],
         bytes: &[u8],
     ) -> StoreResult<()> {
-        let directory = self.claim_entity(&document.entity)?;
         let name = history_filename(digest);
         if sha256_hex(bytes) != name[..64] {
             return Err(StoreError::internal("Invalid history block digest."));
         }
+        let directory = match self.entity_dir(&document.entity)? {
+            Some(directory) if directory.read_optional(ENTITY_FILE)?.is_some() => directory,
+            _ => self.writing(|_| self.claim_entity(&document.entity))?,
+        };
         if let Some(existing) = directory.read_optional(&name)? {
             if existing != bytes {
                 return Err(StoreError::internal(
@@ -1417,6 +1427,58 @@ mod tests {
                 .len(),
             1
         );
+    }
+
+    /// A store whose records are kept elsewhere keeps under its root its entity directories
+    /// alone, and in each the file that names the entity, the envelopes and the journal
+    /// blocks: no lock file and no record.
+    ///
+    /// The store takes each kind of write: swaps, a removal, a journal block, an audit record
+    /// and preserved evidence.
+    #[test]
+    fn a_root_whose_records_are_kept_elsewhere_holds_envelopes_and_journal_blocks_alone() {
+        let root = tempfile::tempdir().unwrap();
+        let records = tempfile::tempdir().unwrap();
+        let storage = FileCollaborationStorage::new(root.path(), WriteDurability::System, clock())
+            .unwrap()
+            .with_records_at(records.path())
+            .unwrap();
+        let (kept, removed) = (document("kept"), document("removed"));
+        let block = b"a journal block";
+        let digest: [u8; 32] = <sha2::Sha256 as sha2::Digest>::digest(block).into();
+        let first = storage
+            .compare_and_swap(&kept, None, b"first", &[])
+            .unwrap();
+        storage
+            .compare_and_swap(&kept, first.as_deref(), b"second", &[])
+            .unwrap()
+            .expect("a swap over the version just written is kept");
+        storage.stage_history(&kept, digest, block).unwrap();
+        let version = storage
+            .compare_and_swap(&removed, None, b"removed", &[])
+            .unwrap()
+            .expect("a swap over no envelope is kept");
+        assert!(storage.compare_and_remove(&removed, &version).unwrap());
+        storage.append_audit(&record("ada", "kept", 1)).unwrap();
+        storage.preserve(&kept, "evidence", b"second").unwrap();
+
+        let listed = |dir: &Path| -> Vec<String> {
+            let mut names: Vec<String> = std::fs::read_dir(dir)
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+                .collect();
+            names.sort();
+            names
+        };
+        let entity = safe_entity_name("Note");
+        assert_eq!(listed(root.path()), std::slice::from_ref(&entity));
+        let mut expected = vec![
+            ENTITY_FILE.to_string(),
+            FileCollaborationStorage::envelope_name(&kept),
+            history_filename(digest),
+        ];
+        expected.sort();
+        assert_eq!(listed(&root.path().join(entity)), expected);
     }
 
     #[test]

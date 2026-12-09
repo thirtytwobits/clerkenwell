@@ -83,11 +83,8 @@ impl CollaborationStoragePort for MemoryStorage {
         }
         // One lock holds the envelope and the log, so the entries are kept
         // with the bytes or not at all.
-        kept.changes.extend(
-            changes
-                .iter()
-                .map(|position| (document.clone(), Some(position.clone()))),
-        );
+        kept.changes
+            .extend(JournalPosition::logged(changes).map(|position| (document.clone(), position)));
         kept.next_version += 1;
         let version = kept.next_version.to_string();
         kept.envelopes.insert(

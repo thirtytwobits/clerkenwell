@@ -159,7 +159,8 @@ pub struct ChangeCursor {
 }
 
 /// An exclusive position in one store's change log, which numbers its entries
-/// from 1. A reader that resumes from a cursor reads the entries after it.
+/// from 1. A reader that resumes from a cursor reads the entries after it:
+/// from the cursor at sequence 0, every entry.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct StoreCursor {

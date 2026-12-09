@@ -6,20 +6,37 @@
 
 - `CollaborationStoragePort` keeps the store's change log. `compare_and_swap` takes the
   `JournalPosition` of each change the write journals and, when the swap is kept, appends one entry
-  for each in the same step as it changes the envelope. `compare_and_remove` appends one entry that
-  names the document and no position. `change_log` reads the entries after a sequence. Every
-  adapter of the port implements the three.
+  for each in the same step as it changes the envelope, or one entry that names no position when
+  the write journals none. `compare_and_remove` appends one entry that names the document and no
+  position. `change_log` reads the entries after a sequence. Every adapter of the port implements
+  the three.
 - `FileCollaborationStorage` keeps the change log in `changes.ndjson`, among the store's records,
-  and writes a store's envelopes one at a time under `changes.lock`.
+  and runs a store's writes one at a time under `changes.lock`, which it keeps there too. It
+  keeps no lock file beside the envelopes. A process on an earlier release orders writers by a
+  lock file for each document, so the two do not hold each other out: run one release against a
+  root.
 
 ### Added
 
 - A store keeps a durable change log across its documents: one entry for each change event a
-  document's journal takes, numbered from 1 in the order the store accepted them, and kept for the
-  life of the store. `CollaborationService::change_log` reads the `StoreChange` entries after a
+  document's journal takes and one for each other write to an envelope, numbered from 1 in the
+  order the store accepted them and kept for the life of the store.
+  `CollaborationService::change_log` reads the `StoreChange` entries after a
   `StoreCursor`, `watch_store` returns a `StoreWatch` that replays them and then follows the log,
   and `CollaborationService::change` reads the change event at a `ChangeCursor`. The memory, file
   and SQLite adapters keep the log, and the storage conformance suite holds an adapter to it.
+- `CollaborationService::copy_to` copies a store into another storage port and keeps the copy by
+  following the change log from the `StoreCursor` the copy last reported. The copy stages the
+  journal blocks the target lacks before each envelope, a copy stopped at any write is run again
+  from the cursor it was given, and a service opened on the target under the store's name serves
+  what the store serves. Copies run between the memory, file and SQLite adapters.
+- `CollaborationService::digest` reports a `StoreDigest`: one value for the store's state and
+  the change-log position that state is at. Two stores report the same digest exactly when they
+  hold the same envelopes, so a store and its copy agree. The service keeps the digest by
+  following the change log, and `digest_of_storage` computes it from every stored envelope.
+- `FileCollaborationStorage::held` takes the storage's root for one process: while the storage or
+  a clone of it lives, a second hold on the root is refused with `workspace_held`. The hold adds
+  no file to the root, and the operating system releases it when the process exits.
 - `clerkenwell_store::conformance`, behind the `conformance` feature, is the test suite every
   adapter of `CollaborationStoragePort` passes. An adapter's tests implement its `Harness` and
   invoke `collaboration_storage_conformance!`, which runs each rule of the port's contract as a
@@ -36,7 +53,7 @@
 ### Fixed
 
 - Writers that create an entity's first envelopes at once through `FileCollaborationStorage` each
-  open the entity's lock file. On macOS, all but one failed with the lock file reported missing.
+  keep their envelope. On macOS, all but one failed with the entity's lock file reported missing.
 
 ## 0.26.0
 
