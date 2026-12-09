@@ -179,9 +179,9 @@ Writes:
   carries. A write that is refused changes nothing.
 - The store never gives a revision twice, including across a document's removal and re-creation:
   a revision carries the document's incarnation, which `create` chooses, and a tag the adapter
-  chooses so that it never repeats one. `MemoryLogStore` tags a revision with a count of the
-  document's writes, and `FileLogStore` with a hash of its files. Content restored from outside
-  the store carries the revision it had.
+  chooses so that it never repeats one. `MemoryLogStore` and `SqliteLogStore` tag a revision with
+  a count of the document's writes, and `FileLogStore` with a hash of its files. Content restored
+  from outside the store carries the revision it had.
 
 Reads:
 
@@ -200,8 +200,9 @@ Reads:
   never rebuilt from another copy.
 - A record's blob references are returned as stored. A log read never consults a blob store.
 
-`MemoryLogStore` keeps log documents in memory, and `FileLogStore` as files people can read and
-edit. Every adapter passes `clerkenwell_fs_logs::conformance`, behind the `conformance` feature.
+`MemoryLogStore` keeps log documents in memory, `FileLogStore` as files people can read and
+edit, and `SqliteLogStore`, of `clerkenwell-sqlite`, as rows of a SQLite database. Every adapter
+passes `clerkenwell_fs_logs::conformance`, behind the `conformance` feature.
 
 ## Blobs
 

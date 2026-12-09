@@ -577,6 +577,8 @@ pub struct StoredEnvelope {
 ///
 /// For a file-backed store, register
 /// [`FileCollaborationStorage`](../clerkenwell_fs_kernel/collaboration_storage/struct.FileCollaborationStorage.html).
+/// For a store held in a SQLite database, register
+/// [`SqliteCollaborationStorage`](../clerkenwell_sqlite/struct.SqliteCollaborationStorage.html).
 /// The [consumer example](https://github.com/thirtytwobits/london/blob/main/examples/micro/src/list.rs)
 /// registers the adapter and loads the workspace's peer key.
 pub trait CollaborationStoragePort: std::fmt::Debug + Send + Sync {

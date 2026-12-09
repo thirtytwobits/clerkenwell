@@ -327,7 +327,7 @@ pub struct Listed {
 impl LogImage {
     /// The next position the image leaves, refused as an invalid request when its positions do
     /// not increase along the log.
-    pub(crate) fn next_position(&self) -> KernelResult<Position> {
+    pub fn next_position(&self) -> KernelResult<Position> {
         let mut next = Position::FIRST;
         for record in &self.records {
             if record.position < next {

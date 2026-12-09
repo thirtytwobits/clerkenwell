@@ -7,7 +7,8 @@ type Policy = (
     &'static [&'static str],
 );
 
-/// Dependency policies for the filesystem crates.
+/// Dependency policies for the filesystem crates, and for the crate that adapts their ports to
+/// other storage.
 const CRATES: &[Policy] = &[
     ("clerkenwell-fs-kernel", &[], &[]),
     ("clerkenwell-fs-logs", &["clerkenwell-fs-kernel"], &[]),
@@ -21,6 +22,11 @@ const CRATES: &[Policy] = &[
             "clerkenwell-fs-upgrades",
         ],
         &["clapham"],
+    ),
+    (
+        "clerkenwell-sqlite",
+        &["clerkenwell-fs-kernel", "clerkenwell-fs-logs"],
+        &[],
     ),
 ];
 
@@ -93,7 +99,8 @@ fn workspace_crates_respect_their_dependency_boundaries() -> Result<(), Box<dyn 
     }
     for package in packages {
         let name = package["name"].as_str().unwrap_or_default();
-        if !name.starts_with("clerkenwell-fs-") && is_library(package) {
+        let governed = policies.clone().any(|(known, ..)| *known == name);
+        if !governed && is_library(package) {
             if !name.starts_with("clerkenwell-") {
                 errors.push(format!("{name} must use the clerkenwell- crate prefix"));
             }
@@ -109,9 +116,7 @@ fn workspace_crates_respect_their_dependency_boundaries() -> Result<(), Box<dyn 
                 }
             }
         }
-        if name.starts_with("clerkenwell-fs-")
-            && !policies.clone().any(|(known, ..)| *known == name)
-        {
+        if name.starts_with("clerkenwell-fs-") && !governed {
             errors.push(format!("{name} has no dependency policy in the workspace"));
         }
     }

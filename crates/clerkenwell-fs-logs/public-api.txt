@@ -93,6 +93,7 @@ derive clerkenwell_fs_logs::LogImage: Clone, Debug, Eq, PartialEq
 field clerkenwell_fs_logs::LogImage::format: u32
 field clerkenwell_fs_logs::LogImage::head: Value
 field clerkenwell_fs_logs::LogImage::id: WriteId
+fn clerkenwell_fs_logs::LogImage::next_position(&self) -> KernelResult<Position>
 field clerkenwell_fs_logs::LogImage::records: Vec<StoredRecord>
 struct clerkenwell_fs_logs::LogRecovery
 derive clerkenwell_fs_logs::LogRecovery: Clone, Debug, Default, Eq, PartialEq
