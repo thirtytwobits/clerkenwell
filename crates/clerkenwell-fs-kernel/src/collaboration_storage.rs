@@ -224,19 +224,34 @@ impl Place {
     }
 
     /// The regular file `name` here, opened to read and write and created when absent.
+    ///
+    /// The file is opened where it exists and created exclusively where it does not, so of
+    /// several openers at once one creates the file and the rest open the file that one
+    /// created. A single open that creates when absent is not used: through a directory
+    /// handle, macOS reports the file missing to an opener that races another's creation.
     fn open_state(&self, name: &str) -> StoreResult<std::fs::File> {
         self.refuse_irregular(name)?;
-        let mut options = cap_std::fs::OpenOptions::new();
-        options.create(true).truncate(false).read(true).write(true);
-        self.dir
-            .open_with(name, &options)
-            .map(cap_std::fs::File::into_std)
-            .map_err(|error| {
+        let mut existing = cap_std::fs::OpenOptions::new();
+        existing.read(true).write(true);
+        let mut created = existing.clone();
+        created.create_new(true);
+        loop {
+            let opened = match self.dir.open_with(name, &existing) {
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    match self.dir.open_with(name, &created) {
+                        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                        created => created,
+                    }
+                }
+                opened => opened,
+            };
+            return opened.map(cap_std::fs::File::into_std).map_err(|error| {
                 StoreError::internal(format!(
                     "Could not open collaboration state {}: {error}",
                     self.file(name).display()
                 ))
-            })
+            });
+        }
     }
 
     /// Runs `operation` while holding the lock file `name` here, which names `what` it guards.
@@ -1100,6 +1115,42 @@ mod tests {
                 destructive: false,
             },
         }
+    }
+
+    /// The conformance suite over the file adapter.
+    mod conformance {
+        use super::*;
+        use clerkenwell_store::conformance::Harness;
+        use std::sync::{Mutex, PoisonError};
+
+        /// Builds file ports, each under a directory of its own that the
+        /// harness holds while the test runs. Their clock is stopped at the
+        /// epoch, before any file's times, so a port vouches for no stamp.
+        #[derive(Default)]
+        struct FileHarness(Mutex<Vec<tempfile::TempDir>>);
+
+        impl Harness for FileHarness {
+            fn storage(&self) -> Box<dyn CollaborationStoragePort> {
+                let root = tempfile::tempdir().unwrap();
+                let storage = FileCollaborationStorage::new(
+                    root.path(),
+                    WriteDurability::System,
+                    clock_at(UNIX_EPOCH),
+                )
+                .unwrap();
+                self.0
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(root);
+                Box::new(storage)
+            }
+
+            fn evidence(&self, place: &str) -> Option<Vec<u8>> {
+                std::fs::read(place).ok()
+            }
+        }
+
+        clerkenwell_store::collaboration_storage_conformance!(harness = FileHarness::default());
     }
 
     #[test]

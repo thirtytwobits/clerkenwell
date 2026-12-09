@@ -3,6 +3,8 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use sha2::{Digest, Sha256};
+
 use crate::{
     CollaborationAuditQuery, CollaborationAuditRecord, CollaborationDocumentId,
     CollaborationStoragePort, StoreError, StoreResult, StoredEnvelope,
@@ -13,7 +15,9 @@ struct MemoryState {
     next_version: u64,
     blocks: BTreeMap<[u8; 32], Vec<u8>>,
     envelopes: BTreeMap<String, StoredEnvelope>,
-    evidence: Vec<Vec<u8>>,
+    /// Each piece of evidence with the place it was preserved at, oldest
+    /// first.
+    evidence: Vec<(String, Vec<u8>)>,
     audit: Vec<CollaborationAuditRecord>,
     reads: usize,
     #[cfg(test)]
@@ -79,7 +83,11 @@ impl MemoryStorage {
 
     /// The bytes of every envelope preserved as evidence, oldest first.
     pub fn evidence(&self) -> Vec<Vec<u8>> {
-        self.state().evidence.clone()
+        self.state()
+            .evidence
+            .iter()
+            .map(|(_, bytes)| bytes.clone())
+            .collect()
     }
 }
 
@@ -175,6 +183,9 @@ impl CollaborationStoragePort for MemoryStorage {
         digest: [u8; 32],
         bytes: &[u8],
     ) -> StoreResult<()> {
+        if Sha256::digest(bytes)[..] != digest {
+            return Err(StoreError::internal("Invalid history block digest."));
+        }
         self.state().blocks.insert(digest, bytes.to_vec());
         Ok(())
     }
@@ -199,13 +210,14 @@ impl CollaborationStoragePort for MemoryStorage {
     ) -> StoreResult<String> {
         let mut state = self.state();
         state.writes += 1;
-        state.evidence.push(bytes.to_vec());
-        Ok(format!(
+        let place = format!(
             "evidence/{}/{}/{}-{label}",
             document.entity,
             document.resource_id,
-            state.evidence.len()
-        ))
+            state.evidence.len() + 1
+        );
+        state.evidence.push((place.clone(), bytes.to_vec()));
+        Ok(place)
     }
 
     fn append_audit(&self, record: &CollaborationAuditRecord) -> StoreResult<()> {
@@ -234,4 +246,34 @@ impl CollaborationStoragePort for MemoryStorage {
             .retain(|record| record.timestamp_unix_ms >= unix_ms);
         Ok(kept - state.audit.len())
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::conformance::Harness;
+
+    /// Builds memory ports, and reads evidence from the one it built last.
+    #[derive(Default)]
+    struct MemoryHarness(Mutex<MemoryStorage>);
+
+    impl Harness for MemoryHarness {
+        fn storage(&self) -> Box<dyn CollaborationStoragePort> {
+            let storage = MemoryStorage::default();
+            *self.0.lock().unwrap_or_else(PoisonError::into_inner) = storage.clone();
+            Box::new(storage)
+        }
+
+        fn evidence(&self, place: &str) -> Option<Vec<u8>> {
+            let storage = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+            let state = storage.state();
+            state
+                .evidence
+                .iter()
+                .find(|(kept, _)| kept == place)
+                .map(|(_, bytes)| bytes.clone())
+        }
+    }
+
+    crate::collaboration_storage_conformance!(harness = MemoryHarness::default());
 }

@@ -37,5 +37,6 @@ rustix.workspace = true
 winx.workspace = true
 
 [dev-dependencies]
+clerkenwell-store = { path = "../clerkenwell-store", features = ["conformance"] }
 tempfile.workspace = true
 tracing-subscriber.workspace = true

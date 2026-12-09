@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `clerkenwell_store::conformance`, behind the `conformance` feature, is the test suite every
+  adapter of `CollaborationStoragePort` passes. An adapter's tests implement its `Harness` and
+  invoke `collaboration_storage_conformance!`, which runs each rule of the port's contract as a
+  test, and a property test against a reference model. `CollaborationStoragePort` documents two
+  rules the suite holds an adapter to: a version is given to no other bytes of its document, and
+  a history block whose bytes are not its digest's is refused.
+
+### Fixed
+
+- Writers that create an entity's first envelopes at once through `FileCollaborationStorage` each
+  open the entity's lock file. On macOS, all but one failed with the lock file reported missing.
+
 ## 0.26.0
 
 ### Breaking

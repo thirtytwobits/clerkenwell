@@ -309,6 +309,33 @@ struct clerkenwell_store::StoredEnvelope
 derive clerkenwell_store::StoredEnvelope: Clone, Debug, Eq, PartialEq
 field clerkenwell_store::StoredEnvelope::bytes: Vec<u8>
 field clerkenwell_store::StoredEnvelope::version: String
+#[cfg(any(test, feature = "conformance"))] macro clerkenwell_store::collaboration_storage_conformance!
+#[cfg(any(test, feature = "conformance"))] trait clerkenwell_store::conformance::Harness
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::Harness::evidence(&self, place: &str) -> Option<Vec<u8>>
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::Harness::storage(&self) -> Box<dyn CollaborationStoragePort>
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::property::the_port_agrees_with_the_reference_model(harness: &dyn Harness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::rules::a_history_block_never_staged_is_an_error(harness: &dyn Harness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::rules::a_history_block_whose_bytes_are_not_its_digests_is_refused(harness: &dyn Harness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::rules::a_port_given_nothing_keeps_nothing(harness: &dyn Harness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::rules::a_removal_takes_only_the_version_the_writer_read(harness: &dyn Harness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::rules::a_staged_history_block_is_read_by_its_digest(harness: &dyn Harness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::rules::a_stamp_is_never_given_again_for_other_bytes(harness: &dyn Harness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::rules::a_swap_keeps_bytes_only_over_the_version_the_writer_read(harness: &dyn Harness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::rules::a_version_is_never_given_to_other_bytes_of_its_document(harness: &dyn Harness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::rules::a_write_changes_only_its_document(harness: &dyn Harness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::rules::an_audit_query_answers_the_records_it_selects(harness: &dyn Harness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::rules::an_envelope_is_read_at_the_source_the_port_names_for_its_document(harness: &dyn Harness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::rules::audit_records_are_answered_as_appended_oldest_first(harness: &dyn Harness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::rules::audit_records_outlive_the_envelope_they_are_about(harness: &dyn Harness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::rules::bytes_are_kept_as_given(harness: &dyn Harness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::rules::discarding_audit_records_keeps_those_from_the_cutoff_on(harness: &dyn Harness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::rules::documents_are_kept_apart_whatever_their_resource_ids_hold(harness: &dyn Harness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::rules::evidence_preserved_twice_is_kept_twice(harness: &dyn Harness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::rules::of_swaps_racing_over_one_version_one_is_kept(harness: &dyn Harness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::rules::preserved_evidence_is_kept_apart_from_the_envelopes(harness: &dyn Harness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::rules::reads_change_nothing(harness: &dyn Harness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::rules::sources_keep_their_order_as_envelopes_come_and_go(harness: &dyn Harness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::rules::sources_names_each_stored_envelope_of_an_entity_once(harness: &dyn Harness)
 #[cfg(feature = "testing")] struct clerkenwell_store::testing::CollaborationOperation
 #[cfg(feature = "testing")] derive clerkenwell_store::testing::CollaborationOperation: Clone, Debug, Deserialize, Serialize
 #[cfg(feature = "testing")] field clerkenwell_store::testing::CollaborationOperation::actor: Principal

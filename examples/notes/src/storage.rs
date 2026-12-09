@@ -2,22 +2,25 @@
 //!
 //! An application implements `CollaborationStoragePort` over its own storage.
 //! The example keeps every envelope in memory, so a store lasts as long as
-//! the process that holds it.
+//! the process that holds it. Its tests run the conformance suite every
+//! adapter of the port passes.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use clerkenwell_store::{
     CollaborationAuditQuery, CollaborationAuditRecord, CollaborationDocumentId,
-    CollaborationStoragePort, StoreResult, StoredEnvelope,
+    CollaborationStoragePort, StoreError, StoreResult, StoredEnvelope,
 };
+use sha2::{Digest, Sha256};
 
 #[derive(Debug, Default)]
 struct Kept {
     next_version: u64,
     blocks: BTreeMap<[u8; 32], Vec<u8>>,
     envelopes: BTreeMap<String, StoredEnvelope>,
-    evidence: Vec<Vec<u8>>,
+    /// Each piece of evidence by the place it was preserved at.
+    evidence: BTreeMap<String, Vec<u8>>,
     audit: Vec<CollaborationAuditRecord>,
 }
 
@@ -105,6 +108,9 @@ impl CollaborationStoragePort for MemoryStorage {
         digest: [u8; 32],
         bytes: &[u8],
     ) -> StoreResult<()> {
+        if Sha256::digest(bytes)[..] != digest {
+            return Err(StoreError::internal("Invalid history block digest."));
+        }
         self.kept().blocks.insert(digest, bytes.to_vec());
         Ok(())
     }
@@ -114,7 +120,7 @@ impl CollaborationStoragePort for MemoryStorage {
             .blocks
             .get(&digest)
             .cloned()
-            .ok_or_else(|| clerkenwell_store::StoreError::internal("Missing history block."))
+            .ok_or_else(|| StoreError::internal("Missing history block."))
     }
 
     fn preserve(
@@ -124,13 +130,14 @@ impl CollaborationStoragePort for MemoryStorage {
         bytes: &[u8],
     ) -> StoreResult<String> {
         let mut kept = self.kept();
-        kept.evidence.push(bytes.to_vec());
-        Ok(format!(
+        let place = format!(
             "evidence/{}/{}/{}-{label}",
             document.entity,
             document.resource_id,
-            kept.evidence.len()
-        ))
+            kept.evidence.len() + 1
+        );
+        kept.evidence.insert(place.clone(), bytes.to_vec());
+        Ok(place)
     }
 
     fn append_audit(&self, record: &CollaborationAuditRecord) -> StoreResult<()> {
@@ -155,4 +162,31 @@ impl CollaborationStoragePort for MemoryStorage {
             .retain(|record| record.timestamp_unix_ms >= unix_ms);
         Ok(held - kept.audit.len())
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clerkenwell_store::conformance::Harness;
+
+    /// Builds the example's ports, and reads evidence from the one it built
+    /// last.
+    #[derive(Default)]
+    struct MemoryHarness(Mutex<MemoryStorage>);
+
+    impl Harness for MemoryHarness {
+        fn storage(&self) -> Box<dyn CollaborationStoragePort> {
+            let storage = MemoryStorage::default();
+            *self.0.lock().unwrap_or_else(PoisonError::into_inner) = storage.clone();
+            Box::new(storage)
+        }
+
+        fn evidence(&self, place: &str) -> Option<Vec<u8>> {
+            let storage = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+            let kept = storage.kept();
+            kept.evidence.get(place).cloned()
+        }
+    }
+
+    clerkenwell_store::collaboration_storage_conformance!(harness = MemoryHarness::default());
 }
