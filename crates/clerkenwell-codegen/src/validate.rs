@@ -760,6 +760,7 @@ fn check_collaboration_entity(
         }
     }
 
+    check_container_segments(&context, &fields)?;
     check_keyed_sequence_containers(&context, &fields)?;
 
     // A field whose codec stores its value whole covers every path under it.
@@ -832,6 +833,44 @@ fn check_value_schema(
     ))
 }
 
+/// The storage settings that name a container.
+const CONTAINER_SETTINGS: [&str; 6] = [
+    "container",
+    "containerTemplate",
+    "metadataContainer",
+    "metadataContainerTemplate",
+    "orderContainer",
+    "itemContainerTemplate",
+];
+
+/// A container's name is segments joined by `.`, and a replica writes an
+/// item's identity as one segment, escaped so that it holds no `.`. A
+/// placeholder therefore fills a segment: beside other text in its segment,
+/// an identity would run into that text.
+fn check_container_segments(context: &str, fields: &[CollaborationField]) -> Result<()> {
+    for field in fields {
+        for key in CONTAINER_SETTINGS {
+            let Some(template) = field.storage_setting(key) else {
+                continue;
+            };
+            for segment in template.split('.') {
+                let variable = segment
+                    .strip_prefix('{')
+                    .and_then(|rest| rest.strip_suffix('}'))
+                    .unwrap_or_default();
+                let placeholder = !variable.is_empty() && !variable.contains(['{', '}']);
+                if segment.contains(['{', '}']) && !placeholder {
+                    return refuse(format!(
+                        "{context}.fields.{}.storage.{key} must give each placeholder a segment of its own between dots, but holds the segment {segment:?}.",
+                        field.path
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 /// A container inside a keyed sequence holds one item's data, so its name
 /// carries the identity of the item of every sequence that encloses it, and a
 /// sequence's item containers carry the identity of its own items too.
@@ -847,14 +886,7 @@ fn check_keyed_sequence_containers(context: &str, fields: &[CollaborationField])
             .filter(|sequence| field.path.starts_with(&format!("{}.*.", sequence.path)))
             .map(|sequence| sequence_identity(sequence))
             .collect();
-        for key in [
-            "container",
-            "containerTemplate",
-            "metadataContainer",
-            "metadataContainerTemplate",
-            "orderContainer",
-            "itemContainerTemplate",
-        ] {
+        for key in CONTAINER_SETTINGS {
             let Some(template) = field.storage_setting(key) else {
                 continue;
             };

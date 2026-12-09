@@ -83,6 +83,12 @@ to `text` to merge edits in a text container named for the property, or to `deri
 to materialise the accepted revision. Derived fields default to `immutable`. The annotation
 also accepts `conflict` and per-actor `writers` policies.
 
+A keyed sequence keeps each item under the item's identity, the string at the sequence's
+`identityPath`. An identity is any string that is not empty, and the items of one sequence have
+different identities. A container name is segments joined by `.`, and a placeholder such as
+`{column_id}` in `column.{column_id}.card.{card_id}` is a whole segment. A replica writes an
+identity into its segment with `%25`, `%2E`, `%2F` and `%00` in place of `%`, `.`, `/` and NUL.
+
 A string-valued `authoringState.importMutation` names a declared mutation. An object such as
 `{"name":"board.importUpdate"}` generates the mutation and its parameter and result schemas.
 The input uses the same document ID and store parameters as the authoring projection. The

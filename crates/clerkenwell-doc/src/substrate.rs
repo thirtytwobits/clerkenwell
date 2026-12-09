@@ -846,19 +846,56 @@ fn resolve_metadata(
     Ok((resolved, key))
 }
 
+/// The container `template` names for the identities in `context`. A template is segments joined
+/// by `.`, and a segment written `{variable}` stands for the identity `context` holds for that
+/// variable. An identity is written escaped, so the container of one item is the container of no
+/// other item, whatever the two identities hold.
 fn resolve_template(
     path: &str,
     template: &str,
     context: &IdentityContext,
 ) -> Result<String, CollaborationReplicaError> {
-    let mut resolved = template.to_string();
-    for (name, value) in context {
-        resolved = resolved.replace(&format!("{{{name}}}"), value);
-    }
-    if resolved.contains('{') {
-        return Err(invalid_field(path, "resolved container identities"));
+    let mut resolved = String::with_capacity(template.len());
+    for (index, segment) in template.split('.').enumerate() {
+        if index > 0 {
+            resolved.push('.');
+        }
+        let variable = segment
+            .strip_prefix('{')
+            .and_then(|rest| rest.strip_suffix('}'))
+            .filter(|variable| !variable.contains(['{', '}']));
+        match variable {
+            Some(variable) => {
+                let identity = context
+                    .get(variable)
+                    .ok_or_else(|| invalid_field(path, "resolved container identities"))?;
+                push_escaped_identity(&mut resolved, identity);
+            }
+            None if segment.contains(['{', '}']) => {
+                return Err(invalid_field(
+                    path,
+                    "a container template whose placeholders each fill a segment",
+                ));
+            }
+            None => resolved.push_str(segment),
+        }
     }
     Ok(resolved)
+}
+
+/// Appends `identity` to the container name `name` as one segment. `%` and two hexadecimal
+/// digits stand for each character that is not the identity's own in a container's name: the `.`
+/// that separates segments, the `/` and the NUL that no container's name holds, and `%`.
+fn push_escaped_identity(name: &mut String, identity: &str) {
+    for character in identity.chars() {
+        match character {
+            '%' => name.push_str("%25"),
+            '.' => name.push_str("%2E"),
+            '/' => name.push_str("%2F"),
+            '\0' => name.push_str("%00"),
+            other => name.push(other),
+        }
+    }
 }
 
 /// A required field must hold a value its codec accepts. An optional field may

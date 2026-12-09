@@ -67,6 +67,43 @@ pub fn remove(document: &mut Value, pointer: &str) {
         .remove(key);
 }
 
+/// What [`with_reserved_identities`] adds to an identity: each character a
+/// container's name gives a meaning or cannot hold.
+const RESERVED: &str = ".%/\u{0}{}";
+
+/// `document`, a document of `plan`'s entity, with [`RESERVED`] added to the
+/// identity of each keyed item, or `None` when it holds no keyed item.
+pub fn with_reserved_identities(
+    plan: &GeneratedCollaborationEntitySpec,
+    document: &Value,
+) -> Option<Value> {
+    let mut renamed = document.clone();
+    let mut items = 0;
+    let sequences = plan
+        .fields
+        .iter()
+        .filter(|field| field.storage_kind == GeneratedCollaborationStorageKind::KeyedSequence);
+    for sequence in sequences {
+        let identity = pointer(sequence.identity_path.expect("a keyed sequence's identity"));
+        for sequence_pointer in pointers(document, sequence.path) {
+            let count = document
+                .pointer(&sequence_pointer)
+                .and_then(Value::as_array)
+                .map_or(0, Vec::len);
+            for index in 0..count {
+                let at = format!("{sequence_pointer}/{index}{identity}");
+                let held = document
+                    .pointer(&at)
+                    .and_then(Value::as_str)
+                    .unwrap_or_else(|| panic!("{at} is an identity"));
+                set(&mut renamed, &at, format!("{held}{RESERVED}").into());
+                items += 1;
+            }
+        }
+    }
+    (items > 0).then_some(renamed)
+}
+
 /// `wire`, a document of `plan`'s entity, as a replica materialises it at
 /// `revision`. Outside keyed items a replica holds no `derivedIdentity`
 /// member, and gives each `derivedRevision` member `revision`; inside them it
@@ -422,6 +459,58 @@ mod tests {
 
         assert_eq!(held, materialised(plan, &wire));
         assert!(held.get("archive").is_some(), "{held}");
+    }
+
+    /// The members of `value` named `column_id` or `card_id`, at every depth
+    /// and in document order, and `value` without them.
+    fn board_identities(value: &Value) -> (Vec<Value>, Value) {
+        match value {
+            Value::Array(items) => {
+                let (found, kept): (Vec<_>, Vec<_>) = items.iter().map(board_identities).unzip();
+                (found.concat(), Value::Array(kept))
+            }
+            Value::Object(members) => {
+                let mut found = Vec::new();
+                let mut kept = Map::new();
+                for (name, member) in members {
+                    if name == "column_id" || name == "card_id" {
+                        found.push(member.clone());
+                    } else {
+                        let (inner, rest) = board_identities(member);
+                        found.extend(inner);
+                        kept.insert(name.clone(), rest);
+                    }
+                }
+                (found, Value::Object(kept))
+            }
+            other => (Vec::new(), other.clone()),
+        }
+    }
+
+    /// Every column and every card of the notebook's board takes a new
+    /// identity, and the renamed board differs from the board in nothing else.
+    #[test]
+    fn reserved_identities_rename_every_keyed_item_and_change_nothing_else() {
+        let (plan, wire) = notebook("Board");
+
+        let renamed = with_reserved_identities(plan, &wire).expect("the board holds columns");
+
+        let (before, rest_before) = board_identities(&wire);
+        let (after, rest_after) = board_identities(&renamed);
+        assert!(!before.is_empty());
+        assert_eq!(after.len(), before.len());
+        for (before, after) in before.iter().zip(&after) {
+            assert_ne!(before, after);
+        }
+        assert_eq!(rest_after, rest_before);
+    }
+
+    /// A note holds no keyed item, so it has no identity to rename.
+    #[test]
+    fn a_document_without_keyed_items_has_no_reserved_identities() {
+        let (plan, wire) = notebook("Note");
+
+        assert_eq!(with_reserved_identities(plan, &wire), None);
     }
 
     #[test]

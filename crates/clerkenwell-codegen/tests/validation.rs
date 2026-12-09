@@ -1043,6 +1043,53 @@ fn a_container_inside_a_keyed_sequence_must_name_every_enclosing_identity() {
     }
 }
 
+/// A replica writes an item's identity as one segment of a container's name,
+/// so a placeholder beside other text in its segment is refused.
+#[test]
+fn a_placeholder_fills_a_segment_of_its_container_name() {
+    let fields = "/collaboration/entities/Board/fields";
+    for (field, key, template, segment) in [
+        (
+            "columns",
+            "itemContainerTemplate",
+            "column-{column_id}",
+            "column-{column_id}",
+        ),
+        (
+            "columns.*.cards",
+            "orderContainer",
+            "column.{column_id}_cards",
+            "{column_id}_cards",
+        ),
+        (
+            "columns.*.cards",
+            "itemContainerTemplate",
+            "column.{column_id}.card.{column_id}{card_id}",
+            "{column_id}{card_id}",
+        ),
+        (
+            "columns.*.cards.*.text",
+            "containerTemplate",
+            "column.{column_id}.card.{card_id}.{text",
+            "{text",
+        ),
+    ] {
+        let mut document = notebook_document();
+        set(
+            &mut document,
+            &format!("{fields}/{field}/storage/{key}"),
+            json(&format!("\"{template}\"")),
+        );
+        assert_mentions(
+            &refusal(document),
+            &[
+                &format!("fields.{field}.storage.{key}"),
+                &format!("{segment:?}"),
+            ],
+        );
+    }
+}
+
 #[test]
 fn a_definition_named_as_the_collaborative_document_types_is_refused() {
     assert_mentions(
