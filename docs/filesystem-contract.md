@@ -355,11 +355,13 @@ stored version equals the expected one.
 
 `changes.ndjson` is the store's change log. Every write to an envelope or to an `entity` file
 holds the lock file `changes.lock`, so a store's writes run one at a time. A write to an envelope
-appends one line to the log and then changes the envelope. A line names the document, the version
-the write leaves its envelope at, and
-the entries the write logs. The last line is part of the log only while its document's envelope is
-at the version the line names: a write stopped between its line and its envelope logs nothing, and
-the next write replaces the line. A read of the log takes the same lock and changes nothing.
+appends one line to the log, changes the envelope and then appends an empty line. A line names the
+document, the version the write leaves its envelope at, and the entries the write logs. A line
+that an empty line or another write's line follows is part of the log, whatever its document's
+envelope holds afterwards. A last line that nothing follows is of a write that was stopped: the
+line is part of the log when its document's envelope is at the version the line names, and the
+next write replaces a line whose envelope is not. A read of the log takes the same lock and
+changes nothing.
 
 `FileCollaborationStorage::held` takes the root for one process. The hold is an exclusive
 advisory lock on the root directory itself: the root gains no file, and the operating system

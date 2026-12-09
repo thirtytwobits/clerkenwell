@@ -697,6 +697,7 @@ impl CollaborationStoragePort for FileCollaborationStorage {
                 JournalPosition::logged(changes).collect(),
             )?;
             directory.write(self.durability, &name, bytes)?;
+            log.settle()?;
             Ok(Some(version))
         })
     }
@@ -723,6 +724,7 @@ impl CollaborationStoragePort for FileCollaborationStorage {
             log.append(document, None, vec![None])?;
             directory.remove_file_if_exists(&name)?;
             directory.sync(self.durability, "the removal")?;
+            log.settle()?;
             Ok(true)
         })
     }
