@@ -24,7 +24,12 @@
 //! serves what it holds while the port's stamp vouches that the stored bytes
 //! are unchanged, and otherwise reads them again. Recovery reads the stored
 //! bytes.
+//!
+//! `conformance`, behind the `conformance` feature, is the test suite every
+//! adapter of the storage port runs.
 
+#[cfg(any(test, feature = "conformance"))]
+pub mod conformance;
 mod envelope;
 mod history;
 pub use history::{ChangePage, DocumentWatch};
@@ -566,6 +571,10 @@ pub struct StoredEnvelope {
 /// envelope; a port keeps each document's bytes and replaces or removes them
 /// only from the version the writer read.
 ///
+/// An adapter passes `conformance`, the suite behind the `conformance`
+/// feature: its tests implement the suite's `Harness` and invoke
+/// `collaboration_storage_conformance!`.
+///
 /// For a file-backed store, register
 /// [`FileCollaborationStorage`](../clerkenwell_fs_kernel/collaboration_storage/struct.FileCollaborationStorage.html).
 /// The [consumer example](https://github.com/thirtytwobits/london/blob/main/examples/micro/src/list.rs)
@@ -587,8 +596,9 @@ pub trait CollaborationStoragePort: std::fmt::Debug + Send + Sync {
     fn stamp(&self, source: &str) -> StoreResult<Option<String>>;
 
     /// Keeps `bytes` as `document`'s envelope if its stored version is still
-    /// `expected` (`None`: nothing is stored), and returns their version.
-    /// Returns `None` and changes nothing when the stored version has moved.
+    /// `expected` (`None`: nothing is stored), and returns their version,
+    /// which the port gives to no other bytes of `document`. Returns `None`
+    /// and changes nothing when the stored version has moved.
     fn compare_and_swap(
         &self,
         document: &CollaborationDocumentId,
@@ -604,7 +614,9 @@ pub trait CollaborationStoragePort: std::fmt::Debug + Send + Sync {
         expected: &str,
     ) -> StoreResult<bool>;
 
-    /// Durably stages a content-addressed journal block before its referencing head is published.
+    /// Durably stages a journal block of `document` under `digest`, the
+    /// SHA-256 of `bytes`, before its referencing head is published. A port
+    /// refuses bytes that are not `digest`'s.
     fn stage_history(
         &self,
         document: &CollaborationDocumentId,
@@ -612,7 +624,8 @@ pub trait CollaborationStoragePort: std::fmt::Debug + Send + Sync {
         bytes: &[u8],
     ) -> StoreResult<()>;
 
-    /// Reads an immutable journal block reachable from a published head.
+    /// Reads an immutable journal block staged for `document`, reachable
+    /// from a published head. A block that was never staged is an error.
     fn history_block(
         &self,
         document: &CollaborationDocumentId,

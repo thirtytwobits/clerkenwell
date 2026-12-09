@@ -37,7 +37,7 @@ cargo run -p clerkenwell-example-notes --bin notes-server
 
 `notes-server` serves the notes through `clerkenwell-axum` and prints the WebSocket address.
 It keeps the notes in memory through `src/storage.rs`, the example's implementation of the
-storage port.
+storage port. The tests in `src/storage.rs` run the port's conformance suite.
 A client connects as the person its URL's `writer` query parameter names; the example trusts
 that name, where an application authenticates its connections.
 A client creates a note with `note.create`, subscribes to `notes.authoringState` for the

@@ -350,6 +350,9 @@ an envelope this layout generates, and resolve it to its entity directory and fi
 returns `None`, after syncing the entity directory. `compare_and_remove` removes only when the
 stored version equals the expected one.
 
+`FileCollaborationStorage` passes `clerkenwell_store::conformance`, behind the `conformance`
+feature, as every adapter of the storage port does.
+
 ## Publication marks
 
 `CollaborativeDocuments` marks a document before it commits to it. A commit made to the store by

@@ -16,12 +16,15 @@ clerkenwell-events = { path = "../clerkenwell-events" }
 clerkenwell-schema = { path = "../clerkenwell-schema" }
 hmac = "0.13.0"
 jiff.workspace = true
+rand = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.11.0"
 uuid = { version = "1", features = ["v4"] }
 
 [features]
+# The conformance suite every adapter of `CollaborationStoragePort` runs.
+conformance = ["dep:rand"]
 # The stored envelope format, for Clerkenwell's own tests.
 testing = []
 
@@ -30,3 +33,4 @@ clerkenwell-notebook = { path = "../clerkenwell-notebook" }
 clerkenwell-store = { path = ".", features = ["testing"] }
 jiff.workspace = true
 loro.workspace = true
+rand.workspace = true
