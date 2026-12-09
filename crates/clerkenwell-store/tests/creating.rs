@@ -11,12 +11,12 @@ use clerkenwell_events::{ChangeEvent, ChangeKind, Principal};
 use clerkenwell_schema::CollaborationExchangeMode;
 use clerkenwell_store::testing::MemoryStorage;
 use clerkenwell_store::{
-    CollaborationAuditEvent, CollaborationAuditQuery, CollaborationDocumentCreation,
-    CollaborationDocumentEdit, CollaborationDocumentId, CollaborationDocumentRead,
-    CollaborationService, StoreError, StoreErrorKind, StoreResult,
+    CollaborationAuditEvent, CollaborationAuditQuery, CollaborationCandidate,
+    CollaborationDocumentCreation, CollaborationDocumentEdit, CollaborationDocumentId,
+    CollaborationDocumentRead, CollaborationService, StoreError, StoreErrorKind, StoreResult,
 };
 use serde_json::{json, Value};
-use support::{accept, client, key, operator, request, writer, NOTE_PLAN, PLANS, POLICY};
+use support::{accept, bodies, client, key, operator, request, writer, NOTE_PLAN, PLANS, POLICY};
 
 fn note() -> CollaborationDocumentId {
     CollaborationDocumentId::new("Note", "note-1")
@@ -279,10 +279,26 @@ fn a_creation_under_the_operation_id_of_an_edit_is_refused_and_changes_nothing()
 }
 
 #[test]
+fn a_creation_s_validator_is_given_no_stored_document() {
+    let (service, _) = empty();
+    let seen = Mutex::new(Vec::new());
+
+    service
+        .create(
+            &NOTE_PLAN,
+            creation(&writer(), "create", "Written."),
+            bodies(&seen),
+        )
+        .expect("the creation");
+
+    assert_eq!(*seen.lock().unwrap(), [(None, "Written.".to_owned())]);
+}
+
+#[test]
 fn a_creation_the_application_refuses_stores_nothing() {
     let (service, heard) = empty();
-    let refuse = |document: &Value| -> StoreResult<()> {
-        if document["body"] == "Refused." {
+    let refuse = |candidate: &CollaborationCandidate<'_>| -> StoreResult<()> {
+        if candidate.document["body"] == "Refused." {
             Err(StoreError::invalid_request("refused"))
         } else {
             Ok(())

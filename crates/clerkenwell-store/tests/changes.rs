@@ -135,7 +135,7 @@ fn what_does_not_change_the_accepted_state_announces_nothing() {
     let refused = service.import(
         &NOTE_PLAN,
         edit_request(&service, &writer(), "edit-refused", "Refused."),
-        |_: &Value| -> StoreResult<()> { Err(StoreError::invalid_request("Refused.")) },
+        |_| -> StoreResult<()> { Err(StoreError::invalid_request("Refused.")) },
     );
     assert!(refused.is_err());
     service

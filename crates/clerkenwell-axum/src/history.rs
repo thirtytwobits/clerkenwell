@@ -243,7 +243,9 @@ async fn proposal_request<A: ProjectionHost + Send + 'static>(
         };
         let service = routed(&*host, &actor, &target, access)?;
         let doc = target.document();
-        let validate = |value: &Value| host.validate_proposal(&doc.entity, value);
+        let validate = |candidate: &clerkenwell_store::CollaborationCandidate<'_>| {
+            host.validate_proposal(&target, candidate)
+        };
         let record = match method.as_str() {
             p::LIST => {
                 return service

@@ -15,9 +15,9 @@ use clerkenwell_schema::{
     GeneratedCollaborationEntitySpec,
 };
 use clerkenwell_store::{
-    CollaborationAuthoringState, CollaborationDocumentId, CollaborationDocumentSummary,
-    CollaborationHeld, CollaborationImportRequest, CollaborationImportResult, CollaborationService,
-    CollaborationVersion, ImportFence, PeerBlock,
+    CollaborationAuthoringState, CollaborationCandidate, CollaborationDocumentId,
+    CollaborationDocumentSummary, CollaborationHeld, CollaborationImportRequest,
+    CollaborationImportResult, CollaborationService, CollaborationVersion, ImportFence, PeerBlock,
 };
 use serde_json::Value;
 
@@ -157,13 +157,13 @@ impl CollaborativeDocuments {
     fn check_with(
         &self,
         resource_id: &str,
-        check: impl Fn(&Value) -> KernelResult<()>,
-    ) -> impl Fn(&Value) -> KernelResult<()> {
+        check: impl Fn(&CollaborationCandidate<'_>) -> KernelResult<()>,
+    ) -> impl Fn(&CollaborationCandidate<'_>) -> KernelResult<()> {
         let validate = self.resource.validate;
         let resource_id = resource_id.to_string();
-        move |value| {
-            validate(&resource_id, value)?;
-            check(value)
+        move |candidate| {
+            validate(&resource_id, candidate.document)?;
+            check(candidate)
         }
     }
 
@@ -214,7 +214,7 @@ impl CollaborativeDocuments {
         &self,
         resource_id: &str,
         seed: &Value,
-        check: impl Fn(&Value) -> KernelResult<()>,
+        check: impl Fn(&CollaborationCandidate<'_>) -> KernelResult<()>,
     ) -> KernelResult<()> {
         if self.summary(resource_id)?.is_some() {
             return Ok(());
@@ -229,7 +229,7 @@ impl CollaborativeDocuments {
         &self,
         resource_id: &str,
         seed: &Value,
-        check: impl Fn(&Value) -> KernelResult<()>,
+        check: impl Fn(&CollaborationCandidate<'_>) -> KernelResult<()>,
     ) -> KernelResult<()> {
         if self.summary(resource_id)?.is_some() {
             return Ok(());
@@ -241,7 +241,7 @@ impl CollaborativeDocuments {
         &self,
         resource_id: &str,
         seed: &Value,
-        check: impl Fn(&Value) -> KernelResult<()>,
+        check: impl Fn(&CollaborationCandidate<'_>) -> KernelResult<()>,
     ) -> KernelResult<()> {
         self.service.bootstrap(
             self.resource.spec,
@@ -262,7 +262,7 @@ impl CollaborativeDocuments {
         schema_version: u32,
         update_base64: &str,
         incarnation: Option<&str>,
-        check: impl Fn(&Value) -> KernelResult<()>,
+        check: impl Fn(&CollaborationCandidate<'_>) -> KernelResult<()>,
     ) -> KernelResult<()> {
         if self.summary(resource_id)?.is_some() {
             return Ok(());
@@ -332,7 +332,7 @@ impl CollaborativeDocuments {
         resource_id: &str,
         actor: &Principal,
         update: impl Into<CollaborationImportUpdate>,
-        check: impl Fn(&Value) -> KernelResult<()>,
+        check: impl Fn(&CollaborationCandidate<'_>) -> KernelResult<()>,
     ) -> KernelResult<CollaborationImportResult> {
         let _pending = self.pending(resource_id)?;
         self.service.import_update(
@@ -614,6 +614,48 @@ mod tests {
             .import("one", &writer(), update, |_| Ok(()))
             .unwrap();
         assert_eq!(documents.require_document("one").unwrap()["body"], "edited");
+    }
+
+    #[test]
+    fn a_check_is_given_the_document_the_store_holds() {
+        let store = tempfile::tempdir().unwrap();
+        let documents = CollaborativeDocuments::new(service(store.path()), &NOTES, None);
+        let seen = std::sync::Mutex::new(Vec::new());
+        let check = |candidate: &CollaborationCandidate<'_>| {
+            let body = |note: &Value| note["body"].as_str().unwrap().to_owned();
+            seen.lock()
+                .unwrap()
+                .push((candidate.accepted.map(body), body(candidate.document)));
+            Ok(())
+        };
+        documents.bootstrap("one", &note("one"), check).unwrap();
+        let mut held = documents.writer(&writer(), "one").unwrap();
+        let mut edited = held
+            .replica
+            .materialized_document(&held.accepted.etag)
+            .unwrap();
+        edited["body"] = Value::from("edited");
+        held.replica.replace_document(&edited).unwrap();
+        let update = CollaborationImportUpdate {
+            operation_id: "edit".to_owned(),
+            collaboration_schema_version: 1,
+            expected_etag: None,
+            exchange_mode: CollaborationExchangeMode::Incremental,
+            base_frontier_base64: Some(held.accepted.accepted_frontier_base64.clone()),
+            update_base64: held.incremental_update_base64().unwrap(),
+            peer_nonces: held.peer_nonces(),
+            intent: None,
+        };
+
+        documents.import("one", &writer(), update, check).unwrap();
+
+        assert_eq!(
+            *seen.lock().unwrap(),
+            [
+                (None, "text".to_owned()),
+                (Some("text".to_owned()), "edited".to_owned()),
+            ]
+        );
     }
 
     #[test]

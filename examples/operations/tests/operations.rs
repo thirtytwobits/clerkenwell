@@ -1,7 +1,8 @@
 //! Clerkenwell's operations over the tasks, called through the composed set
 //! as every front end calls them.
 
-use std::sync::Arc;
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use clapham::{
@@ -11,9 +12,11 @@ use clapham::{
 use clerkenwell_axum::ProjectionServer;
 use clerkenwell_events::{ActorKind, Principal};
 use clerkenwell_example_operations::operations::{
-    configured, server, TasksOperations, ACTOR_KIND, AUDIENCE, ISSUER, PRIVATE_TASK,
+    configured, configured_as, server, TasksOperations, ACTOR_KIND, AUDIENCE, ISSUER, PRIVATE_TASK,
 };
 use clerkenwell_example_operations::Tasks;
+use clerkenwell_ops::{DocumentScope, Invalid, OperationsHost};
+use clerkenwell_store::CollaborationCandidate;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
 use tokio_tungstenite::tungstenite::Message;
@@ -319,6 +322,79 @@ async fn a_creation_is_refused_to_a_grant_without_the_write_scope() {
     )
     .await;
     assert_eq!(absent.code, "collaboration_document_not_found");
+}
+
+/// An application that accepts every task and keeps what its validator is
+/// given: the scope, the title the store holds and the title the candidate
+/// holds.
+#[derive(Default)]
+struct Recording(Mutex<Vec<(DocumentScope, Option<String>, String)>>);
+
+impl OperationsHost for Recording {
+    fn principal(&self, auth: &OAuthContext) -> Option<Principal> {
+        TasksOperations.principal(auth)
+    }
+
+    fn validate(
+        &self,
+        scope: &DocumentScope,
+        candidate: &CollaborationCandidate<'_>,
+    ) -> Result<(), Invalid> {
+        let title = |task: &Value| task["title"].as_str().expect("a title").to_owned();
+        self.0.lock().unwrap().push((
+            scope.clone(),
+            candidate.accepted.map(title),
+            title(candidate.document),
+        ));
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn the_application_judges_a_document_with_its_scope_and_the_document_its_store_holds() {
+    let application = Arc::new(Recording::default());
+    let set = compose(configured_as(server(), application.clone()));
+    let create = creation("task-trip", "plan", "Plan the trip");
+    let created = result(&set, "clerkenwell.document.create", create).await;
+    let mut edit = task("task-trip");
+    edit["operation_id"] = json!("rename");
+    edit["etag"] = created["etag"].clone();
+    edit["document"] = created["document"].clone();
+    edit["document"]["title"] = json!("Pack for the trip");
+    let edited = result(&set, "clerkenwell.document.edit", edit).await;
+    let mut draft = task("task-trip");
+    draft["draft"] = json!({
+        "edited": edited["document"],
+        "base_frontier_base64": edited["accepted_frontier_base64"],
+    });
+    draft["draft"]["edited"]["title"] = json!("Take the trip");
+    let proposer = grant("editor", EVERY_SCOPE);
+    let proposed = call(&set, proposer, "clerkenwell.document.propose", draft)
+        .await
+        .expect("the proposal")
+        .result
+        .expect("a result");
+    let mut accept = task("task-trip");
+    accept["proposal_id"] = proposed["id"].clone();
+    result(&set, "clerkenwell.document.accept", accept).await;
+
+    let scope = DocumentScope {
+        entity: "Task".to_owned(),
+        id: Some("task-trip".to_owned()),
+        store: BTreeMap::new(),
+    };
+    let judged = |held: Option<&str>, title: &str| {
+        (scope.clone(), held.map(str::to_owned), title.to_owned())
+    };
+    assert_eq!(
+        *application.0.lock().unwrap(),
+        [
+            judged(None, "Plan the trip"),
+            judged(Some("Plan the trip"), "Pack for the trip"),
+            judged(Some("Pack for the trip"), "Take the trip"),
+            judged(Some("Pack for the trip"), "Take the trip"),
+        ]
+    );
 }
 
 #[tokio::test]

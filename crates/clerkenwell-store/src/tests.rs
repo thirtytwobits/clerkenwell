@@ -104,7 +104,7 @@ const POLICY: CommitPolicy = CommitPolicy {
 };
 
 /// A validator that accepts every document.
-fn accept(_: &Value) -> StoreResult<()> {
+fn accept(_: &CollaborationCandidate<'_>) -> StoreResult<()> {
     Ok(())
 }
 

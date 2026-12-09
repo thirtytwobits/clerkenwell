@@ -251,7 +251,7 @@ impl CollaborationService {
         doc: &CollaborationDocumentId,
         proposer: &Principal,
         draft: ProposalDraft,
-        validate: impl Fn(&Value) -> Result<(), E>,
+        validate: impl Fn(&CollaborationCandidate<'_>) -> Result<(), E>,
     ) -> Result<Proposal, E> {
         let plan = self.proposal_plan(doc)?;
         let resident = self.proposal_resident(doc)?;
@@ -268,7 +268,11 @@ impl CollaborationService {
             ))
         })()
         .map_err(|e| replica_error(doc, e))?;
-        validate(&candidate)?;
+        let held = Self::materialized(plan, doc, &resident)?;
+        validate(&CollaborationCandidate {
+            document: &candidate,
+            accepted: Some(&held),
+        })?;
         if !changed {
             return Err(StoreError::invalid_request("The proposal contains no edit.").into());
         }
@@ -302,7 +306,7 @@ impl CollaborationService {
         doc: &CollaborationDocumentId,
         id: &str,
         accepter: &Principal,
-        validate: impl Fn(&Value) -> Result<(), E>,
+        validate: impl Fn(&CollaborationCandidate<'_>) -> Result<(), E>,
     ) -> Result<Proposal, E> {
         let plan = self.proposal_plan(doc)?;
         let resident = self.proposal_resident(doc)?;

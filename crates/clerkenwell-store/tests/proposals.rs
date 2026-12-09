@@ -6,8 +6,8 @@ use clerkenwell_store::{
     CollaborationService, ProposalDraft, ProposalPolicy, ProposalStatus, StoreError,
 };
 use serde_json::json;
-use std::sync::Barrier;
-use support::{accept, key, operator, NOTE_PLAN, PLANS, POLICY};
+use std::sync::{Barrier, Mutex};
+use support::{accept, bodies, key, operator, NOTE_PLAN, PLANS, POLICY};
 
 fn service(storage: MemoryStorage) -> CollaborationService {
     CollaborationService::new(storage, PLANS, POLICY, key(), "notes")
@@ -109,6 +109,26 @@ fn acceptance_after_restart_commits_the_branch_and_both_principals_together() {
         Some(proposed.id.as_str())
     );
     assert_eq!(event.intent, proposed.intent);
+}
+
+#[test]
+fn a_proposal_s_validator_is_given_the_document_the_store_holds() {
+    let (_, s, doc) = seeded();
+    let seen = Mutex::new(Vec::new());
+
+    let proposed = s
+        .propose(&doc, &agent(), draft(&s, &doc, "Proposed"), bodies(&seen))
+        .unwrap();
+    s.accept_proposal(&doc, &proposed.id, &operator(), bodies(&seen))
+        .unwrap();
+
+    assert_eq!(
+        *seen.lock().unwrap(),
+        [
+            (Some("Seed".to_owned()), "Proposed".to_owned()),
+            (Some("Seed".to_owned()), "Proposed".to_owned()),
+        ]
+    );
 }
 
 #[test]

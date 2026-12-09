@@ -13,12 +13,13 @@ use clerkenwell_schema::{
 use clerkenwell_store::testing::MemoryStorage;
 use clerkenwell_store::{
     CollaborationAuditQuery, CollaborationAuditRecord, CollaborationAuthoringState,
-    CollaborationDocumentId, CollaborationImportRequest, CollaborationService,
-    CollaborationStoragePort, CommitPolicy, ImportFence, PeerBlock, PeerKey, StoreResult,
-    StoredEnvelope,
+    CollaborationCandidate, CollaborationDocumentId, CollaborationImportRequest,
+    CollaborationService, CollaborationStoragePort, CommitPolicy, ImportFence, PeerBlock, PeerKey,
+    StoreResult, StoredEnvelope,
 };
 use serde_json::Value;
 use std::num::NonZeroU32;
+use std::sync::Mutex;
 use std::time::Duration;
 
 /// The key the tests' store sets derive peer blocks from.
@@ -144,8 +145,23 @@ pub static NOTE_PLAN: GeneratedCollaborationEntitySpec = GeneratedCollaborationE
     fields: NOTE_FIELDS,
 };
 /// A validator that accepts every document.
-pub fn accept(_: &Value) -> StoreResult<()> {
+pub fn accept(_: &CollaborationCandidate<'_>) -> StoreResult<()> {
     Ok(())
+}
+
+/// A validator that accepts every note and keeps in `seen`, for each
+/// candidate it is given, the body the store holds and the body the commit
+/// would leave.
+pub fn bodies(
+    seen: &Mutex<Vec<(Option<String>, String)>>,
+) -> impl Fn(&CollaborationCandidate<'_>) -> StoreResult<()> + '_ {
+    move |candidate| {
+        let body = |note: &Value| note["body"].as_str().expect("a body").to_owned();
+        seen.lock()
+            .unwrap()
+            .push((candidate.accepted.map(body), body(candidate.document)));
+        Ok(())
+    }
 }
 
 pub static PLANS: &[GeneratedCollaborationEntitySpec] = &[NOTE_PLAN];

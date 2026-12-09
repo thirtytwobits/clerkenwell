@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+### Breaking
+
+- A validator is given a `CollaborationCandidate`: the document a commit would leave and the
+  document the store holds, which a creation and a migration lack. Every `CollaborationService`
+  method that takes a validator gives it one, and so does every `CollaborativeDocuments` method
+  that takes a check.
+- `OperationsHost::validate` takes the `DocumentScope` of the document it judges, which names the
+  document and the parameters that choose its store, and the candidate.
+- `ProjectionHost::validate_proposal` takes the `ProposalTarget` of the proposal and the
+  candidate.
+
 ## 0.24.0
 
 ### Breaking

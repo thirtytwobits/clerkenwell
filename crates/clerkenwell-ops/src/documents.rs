@@ -407,6 +407,7 @@ pub(crate) fn contribute(
                     let actor = principal(&*host, &call)?;
                     let (plan, service) = store(&authoring, &input.entity, &input.store)?;
                     creatable(plan, &input.id)?;
+                    let scope = input.scope();
                     let created = service.create(
                         plan,
                         CollaborationDocumentCreation {
@@ -416,7 +417,7 @@ pub(crate) fn contribute(
                             actor,
                             intent: input.intent,
                         },
-                        |document| host.validate(plan.name, document).map_err(EditFailure::Invalid),
+                        |candidate| host.validate(&scope, candidate).map_err(EditFailure::Invalid),
                     )?;
                     Ok(Created::from(created))
                 }
@@ -435,6 +436,7 @@ pub(crate) fn contribute(
                 async move {
                     let actor = principal(&*host, &call)?;
                     let (plan, service, document) = located(&authoring, &input.entity, &input.id, &input.store)?;
+                    let scope = input.scope();
                     let edited = service.edit(
                         plan,
                         CollaborationDocumentEdit {
@@ -445,7 +447,7 @@ pub(crate) fn contribute(
                             actor,
                             intent: input.intent,
                         },
-                        |document| host.validate(plan.name, document).map_err(EditFailure::Invalid),
+                        |candidate| host.validate(&scope, candidate).map_err(EditFailure::Invalid),
                     )?;
                     Ok(Edited::from(edited))
                 }
@@ -468,6 +470,7 @@ pub(crate) fn contribute(
                 async move {
                     let actor = principal(&*host, &call)?;
                     let (plan, service, document) = located(&authoring, &input.entity, &input.id, &input.store)?;
+                    let scope = input.scope();
                     let edited = service.edit_text(
                         plan,
                         CollaborationTextEdit {
@@ -481,7 +484,7 @@ pub(crate) fn contribute(
                             actor,
                             intent: input.intent,
                         },
-                        |document| host.validate(plan.name, document).map_err(EditFailure::Invalid),
+                        |candidate| host.validate(&scope, candidate).map_err(EditFailure::Invalid),
                     )?;
                     Ok(Edited::from(edited))
                 }

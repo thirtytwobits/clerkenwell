@@ -21,8 +21,8 @@ use clerkenwell_session::{
     ProjectionSubscription,
 };
 use clerkenwell_store::{
-    CollaborationDocumentCreation, CollaborationDocumentId, CollaborationService,
-    CollaborationStores, StoreError,
+    CollaborationCandidate, CollaborationDocumentCreation, CollaborationDocumentId,
+    CollaborationService, CollaborationStores, StoreError,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
@@ -205,7 +205,11 @@ impl ProjectionHost for NotesServer {
         (target.entity == NOTE_ENTITY && target.store.is_empty()).then(|| self.service.clone())
     }
 
-    fn validate_proposal(&self, _entity: &str, candidate: &Value) -> Result<(), ProjectionRefusal> {
+    fn validate_proposal(
+        &self,
+        _target: &clerkenwell_session::proposals::ProposalTarget,
+        candidate: &CollaborationCandidate<'_>,
+    ) -> Result<(), ProjectionRefusal> {
         validate(candidate).map_err(ProjectionRefusal::from)
     }
 

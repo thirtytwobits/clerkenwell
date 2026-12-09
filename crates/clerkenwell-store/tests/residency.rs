@@ -5,8 +5,8 @@ mod support;
 
 use clerkenwell_store::testing::{self, MemoryStorage};
 use clerkenwell_store::{
-    CollaborationDocumentId, CollaborationHeld, CollaborationService, CollaborationStores,
-    StoreError, StoreResult,
+    CollaborationCandidate, CollaborationDocumentId, CollaborationHeld, CollaborationService,
+    CollaborationStores, StoreError, StoreResult,
 };
 use serde_json::{json, Value};
 use support::{accept, client, key, operator, request, writer, NOTE_PLAN, PLANS, POLICY};
@@ -35,7 +35,7 @@ fn bootstrap(service: &CollaborationService, resource_id: &str) {
 fn edit(
     service: &CollaborationService,
     body: &str,
-    validate: impl Fn(&Value) -> StoreResult<()>,
+    validate: impl Fn(&CollaborationCandidate<'_>) -> StoreResult<()>,
 ) -> StoreResult<String> {
     let state = service
         .authoring_state(&NOTE_PLAN, &note("note-1"), None)
@@ -165,7 +165,7 @@ fn a_refused_import_leaves_what_readers_are_served_unchanged() {
         .authoring_state(&NOTE_PLAN, &note("note-1"), None)
         .expect("authoring state");
 
-    let refused = edit(&service, "Refused.", |_: &Value| {
+    let refused = edit(&service, "Refused.", |_| {
         Err(StoreError::invalid_request("Refused."))
     });
 

@@ -78,7 +78,7 @@ fn clerkenwell_session::ProjectionHost::mutation_patch(&self, mutation: &str, re
 fn clerkenwell_session::ProjectionHost::proposal_store(&self, _principal: &Principal, _target: &crate::proposals::ProposalTarget, _access: crate::proposals::ProposalAccess) -> Option<clerkenwell_store::CollaborationService> { .. }
 fn clerkenwell_session::ProjectionHost::registry(&self) -> &ProjectionRegistry
 fn clerkenwell_session::ProjectionHost::snapshot(&self, projection: &str, params: &Value, held: Option<&Self::Delivery>) -> impl Future<Output = Result<NumberedSnapshot<Self::Snapshot>, Self::Failure>> + Send
-fn clerkenwell_session::ProjectionHost::validate_proposal(&self, _entity: &str, _candidate: &Value) -> Result<(), ProjectionRefusal> { .. }
+fn clerkenwell_session::ProjectionHost::validate_proposal(&self, _target: &crate::proposals::ProposalTarget, _candidate: &clerkenwell_store::CollaborationCandidate<'_>) -> Result<(), ProjectionRefusal> { .. }
 struct clerkenwell_session::ProjectionRefusal
 derive clerkenwell_session::ProjectionRefusal: Clone, Debug, PartialEq
 impl From<StoreError> for clerkenwell_session::ProjectionRefusal
@@ -278,7 +278,7 @@ fn clerkenwell_session::server::ProjectionHost::mutation_patch(&self, mutation: 
 fn clerkenwell_session::server::ProjectionHost::proposal_store(&self, _principal: &Principal, _target: &crate::proposals::ProposalTarget, _access: crate::proposals::ProposalAccess) -> Option<clerkenwell_store::CollaborationService> { .. }
 fn clerkenwell_session::server::ProjectionHost::registry(&self) -> &ProjectionRegistry
 fn clerkenwell_session::server::ProjectionHost::snapshot(&self, projection: &str, params: &Value, held: Option<&Self::Delivery>) -> impl Future<Output = Result<NumberedSnapshot<Self::Snapshot>, Self::Failure>> + Send
-fn clerkenwell_session::server::ProjectionHost::validate_proposal(&self, _entity: &str, _candidate: &Value) -> Result<(), ProjectionRefusal> { .. }
+fn clerkenwell_session::server::ProjectionHost::validate_proposal(&self, _target: &crate::proposals::ProposalTarget, _candidate: &clerkenwell_store::CollaborationCandidate<'_>) -> Result<(), ProjectionRefusal> { .. }
 struct clerkenwell_session::server::ProjectionRefusal
 derive clerkenwell_session::server::ProjectionRefusal: Clone, Debug, PartialEq
 field clerkenwell_session::server::ProjectionRefusal::code: ProjectionErrorCode

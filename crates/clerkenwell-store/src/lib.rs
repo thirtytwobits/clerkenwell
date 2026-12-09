@@ -2,9 +2,10 @@
 //!
 //! One envelope per document holds a checksummed checkpoint and a window of
 //! retained operations. A commit imports an update into the accepted replica,
-//! judges it against the plan's field policies, validates the materialised
-//! document, and replaces the envelope only if it is still the one the commit
-//! read. Corruption is reported, never read as an empty document, and recovery
+//! judges it against the plan's field policies, gives the application's
+//! validator the materialised document and the document it would replace,
+//! and replaces the envelope only if it is still the one the commit read.
+//! Corruption is reported, never read as an empty document, and recovery
 //! preserves evidence. The audit records every recovery request and every
 //! refused import, each with the principal that made it.
 //!
@@ -302,6 +303,17 @@ pub struct CollaborationImportRequest {
     pub peer_nonces: Vec<String>,
     /// Why the principal made the change, as its client describes it.
     pub intent: Option<String>,
+}
+
+/// What a validator judges: the document a commit would leave and the
+/// document the store holds.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CollaborationCandidate<'a> {
+    /// The document the commit would leave.
+    pub document: &'a Value,
+    /// The document as the store holds it. A creation and a migration have
+    /// none: the store holds no document the plan reads.
+    pub accepted: Option<&'a Value>,
 }
 
 /// A principal's creation of a document.
@@ -1560,7 +1572,7 @@ impl CollaborationService {
         &self,
         plan: &'static GeneratedCollaborationEntitySpec,
         request: CollaborationImportRequest,
-        validate: impl Fn(&Value) -> Result<(), E>,
+        validate: impl Fn(&CollaborationCandidate<'_>) -> Result<(), E>,
     ) -> Result<CollaborationImportResult, E> {
         self.import_recognising(plan, request, Retried::ByUpdate, validate)
     }
@@ -1576,7 +1588,7 @@ impl CollaborationService {
         document: CollaborationDocumentId,
         actor: &Principal,
         update: impl Into<CollaborationImportUpdate>,
-        validate: impl Fn(&Value) -> Result<(), E>,
+        validate: impl Fn(&CollaborationCandidate<'_>) -> Result<(), E>,
     ) -> Result<CollaborationImportResult, E> {
         let mut update = update.into();
         let Ok(schema_version) = u32::try_from(update.collaboration_schema_version) else {
@@ -1662,7 +1674,7 @@ impl CollaborationService {
         plan: &'static GeneratedCollaborationEntitySpec,
         request: CollaborationImportRequest,
         retried: Retried,
-        validate: impl Fn(&Value) -> Result<(), E>,
+        validate: impl Fn(&CollaborationCandidate<'_>) -> Result<(), E>,
     ) -> Result<CollaborationImportResult, E> {
         self.import_internal(plan, &request, retried, None, validate)
             .map_err(|failure| self.refuse(&request, failure))
@@ -1722,7 +1734,7 @@ impl CollaborationService {
         &self,
         plan: &'static GeneratedCollaborationEntitySpec,
         creation: CollaborationDocumentCreation,
-        validate: impl Fn(&Value) -> Result<(), E>,
+        validate: impl Fn(&CollaborationCandidate<'_>) -> Result<(), E>,
     ) -> Result<CollaborationImportResult, E> {
         let mut request = CollaborationImportRequest {
             document: creation.document,
@@ -1777,7 +1789,7 @@ impl CollaborationService {
         &self,
         plan: &'static GeneratedCollaborationEntitySpec,
         edit: CollaborationDocumentEdit,
-        validate: impl Fn(&Value) -> Result<(), E>,
+        validate: impl Fn(&CollaborationCandidate<'_>) -> Result<(), E>,
     ) -> Result<CollaborationImportResult, E> {
         let mut request = CollaborationImportRequest {
             document: edit.document,
@@ -1838,7 +1850,7 @@ impl CollaborationService {
         &self,
         plan: &'static GeneratedCollaborationEntitySpec,
         edit: CollaborationTextEdit,
-        validate: impl Fn(&Value) -> Result<(), E>,
+        validate: impl Fn(&CollaborationCandidate<'_>) -> Result<(), E>,
     ) -> Result<CollaborationImportResult, E> {
         let mut request = CollaborationImportRequest {
             document: edit.document,
@@ -1956,7 +1968,7 @@ impl CollaborationService {
         request: &CollaborationImportRequest,
         retried: Retried,
         accepter: Option<&Principal>,
-        validate: impl Fn(&Value) -> Result<(), E>,
+        validate: impl Fn(&CollaborationCandidate<'_>) -> Result<(), E>,
     ) -> Result<CollaborationImportResult, ImportFailure<E>> {
         if request.schema_version != plan.schema_version {
             return Err(unsupported_schema_version(
@@ -2298,7 +2310,15 @@ impl CollaborationService {
             })?;
             #[cfg(test)]
             self.faults.fail_if(CollaborationFaultPoint::Materialised)?;
-            validate(&materialized).map_err(ImportFailure::Invalid)?;
+            let held = read
+                .as_deref()
+                .map(|resident| Self::materialized(plan, &request.document, resident))
+                .transpose()?;
+            validate(&CollaborationCandidate {
+                document: &materialized,
+                accepted: held.as_deref(),
+            })
+            .map_err(ImportFailure::Invalid)?;
             #[cfg(test)]
             self.faults.fail_if(CollaborationFaultPoint::Validated)?;
             let outcome = self.commit(
@@ -2868,7 +2888,7 @@ impl CollaborationService {
         plan: &'static GeneratedCollaborationEntitySpec,
         document: &CollaborationDocumentId,
         seed: &Value,
-        validate: impl Fn(&Value) -> Result<(), E>,
+        validate: impl Fn(&CollaborationCandidate<'_>) -> Result<(), E>,
     ) -> Result<CollaborationDocumentSummary, E> {
         if let Some(current) = self.read_envelope(document)? {
             return Ok(CollaborationDocumentSummary::of(&current));
@@ -2886,7 +2906,10 @@ impl CollaborationService {
         let materialized = authoring
             .materialized_document(&etag)
             .map_err(|error| replica_error(document, error))?;
-        validate(&materialized)?;
+        validate(&CollaborationCandidate {
+            document: &materialized,
+            accepted: None,
+        })?;
         let seeded = self.seed(plan, document, None, accepted_update, &materialized)?;
         Ok(CollaborationDocumentSummary::of(&seeded))
     }
@@ -2902,7 +2925,7 @@ impl CollaborationService {
         schema_version: u32,
         update_base64: &str,
         incarnation: Option<&str>,
-        validate: impl Fn(&Value) -> Result<(), E>,
+        validate: impl Fn(&CollaborationCandidate<'_>) -> Result<(), E>,
     ) -> Result<CollaborationDocumentSummary, E> {
         if let Some(current) = self.read_envelope(document)? {
             return Ok(CollaborationDocumentSummary::of(&current));
@@ -2930,7 +2953,10 @@ impl CollaborationService {
         let materialized = authoring
             .materialized_document(&etag)
             .map_err(|error| replica_error(document, error))?;
-        validate(&materialized)?;
+        validate(&CollaborationCandidate {
+            document: &materialized,
+            accepted: None,
+        })?;
         let seeded = self.seed(
             plan,
             document,
@@ -2947,7 +2973,7 @@ impl CollaborationService {
         document: &CollaborationDocumentId,
         from_schema_version: u32,
         migrated_update_base64: &str,
-        validate: impl Fn(&Value) -> Result<(), E>,
+        validate: impl Fn(&CollaborationCandidate<'_>) -> Result<(), E>,
     ) -> Result<CollaborationDocumentSummary, E> {
         let migrated = CollaborationReplica::from_versioned_update_base64(
             plan,
@@ -2963,7 +2989,10 @@ impl CollaborationService {
         let materialized = migrated
             .materialized_document(&collaboration_etag(&accepted_update))
             .map_err(|error| replica_error(document, error))?;
-        validate(&materialized)?;
+        validate(&CollaborationCandidate {
+            document: &materialized,
+            accepted: None,
+        })?;
 
         loop {
             let read = self
