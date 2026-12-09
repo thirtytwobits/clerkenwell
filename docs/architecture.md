@@ -101,13 +101,15 @@ has an entry, and no entry names a change the store did not accept.
 following the change log from the cursor the copy last reported. For each document the log
 names, the copy stages the journal blocks the target lacks and then keeps the envelope, so the
 target holds no envelope whose journal it lacks. A copy without a cursor copies every document. A
-service opened on the target under the store's name serves what the store serves.
+service opened on the target under the store's name serves what the store serves. A copy refuses
+an envelope of the store that does not name its document.
 
 `CollaborationService::digest` reports one value for a store's state, and the position in the
 change log that state is at. The digest is a SHA-256 over each document's entity, resource id and
 the SHA-256 of its envelope, in order, so two stores report the same digest exactly when they hold
 the same envelopes, whatever adapters keep them. A service keeps the digest by following the
-change log, and `digest_of_storage` computes it from every stored envelope.
+change log, and `digest_of_storage` computes it from every stored envelope. Each refuses an
+envelope that does not name its document.
 
 A session host grants access to a document's history through `ProjectionHost::history_store`.
 The `document.watch` reply identifies the subscription and starting cursor. Each

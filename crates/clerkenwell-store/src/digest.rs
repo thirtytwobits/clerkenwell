@@ -49,7 +49,9 @@ impl CollaborationService {
     /// The digest of the store's state and the position in the change log
     /// that state is at. The service keeps the digest of each envelope and
     /// reads again only the documents the change log names since it last
-    /// reported: its first report reads every envelope.
+    /// reported: its first report reads every envelope. An envelope that
+    /// does not name its document is refused, as
+    /// [`Self::digest_of_storage`] refuses it.
     pub fn digest(&self) -> StoreResult<StoreDigest> {
         let mut kept = self
             .digests
@@ -82,10 +84,13 @@ impl CollaborationService {
                     continue;
                 }
                 let key = (document.entity.clone(), document.resource_id.clone());
-                match self.storage.read(&self.storage.source(document))? {
-                    Some(stored) => kept
-                        .envelopes
-                        .insert(key, Sha256::digest(&stored.bytes).into()),
+                let source = self.storage.source(document);
+                match self.storage.read(&source)? {
+                    Some(stored) => {
+                        copy::named(self.storage.as_ref(), &source, &stored.bytes)?;
+                        kept.envelopes
+                            .insert(key, Sha256::digest(&stored.bytes).into())
+                    }
                     None => kept.envelopes.remove(&key),
                 };
             }
@@ -98,7 +103,8 @@ impl CollaborationService {
     }
 
     /// The digest of the store's state, computed from every envelope its
-    /// storage holds and from nothing the service keeps.
+    /// storage holds and from nothing the service keeps. An envelope that
+    /// does not name its document is refused.
     ///
     /// The digest is the SHA-256, in lowercase hex, of a list of the store's
     /// documents in order of entity and then resource id, as bytes. A

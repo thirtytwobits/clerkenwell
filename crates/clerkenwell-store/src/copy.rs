@@ -15,6 +15,25 @@ fn moved(document: &CollaborationDocumentId) -> StoreError {
     ))
 }
 
+/// What the envelope `storage` keeps at `source` says of itself: the document
+/// it is of, which `storage` keeps at `source`, and the head of the
+/// document's journal when the envelope holds one. Bytes that name no
+/// document, or a document `storage` keeps elsewhere, are refused.
+fn identified(
+    storage: &dyn CollaborationStoragePort,
+    source: &str,
+    bytes: &[u8],
+) -> StoreResult<(CollaborationDocumentId, Option<history::HistoryNode>)> {
+    history::identify(bytes)
+        .filter(|(document, _)| storage.source(document) == source)
+        .ok_or_else(|| {
+            StoreError::internal(format!(
+                "Collaboration state at {source} does not name the document it is kept as."
+            ))
+            .with_data(serde_json::json!({"code": "collaboration_state_corrupt"}))
+        })
+}
+
 /// The document the envelope `storage` keeps at `source` is of: the document
 /// the envelope names, which `storage` keeps at `source`.
 pub(super) fn named(
@@ -22,15 +41,7 @@ pub(super) fn named(
     source: &str,
     bytes: &[u8],
 ) -> StoreResult<CollaborationDocumentId> {
-    history::identify(bytes)
-        .map(|(document, _)| document)
-        .filter(|document| storage.source(document) == source)
-        .ok_or_else(|| {
-            StoreError::internal(format!(
-                "Collaboration state at {source} does not name the document it is kept as."
-            ))
-            .with_data(serde_json::json!({"code": "collaboration_state_corrupt"}))
-        })
+    identified(storage, source, bytes).map(|(document, _)| document)
 }
 
 impl CollaborationService {
@@ -45,7 +56,9 @@ impl CollaborationService {
     ///
     /// For each document, the copy stages the journal blocks `target` lacks,
     /// oldest first, and then keeps the envelope, so `target` at no point
-    /// holds an envelope whose journal it lacks. A copy that fails is run
+    /// holds an envelope whose journal it lacks. An envelope of this store
+    /// that does not name its document is refused, and `target` keeps what it
+    /// held for that document. A copy that fails is run
     /// again from the cursor it was given. Each envelope the copy keeps logs,
     /// in `target`'s change log, the journal events the envelope adds to
     /// `target`. A service opened on `target` under this store's name serves
@@ -109,7 +122,8 @@ impl CollaborationService {
         target: &dyn CollaborationStoragePort,
         document: &CollaborationDocumentId,
     ) -> StoreResult<()> {
-        let kept = self.storage.read(&self.storage.source(document))?;
+        let source = self.storage.source(document);
+        let kept = self.storage.read(&source)?;
         let copied = target.read(&target.source(document))?;
         let version = copied.as_ref().map(|copied| copied.version.as_str());
         let Some(kept) = kept else {
@@ -120,6 +134,7 @@ impl CollaborationService {
                 _ => Ok(()),
             };
         };
+        let (_, head) = identified(self.storage.as_ref(), &source, &kept.bytes)?;
         if copied.as_ref().map(|copied| &copied.bytes) == Some(&kept.bytes) {
             return Ok(());
         }
@@ -127,11 +142,11 @@ impl CollaborationService {
             .as_ref()
             .and_then(|copied| history::identify(&copied.bytes))
             .and_then(|(_, head)| head);
-        let since = match history::identify(&kept.bytes) {
-            Some((named, Some(head))) if named == *document => {
+        let since = match head {
+            Some(head) => {
                 self.journal_since(document, &head, known.as_ref().map(|known| &known.event))?
             }
-            _ => history::JournalSince::default(),
+            None => history::JournalSince::default(),
         };
         for (digest, block) in &since.blocks {
             target.stage_history(document, *digest, block)?;

@@ -215,17 +215,31 @@ fn an_envelope_changed_outside_the_service_changes_the_digest_computed_from_stor
     assert_ne!(restarted.digest_of_storage().expect("a digest"), digest);
 }
 
-/// The digest computed from storage reports an envelope that does not name
-/// its document, and gives no digest of the rest.
+/// A digest reports an envelope that does not name its document, and gives
+/// no digest of the rest: the digest computed from storage, the digest a
+/// service keeps by following the change log, and the first digest of a
+/// service built later.
+///
+/// The service reports its digest before the envelope is damaged, so its
+/// next report reads the damaged envelope because the change log names it.
 #[test]
 fn an_envelope_that_names_no_document_is_reported() {
     let storage = MemoryStorage::default();
     let service = open(&storage);
     create(&service, "a");
     create(&service, "b");
+    service.digest().expect("a digest");
 
     rewrite(&storage, "a", |_| b"damaged".to_vec());
 
-    assert!(service.digest_of_storage().is_err());
-    assert!(open(&storage).digest().is_err());
+    let refusals = [
+        service.digest_of_storage().map(|_| ()),
+        service.digest().map(|_| ()),
+        open(&storage).digest().map(|_| ()),
+    ];
+    for refused in refusals {
+        let refusal = refused.expect_err("a damaged envelope is reported");
+        let code = refusal.data.as_ref().and_then(|data| data["code"].as_str());
+        assert_eq!(code, Some("collaboration_state_corrupt"), "{refusal:?}");
+    }
 }

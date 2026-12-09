@@ -197,6 +197,34 @@ fn a_copy_without_a_cursor_removes_what_the_store_does_not_hold() {
     assert_same(&origin, &copy, "the copy");
 }
 
+/// A copy reports an envelope of the store that does not name its document,
+/// and the target keeps what it held for that document: a copy that follows
+/// the log from a cursor, and a copy made without one.
+///
+/// The store holds two notes and the target a copy of both. The envelope of
+/// one note is then replaced with bytes that are no envelope, which the
+/// change log names.
+#[test]
+fn a_copy_reports_an_envelope_that_does_not_name_its_document() {
+    let (origin, copy) = (MemoryStorage::default(), MemoryStorage::default());
+    let service = open(&origin);
+    create(&service, "a");
+    create(&service, "b");
+    let copied = service.copy_to(&copy, None).expect("a copy");
+    let held = envelopes(&copy);
+
+    rewrite(&origin, "a", |_| b"damaged".to_vec());
+
+    for after in [Some(&copied), None] {
+        let refusal = service
+            .copy_to(&copy, after)
+            .expect_err("a damaged envelope is reported");
+        let code = refusal.data.as_ref().and_then(|data| data["code"].as_str());
+        assert_eq!(code, Some("collaboration_state_corrupt"), "{refusal:?}");
+        assert_eq!(envelopes(&copy), held, "a copy after {after:?}");
+    }
+}
+
 /// A copy is kept only from a position in the store's own change log: the
 /// cursor of another store is refused, and so is a cursor past the log's
 /// last entry. A refused copy writes nothing to the target.
