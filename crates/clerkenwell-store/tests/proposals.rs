@@ -2,12 +2,13 @@ mod support;
 
 use clerkenwell_events::{ActorKind, Principal};
 use clerkenwell_store::{
-    testing::MemoryStorage, CollaborationDocumentEdit, CollaborationDocumentId,
-    CollaborationService, ProposalDraft, ProposalPolicy, ProposalStatus, StoreError,
+    testing::MemoryStorage, CollaborationCandidate, CollaborationDocumentEdit,
+    CollaborationDocumentId, CollaborationService, ProposalDraft, ProposalPolicy, ProposalStatus,
+    StoreError, StoreResult,
 };
 use serde_json::json;
-use std::sync::Barrier;
-use support::{accept, key, operator, NOTE_PLAN, PLANS, POLICY};
+use std::sync::{Barrier, Mutex};
+use support::{accept, bodies, key, operator, NOTE_PLAN, PLANS, POLICY};
 
 fn service(storage: MemoryStorage) -> CollaborationService {
     CollaborationService::new(storage, PLANS, POLICY, key(), "notes")
@@ -109,6 +110,80 @@ fn acceptance_after_restart_commits_the_branch_and_both_principals_together() {
         Some(proposed.id.as_str())
     );
     assert_eq!(event.intent, proposed.intent);
+}
+
+#[test]
+fn a_proposal_s_validator_is_given_the_document_the_store_holds() {
+    let (_, s, doc) = seeded();
+    let seen = Mutex::new(Vec::new());
+
+    let proposed = s
+        .propose(&doc, &agent(), draft(&s, &doc, "Proposed"), bodies(&seen))
+        .unwrap();
+    s.accept_proposal(&doc, &proposed.id, &operator(), bodies(&seen))
+        .unwrap();
+
+    assert_eq!(
+        *seen.lock().unwrap(),
+        [
+            (Some("Seed".to_owned()), "Proposed".to_owned()),
+            (Some("Seed".to_owned()), "Proposed".to_owned()),
+        ]
+    );
+}
+
+/// Refuses a note whose body drops any of the body the store holds.
+fn keeps_the_stored_body(candidate: &CollaborationCandidate<'_>) -> StoreResult<()> {
+    let body = |note: &serde_json::Value| note["body"].as_str().expect("a body").to_owned();
+    match candidate.accepted.map(body) {
+        Some(held) if !body(candidate.document).contains(&held) => Err(
+            StoreError::invalid_request("The body drops what the store holds."),
+        ),
+        _ => Ok(()),
+    }
+}
+
+#[test]
+fn a_proposal_drafted_from_an_earlier_frontier_is_judged_merged_with_what_was_accepted_since() {
+    let (_, s, doc) = seeded();
+    let read = s.read_document(&NOTE_PLAN, &doc).unwrap().unwrap();
+    let earlier = draft(&s, &doc, "Seed plus a branch");
+    let mut concurrent = read.document;
+    concurrent["body"] = json!("Prefix Seed");
+    s.edit(
+        &NOTE_PLAN,
+        CollaborationDocumentEdit {
+            document: doc.clone(),
+            actor: operator(),
+            edited: concurrent,
+            operation_id: "prefix".into(),
+            etag: read.summary.etag,
+            intent: None,
+        },
+        accept,
+    )
+    .unwrap();
+    let seen = Mutex::new(Vec::new());
+
+    s.propose(&doc, &agent(), earlier.clone(), bodies(&seen))
+        .unwrap();
+    let proposed = s
+        .propose(&doc, &agent(), earlier, keeps_the_stored_body)
+        .unwrap();
+    s.accept_proposal(&doc, &proposed.id, &operator(), keeps_the_stored_body)
+        .unwrap();
+
+    assert_eq!(
+        *seen.lock().unwrap(),
+        [(
+            Some("Prefix Seed".to_owned()),
+            "Prefix Seed plus a branch".to_owned()
+        )]
+    );
+    assert_eq!(
+        s.read_document(&NOTE_PLAN, &doc).unwrap().unwrap().document["body"],
+        "Prefix Seed plus a branch"
+    );
 }
 
 #[test]

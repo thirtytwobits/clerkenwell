@@ -6,11 +6,11 @@
 use clapham::{Bounds, Cancellation, OAuthContext, RecordSink};
 use clerkenwell_events::{ActorKind, Principal};
 use clerkenwell_fs_ops::{Lease, MemoryLock};
-use clerkenwell_ops::{Invalid, OperationsHost};
+use clerkenwell_ops::{DocumentScope, Invalid, OperationsHost};
 use clerkenwell_session::AuthoringStates;
-use clerkenwell_store::{CollaborationStores, CommitPolicy, PeerKey};
+use clerkenwell_store::{CollaborationCandidate, CollaborationStores, CommitPolicy, PeerKey};
 use ops_example::operator;
-use serde_json::{json, Value};
+use serde_json::json;
 use std::num::NonZeroU32;
 use std::sync::Arc;
 use std::time::Duration;
@@ -23,7 +23,11 @@ impl OperationsHost for Host {
         Some(Principal::new(auth.subject(), ActorKind::Human))
     }
 
-    fn validate(&self, _entity: &str, _document: &Value) -> Result<(), Invalid> {
+    fn validate(
+        &self,
+        _scope: &DocumentScope,
+        _candidate: &CollaborationCandidate<'_>,
+    ) -> Result<(), Invalid> {
         Ok(())
     }
 }

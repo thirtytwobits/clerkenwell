@@ -16,12 +16,13 @@ use clerkenwell_schema::{
 use clerkenwell_store::testing::MemoryStorage;
 use clerkenwell_store::{
     CollaborationAuditEvent, CollaborationAuditQuery, CollaborationAuditRecord,
-    CollaborationDocumentEdit, CollaborationDocumentId, CollaborationDocumentRead,
-    CollaborationImportResult, CollaborationService, CollaborationStoragePort,
-    CollaborationTextEdit, StoreError, StoreErrorKind, StoreResult, StoredEnvelope,
+    CollaborationCandidate, CollaborationDocumentEdit, CollaborationDocumentId,
+    CollaborationDocumentRead, CollaborationImportResult, CollaborationService,
+    CollaborationStoragePort, CollaborationTextEdit, StoreError, StoreErrorKind, StoreResult,
+    StoredEnvelope,
 };
 use serde_json::{json, Value};
-use support::{accept, field, key, operator, writer, NOTE_PLAN, PLANS, POLICY};
+use support::{accept, bodies, field, key, operator, writer, NOTE_PLAN, PLANS, POLICY};
 
 fn note() -> CollaborationDocumentId {
     CollaborationDocumentId::new("Note", "note-1")
@@ -189,11 +190,40 @@ fn an_edit_that_changes_nothing_commits_nothing() {
 }
 
 #[test]
+fn an_edit_s_validator_is_given_the_document_the_store_holds() {
+    let (service, _) = seeded();
+    let seen = Mutex::new(Vec::new());
+
+    service
+        .edit(
+            &NOTE_PLAN,
+            body_edit(&read_note(&service), &writer(), "edit-body", "Edited."),
+            bodies(&seen),
+        )
+        .expect("the edit");
+    service
+        .edit_text(
+            &NOTE_PLAN,
+            text_edit(&read_note(&service), &writer(), "edit-text", "Replaced."),
+            bodies(&seen),
+        )
+        .expect("the text edit");
+
+    assert_eq!(
+        *seen.lock().unwrap(),
+        [
+            (Some("Seeded.".to_owned()), "Edited.".to_owned()),
+            (Some("Edited.".to_owned()), "Replaced.".to_owned()),
+        ]
+    );
+}
+
+#[test]
 fn an_edit_the_application_refuses_changes_nothing() {
     let (service, heard) = seeded();
     let read = read_note(&service);
-    let refuse = |document: &Value| -> StoreResult<()> {
-        if document["body"] == "Refused." {
+    let refuse = |candidate: &CollaborationCandidate<'_>| -> StoreResult<()> {
+        if candidate.document["body"] == "Refused." {
             Err(StoreError::invalid_request("refused"))
         } else {
             Ok(())
@@ -673,8 +703,8 @@ fn a_text_edit_overlapping_its_own_retry_is_answered_as_a_duplicate() {
 }
 
 /// Refuses a body longer than 12 characters.
-fn short(document: &Value) -> StoreResult<()> {
-    match document["body"].as_str() {
+fn short(candidate: &CollaborationCandidate<'_>) -> StoreResult<()> {
+    match candidate.document["body"].as_str() {
         Some(body) if body.chars().count() > 12 => {
             Err(StoreError::invalid_request("The body is too long."))
         }

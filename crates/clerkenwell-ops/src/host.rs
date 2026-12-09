@@ -5,7 +5,10 @@ use clerkenwell_axum::RpcFailure;
 use clerkenwell_events::Principal;
 use clerkenwell_schema::GeneratedTransportValue;
 use clerkenwell_session::ProjectionHost;
+use clerkenwell_store::CollaborationCandidate;
 use serde_json::Value;
+
+use crate::policies::DocumentScope;
 
 /// The application's identity binding and document validation.
 pub trait OperationsHost: Send + Sync + 'static {
@@ -13,9 +16,14 @@ pub trait OperationsHost: Send + Sync + 'static {
     /// call as `unauthenticated`.
     fn principal(&self, auth: &OAuthContext) -> Option<Principal>;
 
-    /// Judges `document`, an `entity` document an edit would leave, as the
-    /// application's imports judge it.
-    fn validate(&self, entity: &str, document: &Value) -> Result<(), Invalid>;
+    /// Judges `candidate`, the document an edit would leave and the document
+    /// its store holds, as the application's imports judge it. `scope` names
+    /// the document and the parameters that choose its store.
+    fn validate(
+        &self,
+        scope: &DocumentScope,
+        candidate: &CollaborationCandidate<'_>,
+    ) -> Result<(), Invalid>;
 }
 
 /// Why the application refuses a document, as `validation_failed`.

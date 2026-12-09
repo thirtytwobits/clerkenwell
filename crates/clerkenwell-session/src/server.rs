@@ -175,11 +175,13 @@ pub trait ProjectionHost: Sync {
         None
     }
 
-    /// Validate the candidate document before recording or accepting a proposal.
+    /// Judges `candidate`, the document a proposal to `target` would leave
+    /// and the document its store holds, before the proposal is recorded or
+    /// accepted.
     fn validate_proposal(
         &self,
-        _entity: &str,
-        _candidate: &Value,
+        _target: &crate::proposals::ProposalTarget,
+        _candidate: &clerkenwell_store::CollaborationCandidate<'_>,
     ) -> Result<(), ProjectionRefusal> {
         Err(ProjectionRefusal::new(
             ProjectionErrorCode::UnsupportedMutation,

@@ -29,8 +29,8 @@ use clerkenwell_session::{
 };
 use clerkenwell_store::testing::MemoryStorage;
 use clerkenwell_store::{
-    CollaborationDocumentId, CollaborationImportRequest, CollaborationService, CollaborationStores,
-    CommitPolicy, ImportFence, PeerKey, StoreResult,
+    CollaborationCandidate, CollaborationDocumentId, CollaborationImportRequest,
+    CollaborationService, CollaborationStores, CommitPolicy, ImportFence, PeerKey, StoreResult,
 };
 use serde_json::{json, Value};
 
@@ -194,7 +194,7 @@ const POLICY: CommitPolicy = CommitPolicy {
 
 const WORKSPACE: &str = "workspace";
 
-fn accept(_: &Value) -> StoreResult<()> {
+fn accept(_: &CollaborationCandidate<'_>) -> StoreResult<()> {
     Ok(())
 }
 

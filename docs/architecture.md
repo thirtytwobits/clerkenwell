@@ -97,7 +97,8 @@ policies govern its history, watch and blame operations, including requests for 
 
 A proposal belongs to a document incarnation. The store forks the supplied base frontier and
 records the edited document as incremental operations under a peer allocated to the proposer.
-Opening, rejecting or withdrawing a proposal preserves the document generation. Accepting it
+Opening, rejecting or withdrawing a proposal preserves the document generation. Opening it
+runs the application validator on the document that accepting it would then leave. Accepting it
 merges those operations with the live document, runs the field policies and application validator,
 and saves the commit and decision in one conditional write. Its journal event names the proposer
 as actor, the proposal ID as operation ID, and the reviewer in `data.accepted_by`.

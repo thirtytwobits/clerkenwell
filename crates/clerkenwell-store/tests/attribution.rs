@@ -14,8 +14,9 @@ use clerkenwell_schema::{
 };
 use clerkenwell_store::testing::MemoryStorage;
 use clerkenwell_store::{
-    CollaborationAuditEvent, CollaborationAuditQuery, CollaborationDocumentId,
-    CollaborationImportRequest, CollaborationService, StoreError, PEER_INDEX_BITS,
+    CollaborationAuditEvent, CollaborationAuditQuery, CollaborationCandidate,
+    CollaborationDocumentId, CollaborationImportRequest, CollaborationService, StoreError,
+    PEER_INDEX_BITS,
 };
 use serde_json::{json, Value};
 use support::{accept, field, key, request, writer, POLICY};
@@ -411,7 +412,7 @@ fn every_refused_import_is_audited_under_its_principal() {
         .import(
             &TASK_PLAN,
             edit(&service, &writer(), "invalid", "notes", json!("")),
-            |task: &Value| match task["notes"].as_str() {
+            |task: &CollaborationCandidate<'_>| match task.document["notes"].as_str() {
                 Some("") => Err(StoreError::invalid_request("Notes are required.")),
                 _ => Ok(()),
             },

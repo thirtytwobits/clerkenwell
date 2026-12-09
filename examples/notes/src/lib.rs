@@ -20,9 +20,9 @@ use clerkenwell_doc::{CollaborationReplica, CollaborationReplicaError};
 use clerkenwell_events::{ActorKind, Principal};
 use clerkenwell_schema::CollaborationExchangeMode;
 use clerkenwell_store::{
-    CollaborationAuditQuery, CollaborationAuditRecord, CollaborationDocumentId,
-    CollaborationImportRequest, CollaborationImportResult, CollaborationService, CommitPolicy,
-    ImportFence, PeerKey, StoreError,
+    CollaborationAuditQuery, CollaborationAuditRecord, CollaborationCandidate,
+    CollaborationDocumentId, CollaborationImportRequest, CollaborationImportResult,
+    CollaborationService, CommitPolicy, ImportFence, PeerKey, StoreError,
 };
 use model::{GeneratedCollaborationEntitySpec, NoteDocumentStatus};
 use serde_json::{json, Value};
@@ -103,7 +103,8 @@ pub fn seed() -> Value {
 
 /// The application's check on every document the store accepts: a title,
 /// and a status the definition declares.
-fn validate(note: &Value) -> std::result::Result<(), StoreError> {
+fn validate(candidate: &CollaborationCandidate<'_>) -> std::result::Result<(), StoreError> {
+    let note = candidate.document;
     if note["title"].as_str().is_none_or(str::is_empty) {
         return Err(StoreError::invalid_request("A note needs a title."));
     }

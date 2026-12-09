@@ -38,9 +38,9 @@ use clerkenwell_session::{
 };
 use clerkenwell_store::testing::MemoryStorage;
 use clerkenwell_store::{
-    CollaborationDocumentEdit, CollaborationDocumentId, CollaborationDocumentSummary,
-    CollaborationImportRequest, CollaborationService, CollaborationStoragePort,
-    CollaborationStores, CommitPolicy, ImportFence, PeerKey, StoreError,
+    CollaborationCandidate, CollaborationDocumentEdit, CollaborationDocumentId,
+    CollaborationDocumentSummary, CollaborationImportRequest, CollaborationService,
+    CollaborationStoragePort, CollaborationStores, CommitPolicy, ImportFence, PeerKey, StoreError,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
@@ -107,7 +107,8 @@ pub fn peer_key() -> PeerKey {
 
 /// Refuses a task without a title or with a status the definition does not
 /// declare.
-pub fn validate(task: &Value) -> Result<(), StoreError> {
+pub fn validate(candidate: &CollaborationCandidate<'_>) -> Result<(), StoreError> {
+    let task = candidate.document;
     if task["title"].as_str().is_none_or(str::is_empty) {
         return Err(StoreError::invalid_request("A task needs a title."));
     }
@@ -393,7 +394,11 @@ impl ProjectionHost for Tasks {
             .then(|| self.service.clone())
     }
 
-    fn validate_proposal(&self, _entity: &str, candidate: &Value) -> Result<(), ProjectionRefusal> {
+    fn validate_proposal(
+        &self,
+        _target: &clerkenwell_session::proposals::ProposalTarget,
+        candidate: &CollaborationCandidate<'_>,
+    ) -> Result<(), ProjectionRefusal> {
         validate(candidate).map_err(|e| {
             ProjectionRefusal::new(ProjectionErrorCode::ValidationFailed, e.message, e.data)
         })

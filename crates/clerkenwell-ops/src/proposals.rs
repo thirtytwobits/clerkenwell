@@ -126,8 +126,10 @@ pub(crate) fn contribute(
         .refusal(VALIDATION_FAILED.0, VALIDATION_FAILED.1)
         .idempotent(false),
         |req, service, doc, actor, host| {
-            service.propose(&doc, &actor, req.draft, |v| {
-                host.validate(&doc.entity, v).map_err(EditFailure::Invalid)
+            let scope = req.scope();
+            service.propose(&doc, &actor, req.draft, |candidate| {
+                host.validate(&scope, candidate)
+                    .map_err(EditFailure::Invalid)
             })
         },
     );
@@ -141,8 +143,10 @@ pub(crate) fn contribute(
         )
         .refusal(VALIDATION_FAILED.0, VALIDATION_FAILED.1),
         |req, service, doc, actor, host| {
-            service.accept_proposal(&doc, &req.proposal_id, &actor, |v| {
-                host.validate(&doc.entity, v).map_err(EditFailure::Invalid)
+            let scope = req.scope();
+            service.accept_proposal(&doc, &req.proposal_id, &actor, |candidate| {
+                host.validate(&scope, candidate)
+                    .map_err(EditFailure::Invalid)
             })
         },
     );

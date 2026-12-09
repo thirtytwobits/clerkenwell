@@ -12,7 +12,7 @@ use clapham::{Configuration, Exposure, OAuthContext};
 use clerkenwell_axum::ProjectionServer;
 use clerkenwell_events::{ActorKind, Principal};
 use clerkenwell_ops::{document_policies, DocumentScope, Forbidden, Invalid, OperationsHost};
-use serde_json::Value;
+use clerkenwell_store::CollaborationCandidate;
 
 use crate::{validate, Tasks, COMMAND_LIMIT, PUBLICATION_WINDOW};
 
@@ -49,8 +49,12 @@ impl OperationsHost for TasksOperations {
         Some(Principal::new(auth.subject(), kind))
     }
 
-    fn validate(&self, _entity: &str, document: &Value) -> Result<(), Invalid> {
-        validate(document).map_err(|error| Invalid::new(error.message))
+    fn validate(
+        &self,
+        _scope: &DocumentScope,
+        candidate: &CollaborationCandidate<'_>,
+    ) -> Result<(), Invalid> {
+        validate(candidate).map_err(|error| Invalid::new(error.message))
     }
 }
 
@@ -77,7 +81,15 @@ pub fn server() -> Arc<ProjectionServer<Tasks>> {
 /// The configuration that exposes every operation Clerkenwell contributes
 /// over `server`, with the document policies registered.
 pub fn configured(server: Arc<ProjectionServer<Tasks>>) -> Configuration {
-    let contributions = clerkenwell_ops::contribute(server, Arc::new(TasksOperations))
+    configured_as(server, Arc::new(TasksOperations))
+}
+
+/// The configuration [`configured`] makes, with `host` as the application.
+pub fn configured_as(
+    server: Arc<ProjectionServer<Tasks>>,
+    host: Arc<dyn OperationsHost>,
+) -> Configuration {
+    let contributions = clerkenwell_ops::contribute(server, host)
         .expect("every entry of the tasks definition is an operation");
     let mut configuration = Configuration::new(ISSUER, AUDIENCE);
     for contribution in contributions {
