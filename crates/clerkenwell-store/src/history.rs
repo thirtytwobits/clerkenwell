@@ -41,6 +41,30 @@ fn encoding(error: serde_json::Error) -> StoreError {
     StoreError::internal(error.to_string())
 }
 
+/// What stored bytes say of themselves, as an envelope or as a tombstone: the
+/// document they are of, and the head of its journal when they hold one.
+/// `None` when the bytes are neither.
+pub(super) fn identify(bytes: &[u8]) -> Option<(CollaborationDocumentId, Option<HistoryNode>)> {
+    if let Ok(tombstone) = serde_json::from_slice::<Tombstone>(bytes) {
+        let data = &tombstone.deleted_history.event.data;
+        let document = CollaborationDocumentId::new(&data.entity, &data.resource_id);
+        return Some((document, Some(tombstone.deleted_history)));
+    }
+    let envelope = decode_envelope(bytes).ok()?;
+    let document = CollaborationDocumentId::new(&envelope.entity, &envelope.resource_id);
+    Some((document, envelope.history))
+}
+
+/// The part of a journal one store holds and another lacks.
+#[derive(Default)]
+pub(super) struct JournalSince {
+    /// Each block the other store lacks, under its digest, oldest first.
+    pub blocks: Vec<([u8; 32], Vec<u8>)>,
+    /// The position of each event the other store's journal lacks, oldest
+    /// first.
+    pub events: Vec<JournalPosition>,
+}
+
 /// One bounded page through a fixed upper cursor.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct ChangePage {
@@ -221,6 +245,17 @@ impl CollaborationService {
         digest: [u8; 32],
         sequence: u64,
     ) -> StoreResult<HistoryNode> {
+        Ok(self.read_block(doc, digest, sequence)?.1)
+    }
+
+    /// The block `digest` names, checked against that name, and the node it
+    /// holds, which is at `sequence` of `doc`'s journal.
+    fn read_block(
+        &self,
+        doc: &CollaborationDocumentId,
+        digest: [u8; 32],
+        sequence: u64,
+    ) -> StoreResult<(Vec<u8>, HistoryNode)> {
         let bytes = self.storage.history_block(doc, digest)?;
         if Sha256::digest(&bytes)[..] != digest {
             return Err(corrupt_state(doc, "history checksum mismatch"));
@@ -231,7 +266,40 @@ impl CollaborationService {
         if linked.event.data.sequence != sequence {
             return Err(corrupt_state(doc, "discontinuous history sequence"));
         }
-        Ok(linked)
+        Ok((bytes, linked))
+    }
+
+    /// What `doc`'s journal under `head` holds that a store whose journal of
+    /// `doc` ends at the event `known` lacks: every event after `known`, and
+    /// the block of `known` and of each event after it but the head's, which
+    /// an envelope holds. With no `known`, or one this journal does not
+    /// hold, that is the whole journal.
+    pub(super) fn journal_since(
+        &self,
+        doc: &CollaborationDocumentId,
+        head: &HistoryNode,
+        known: Option<&ChangeEvent>,
+    ) -> StoreResult<JournalSince> {
+        let mut since = JournalSince::default();
+        if known == Some(&head.event) {
+            return Ok(since);
+        }
+        self.validate_node(doc, head)?;
+        since.events.push(JournalPosition::of(&head.event));
+        let (mut link, mut sequence) = (head.previous, head.event.data.sequence);
+        while let Some(digest) = link {
+            sequence -= 1;
+            let (bytes, node) = self.read_block(doc, digest, sequence)?;
+            since.blocks.push((digest, bytes));
+            if known == Some(&node.event) {
+                break;
+            }
+            since.events.push(JournalPosition::of(&node.event));
+            link = node.previous;
+        }
+        since.blocks.reverse();
+        since.events.reverse();
+        Ok(since)
     }
 
     /// The content address at an earlier sequence of this fixed head.

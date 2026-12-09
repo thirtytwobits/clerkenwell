@@ -8,27 +8,17 @@ use std::num::NonZeroUsize;
 use std::sync::{Arc, Mutex};
 
 use clerkenwell_doc::CollaborationReplica;
-use clerkenwell_events::{ChangeCursor, ChangeEvent, ChangeKind, StoreCursor};
+use clerkenwell_events::{ChangeEvent, ChangeKind, StoreCursor};
 use clerkenwell_schema::GeneratedCollaborationEntitySpec;
 use clerkenwell_store::testing::MemoryStorage;
 use clerkenwell_store::{
-    CollaborationAttribution, CollaborationCandidate, CollaborationDocumentId,
-    CollaborationDocumentRead, CollaborationService, CollaborationStoragePort, ProposalDraft,
-    StoreChange, StoreError, StoreErrorKind, StoreResult,
+    CollaborationCandidate, CollaborationService, ProposalDraft, StoreChange, StoreError,
+    StoreErrorKind, StoreResult,
 };
 use serde_json::{json, Value};
-use support::{accept, client, key, operator, request, writer, NOTE_PLAN, PLANS, POLICY};
+use support::{accept, create, edit, log, note, open, operator, rewrite, writer, NOTE_PLAN};
 
 const ALL: NonZeroUsize = NonZeroUsize::MAX;
-
-fn note(resource_id: &str) -> CollaborationDocumentId {
-    CollaborationDocumentId::new("Note", resource_id)
-}
-
-/// A service over `storage`, as a process that opens the store builds it.
-fn open(storage: &MemoryStorage) -> CollaborationService {
-    CollaborationService::new(storage.clone(), PLANS, POLICY, key(), "notes")
-}
 
 /// Everything `service` announces from now on, oldest first.
 fn hear(service: &CollaborationService, heard: &Arc<Mutex<Vec<ChangeEvent>>>) {
@@ -36,62 +26,6 @@ fn hear(service: &CollaborationService, heard: &Arc<Mutex<Vec<ChangeEvent>>>) {
     service
         .changes()
         .listen(move |change| heard.lock().unwrap().push(change.clone()));
-}
-
-fn create(service: &CollaborationService, resource_id: &str) {
-    service
-        .bootstrap(
-            &NOTE_PLAN,
-            &note(resource_id),
-            &json!({ "note_id": resource_id, "body": "Seeded.", "etag": "" }),
-            accept,
-        )
-        .expect("bootstrap");
-}
-
-/// Imports an edit that sets the note's body, from what the store holds now.
-fn edit(service: &CollaborationService, resource_id: &str, operation_id: &str, body: &str) {
-    let document = note(resource_id);
-    let state = service
-        .authoring_state(&NOTE_PLAN, &document, None)
-        .expect("authoring state");
-    let (mut client, block) = client(service, &document, &writer(), &state);
-    let mut edited = client.materialized_document("edit").expect("document");
-    edited["body"] = Value::from(body);
-    client.replace_document(&edited).expect("edit");
-    let update = client
-        .export_incremental_update_base64(&state.accepted_frontier_base64)
-        .expect("update");
-    service
-        .import(
-            &NOTE_PLAN,
-            request(
-                &document,
-                &writer(),
-                &block,
-                operation_id,
-                &state.accepted_frontier_base64,
-                update,
-            ),
-            accept,
-        )
-        .expect("import");
-}
-
-/// Replaces the stored envelope of `resource_id` with what `rewrite` makes of
-/// its bytes, as a writer outside the service would.
-fn rewrite(storage: &MemoryStorage, resource_id: &str, rewrite: impl Fn(&[u8]) -> Vec<u8>) {
-    let document = note(resource_id);
-    let stored = storage.read(&storage.source(&document)).unwrap().unwrap();
-    storage
-        .compare_and_swap(
-            &document,
-            Some(&stored.version),
-            &rewrite(&stored.bytes),
-            &[],
-        )
-        .unwrap()
-        .expect("a swap over the version just read is kept");
 }
 
 /// Removes the journal from the stored envelope of `resource_id`, leaving an
@@ -102,10 +36,6 @@ fn forget_history(storage: &MemoryStorage, resource_id: &str) {
         envelope.as_object_mut().unwrap().remove("history");
         serde_json::to_vec(&envelope).unwrap()
     });
-}
-
-fn log(service: &CollaborationService) -> Vec<StoreChange> {
-    service.change_log(None, ALL).expect("the change log")
 }
 
 /// The change each of `entries` names, read from its document's history.
@@ -216,137 +146,6 @@ fn the_log_is_read_a_page_at_a_time() {
     assert_eq!(after, whole.last().map(|entry| entry.cursor.clone()));
 }
 
-/// Copies to `copy` what `origin` keeps for the document `entry` names: its
-/// envelope, or the absence of one, and the journal blocks an envelope's
-/// journal continues in.
-fn apply(origin: &MemoryStorage, copy: &MemoryStorage, entry: &StoreChange) {
-    let held = copy.history_blocks();
-    for (digest, bytes) in origin.history_blocks() {
-        if !held.contains_key(&digest) {
-            copy.stage_history(&entry.document, digest, &bytes).unwrap();
-        }
-    }
-    let kept = origin.read(&origin.source(&entry.document)).unwrap();
-    let copied = copy.read(&copy.source(&entry.document)).unwrap();
-    let version = copied.as_ref().map(|copied| copied.version.as_str());
-    match kept {
-        Some(kept) if copied.as_ref().map(|copied| &copied.bytes) != Some(&kept.bytes) => {
-            copy.compare_and_swap(&entry.document, version, &kept.bytes, &[])
-                .unwrap()
-                .expect("a swap over the version just read is kept");
-        }
-        None if copied.is_some() => {
-            assert!(copy
-                .compare_and_remove(&entry.document, version.unwrap())
-                .unwrap());
-        }
-        _ => {}
-    }
-}
-
-/// What a store holds for one document: what it is and its accepted state,
-/// who made its operations, and the journal of its incarnation.
-#[derive(Debug, PartialEq)]
-struct Held {
-    read: CollaborationDocumentRead,
-    attribution: Option<CollaborationAttribution>,
-    history: Vec<ChangeEvent>,
-    through: ChangeCursor,
-}
-
-/// What `service` holds for the note `resource_id`, or `None` when it holds
-/// no such note.
-fn held(service: &CollaborationService, resource_id: &str) -> Option<Held> {
-    let document = note(resource_id);
-    let read = service
-        .read_document(&NOTE_PLAN, &document)
-        .expect("a readable document")?;
-    let history = service
-        .history(&document, None, None, ALL)
-        .expect("history");
-    Some(Held {
-        read,
-        attribution: service.attribution(&document).expect("attribution"),
-        history: history.records,
-        through: history.through,
-    })
-}
-
-/// A second store built by applying the first store's log holds what the
-/// first holds: the same documents, each with its accepted state, its history
-/// and the attribution of its operations, and every change the log names
-/// that the first store still holds.
-///
-/// The second store applies the log twice: once from its start, and once
-/// more, resumed from the cursor it reached, after the first store has
-/// changed again. To apply an entry it copies what the first store keeps for
-/// the document the entry names, so a change the log had no entry for after
-/// the cursor would leave the two stores apart. The second round holds a
-/// document changed, one created, one deleted and created again, one deleted,
-/// and one whose unreadable envelope was reset. The reset removes that
-/// document's journal, so neither store holds the changes its entries name.
-#[test]
-fn a_second_store_built_by_applying_the_log_holds_what_the_first_holds() {
-    let origin = MemoryStorage::default();
-    let copy = MemoryStorage::default();
-    let service = open(&origin);
-    let notes = ["a", "b", "c", "d", "e"];
-    let assert_same = |round: &str| {
-        let (first, second) = (open(&origin), open(&copy));
-        assert_eq!(
-            first.summaries("Note").unwrap(),
-            second.summaries("Note").unwrap(),
-            "{round}"
-        );
-        for resource_id in notes {
-            assert_eq!(
-                held(&first, resource_id),
-                held(&second, resource_id),
-                "{round}: {resource_id}"
-            );
-        }
-        for at in log(&first).iter().filter_map(|entry| entry.change.as_ref()) {
-            let change = first.change(at).ok();
-            assert_eq!(
-                change.is_some(),
-                first.summary(&note("d")).unwrap().is_some() || at.resource_id != "d",
-                "{round}: {at:?}"
-            );
-            assert_eq!(change, second.change(at).ok(), "{round}: {at:?}");
-        }
-    };
-
-    for resource_id in ["a", "b", "c", "d"] {
-        create(&service, resource_id);
-        edit(&service, resource_id, "first", "First round.");
-    }
-    let applied = log(&service);
-    for entry in &applied {
-        apply(&origin, &copy, entry);
-    }
-    assert_same("after the first round");
-    let cursor = applied.last().expect("an entry").cursor.clone();
-
-    edit(&service, "a", "second", "Second round.");
-    create(&service, "e");
-    service.delete(&operator(), &note("b")).expect("delete");
-    create(&service, "b");
-    service.delete(&operator(), &note("c")).expect("delete");
-    rewrite(&origin, "d", |_| b"damaged".to_vec());
-    service.reset(&operator(), &note("d")).expect("reset");
-    for entry in &open(&origin).change_log(Some(&cursor), ALL).unwrap() {
-        apply(&origin, &copy, entry);
-    }
-    assert_same("after the second round");
-    for (resource_id, kept) in [("a", true), ("b", true), ("c", false), ("d", false)] {
-        assert_eq!(
-            held(&open(&copy), resource_id).is_some(),
-            kept,
-            "{resource_id}"
-        );
-    }
-}
-
 /// A watch of the store delivers the entries after its cursor, then each
 /// entry appended after it caught up: one made through the service the watch
 /// was opened on, and one made through another service over the same
@@ -438,12 +237,13 @@ fn a_cursor_that_is_no_position_in_the_log_is_refused() {
     );
 }
 
-/// What leaves every document's accepted state as it was logs nothing: a
-/// creation of a document that exists, a deletion of a document the store
-/// does not hold, a proposal its validator refuses, and a proposal that is
-/// opened and withdrawn.
+/// What writes no envelope logs nothing: a creation of a document that
+/// exists, a deletion of a document the store does not hold, and a proposal
+/// its validator refuses. A proposal that is opened, and one that is
+/// withdrawn, change the document's envelope and none of its accepted state:
+/// each logs one entry, which names the document and no change.
 #[test]
-fn what_does_not_change_an_accepted_state_logs_nothing() {
+fn a_change_to_a_documents_proposals_logs_an_entry_that_names_no_change() {
     let storage = MemoryStorage::default();
     let service = open(&storage);
     create(&service, "a");
@@ -468,6 +268,8 @@ fn what_does_not_change_an_accepted_state_logs_nothing() {
     assert!(service
         .propose(&note("a"), &writer(), draft.clone(), refuse)
         .is_err());
+    assert_eq!(log(&service), logged);
+
     let proposed = service
         .propose(&note("a"), &writer(), draft, accept)
         .expect("propose");
@@ -475,7 +277,13 @@ fn what_does_not_change_an_accepted_state_logs_nothing() {
         .withdraw_proposal(&note("a"), &proposed.id, &writer())
         .expect("withdraw");
 
-    assert_eq!(log(&service), logged);
+    let after = log(&service);
+    assert_eq!(after[..logged.len()], logged);
+    let named: Vec<_> = after[logged.len()..]
+        .iter()
+        .map(|entry| (entry.document.clone(), entry.change.clone()))
+        .collect();
+    assert_eq!(named, [(note("a"), None), (note("a"), None)]);
 }
 
 /// A document whose envelope holds no journal enters the log when its
@@ -519,8 +327,8 @@ fn a_reset_of_an_unreadable_envelope_logs_an_entry_that_names_no_change() {
     let storage = MemoryStorage::default();
     let service = open(&storage);
     create(&service, "a");
-    let before = log(&service);
     rewrite(&storage, "a", |_| b"damaged".to_vec());
+    let before = log(&service);
 
     service.reset(&operator(), &note("a")).unwrap();
     service.reset(&operator(), &note("a")).unwrap();

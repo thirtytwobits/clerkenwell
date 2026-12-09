@@ -90,12 +90,24 @@ sequence and an `index` segment for a positional list.
 A store keeps a change log across its documents: one entry for each change event a document's
 journal takes, numbered from 1 in the order the store accepted them. An entry names the document
 and the cursor of the change, which `CollaborationService::change` reads from the document's
-history. A reset of a document the store cannot read removes its journal, and takes an entry that
-names the document and no change. `CollaborationService::change_log` reads the entries after a
-store cursor, which names the store and a sequence, and `watch_store` replays them and then
-follows the log. The storage port appends a write's entries in the same step as it changes the
-envelope: every accepted change has an entry, and no entry names a change the store did not
-accept.
+history. A write that a document's journal does not record takes an entry that names the document
+and no change: a change to the document's proposals, and a reset of a document the store cannot
+read. `CollaborationService::change_log` reads the entries after a store cursor, which names the
+store and a sequence, and `watch_store` replays them and then follows the log. The storage port
+appends a write's entries in the same step as it changes the envelope: every write to an envelope
+has an entry, and no entry names a change the store did not accept.
+
+`CollaborationService::copy_to` copies a store into another storage port, and keeps the copy by
+following the change log from the cursor the copy last reported. For each document the log
+names, the copy stages the journal blocks the target lacks and then keeps the envelope, so the
+target holds no envelope whose journal it lacks. A copy without a cursor copies every document. A
+service opened on the target under the store's name serves what the store serves.
+
+`CollaborationService::digest` reports one value for a store's state, and the position in the
+change log that state is at. The digest is a SHA-256 over each document's entity, resource id and
+the SHA-256 of its envelope, in order, so two stores report the same digest exactly when they hold
+the same envelopes, whatever adapters keep them. A service keeps the digest by following the
+change log, and `digest_of_storage` computes it from every stored envelope.
 
 A session host grants access to a document's history through `ProjectionHost::history_store`.
 The `document.watch` reply identifies the subscription and starting cursor. Each

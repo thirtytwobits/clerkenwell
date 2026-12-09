@@ -691,10 +691,10 @@ pub fn discarding_audit_records_keeps_those_from_the_cutoff_on(harness: &dyn Har
 }
 
 /// A kept swap appends one entry to the change log for each change it names,
-/// in the order it names them, and a swap that names none appends none. Each
-/// entry names the swap's document and one position. The first entry's
-/// sequence is 1 and each later entry's is one more than the entry's before
-/// it, whichever documents the entries are of.
+/// in the order it names them, and a swap that names none appends one entry
+/// that names no position. Each entry names the swap's document. The first
+/// entry's sequence is 1 and each later entry's is one more than the entry's
+/// before it, whichever documents the entries are of.
 pub fn a_kept_swap_logs_each_change_it_names_in_order(harness: &dyn Harness) {
     let fixture = Fixture::new(harness);
     let (document, other) = (note("a"), task("a"));
@@ -713,13 +713,14 @@ pub fn a_kept_swap_logs_each_change_it_names_in_order(harness: &dyn Harness) {
     assert_eq!(fixture.log(), log);
 
     fixture.write(&document, b"third");
+    log.push(logged(4, &document, None));
     assert_eq!(fixture.log(), log, "a swap that names no change");
 
     // Another document's changes may name the positions this one's did.
     fixture.write_logging(&other, b"first", &[position("one", 1)]);
-    log.push(logged(4, &other, Some(position("one", 1))));
+    log.push(logged(5, &other, Some(position("one", 1))));
     fixture.write_logging(&document, b"fourth", &[position("two", 2)]);
-    log.push(logged(5, &document, Some(position("two", 2))));
+    log.push(logged(6, &document, Some(position("two", 2))));
     assert_eq!(fixture.log(), log);
 }
 
@@ -769,23 +770,26 @@ pub fn a_removal_logs_an_entry_that_names_its_document_and_no_position(harness: 
     );
 
     let first = fixture.write_logging(&document, b"first", &[position("one", 1)]);
-    let second = fixture.write(&document, b"second");
-    let mut log = vec![logged(1, &document, Some(position("one", 1)))];
+    let second = fixture.write_logging(&document, b"second", &[position("one", 2)]);
+    let mut log = vec![
+        logged(1, &document, Some(position("one", 1))),
+        logged(2, &document, Some(position("one", 2))),
+    ];
     for stale in [first.as_str(), NO_VERSION] {
         assert!(!port.compare_and_remove(&document, stale).unwrap());
         assert_eq!(fixture.log(), log, "after a removal of {stale:?}");
     }
 
     assert!(port.compare_and_remove(&document, &second).unwrap());
-    log.push(logged(2, &document, None));
+    log.push(logged(3, &document, None));
     assert_eq!(fixture.log(), log);
     assert!(!port.compare_and_remove(&document, &second).unwrap());
     assert_eq!(fixture.log(), log, "after a removal of what is gone");
 
     fixture.write_logging(&document, b"again", &[position("two", 1)]);
-    log.push(logged(3, &document, Some(position("two", 1))));
+    log.push(logged(4, &document, Some(position("two", 1))));
     fixture.remove(&document);
-    log.push(logged(4, &document, None));
+    log.push(logged(5, &document, None));
     assert_eq!(fixture.log(), log);
 }
 
@@ -800,13 +804,14 @@ pub fn the_change_log_is_read_after_a_sequence_up_to_a_limit(harness: &dyn Harne
     fixture.write_logging(&other, b"one", &[position("one", 1), position("one", 2)]);
     fixture.write_logging(&document, b"two", &[position("one", 2)]);
     fixture.remove(&other);
+    fixture.write(&other, b"two");
     fixture.write_logging(
         &document,
         b"three",
         &[position("one", 3), position("two", 1)],
     );
     let log = fixture.log();
-    assert_eq!(log.len(), 7);
+    assert_eq!(log.len(), 8);
 
     for after in 0..log.len() + 3 {
         for limit in [0, 1, 2, log.len(), log.len() + 5, usize::MAX] {

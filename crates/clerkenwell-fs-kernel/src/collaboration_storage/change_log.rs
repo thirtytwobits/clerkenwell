@@ -4,11 +4,11 @@
 //!
 //! `changes.ndjson` holds one line for each write to an envelope: the document, the version the
 //! write leaves the envelope at, and the entries the write logs. A write appends its line and
-//! then changes its envelope, both under `changes.lock`, so the last line may be of a write that
-//! was stopped before it changed its envelope. The last line is part of the log only while its
+//! then changes its envelope, both under `changes.lock`, the store's write lock, so the last
+//! line may be of a write that was stopped before it changed its envelope. The last line is part of the log only while its
 //! document's envelope is at the version the line names: a read passes over a last line whose
-//! envelope is not, and the next write replaces that line. A write that logs no entry appends a
-//! line too, so the last line is always of the last write to its document.
+//! envelope is not, and the next write replaces that line. Every write appends a line, so the
+//! last line is always of the last write to its document.
 
 use super::{append_record, complete_length, complete_within, FileCollaborationStorage, Place};
 use crate::hashing::sha256_hex;
@@ -29,8 +29,7 @@ const SCANNED: u64 = 16 * 1024;
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Write {
-    /// The sequence of the write's first entry, which is that of the next entry logged when the
-    /// write logs none.
+    /// The sequence of the write's first entry.
     sequence: u64,
     entity: String,
     resource_id: String,
@@ -109,7 +108,7 @@ fn entries_after(
     Ok(entries)
 }
 
-/// The change log, held under its lock by a write to one envelope.
+/// The change log, held under the store's write lock.
 pub(super) struct ChangeLog<'a> {
     storage: &'a FileCollaborationStorage,
     records: &'a Place,
@@ -156,9 +155,10 @@ impl ChangeLog<'_> {
 }
 
 impl FileCollaborationStorage {
-    /// Runs `write`, which appends its line to the change log and then changes its envelope,
-    /// while holding the log's lock.
-    pub(super) fn logging<T>(
+    /// Runs `write` while holding the store's write lock, the lock file of the change log. A
+    /// write to an envelope appends its line to the log it is given and then changes the
+    /// envelope.
+    pub(super) fn writing<T>(
         &self,
         write: impl FnOnce(&mut ChangeLog<'_>) -> StoreResult<T>,
     ) -> StoreResult<T> {
@@ -349,7 +349,7 @@ mod tests {
         ];
         for (generation, (stopped_at, version, position)) in (2..).zip(stopped) {
             storage
-                .logging(|log| log.append(stopped_at, version, vec![position]))
+                .writing(|log| log.append(stopped_at, version, vec![position]))
                 .unwrap();
             assert_eq!(
                 log(&storage),
@@ -397,7 +397,7 @@ mod tests {
     /// A log many times longer than a read scans is read from every sequence: a read after each
     /// sequence answers the entries that follow it, in order.
     ///
-    /// The writes log none, one or two entries each, and every eleventh is of a document whose
+    /// The writes log one, two or three entries each, and every eleventh is of a document whose
     /// resource id is longer than the chunk a read looks for a line start in, so the lines differ
     /// in length and some span chunks.
     #[test]
@@ -408,7 +408,7 @@ mod tests {
         let mut expected = Vec::new();
         for turn in 0..600u64 {
             let document = &documents[if turn % 11 == 0 { 2 } else { turn as usize % 2 }];
-            let generations: Vec<u64> = (0..turn % 3).map(|change| turn * 3 + change).collect();
+            let generations: Vec<u64> = (0..=turn % 3).map(|change| turn * 4 + change).collect();
             write(&storage, document, &turn.to_le_bytes(), &generations);
             for generation in generations {
                 expected.push(entry(expected.len() as u64 + 1, document, generation));

@@ -158,11 +158,9 @@ impl CollaborationStoragePort for MemoryStorage {
                 bytes: bytes.to_vec(),
             },
         );
-        state.changes.extend(
-            changes
-                .iter()
-                .map(|position| (document.clone(), Some(position.clone()))),
-        );
+        state
+            .changes
+            .extend(JournalPosition::logged(changes).map(|position| (document.clone(), position)));
         Ok(Some(version))
     }
 

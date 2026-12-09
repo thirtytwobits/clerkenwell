@@ -50,6 +50,7 @@ fn clerkenwell_fs_kernel::clock::utc_rfc3339::serialize<S: Serializer>(timestamp
 struct clerkenwell_fs_kernel::collaboration_storage::FileCollaborationStorage { .. }
 derive clerkenwell_fs_kernel::collaboration_storage::FileCollaborationStorage: Clone, Debug
 impl CollaborationStoragePort for clerkenwell_fs_kernel::collaboration_storage::FileCollaborationStorage
+fn clerkenwell_fs_kernel::collaboration_storage::FileCollaborationStorage::held(mut self) -> AnyhowResult<Self>
 fn clerkenwell_fs_kernel::collaboration_storage::FileCollaborationStorage::new(root: &Path, durability: WriteDurability, clock: WallClock) -> AnyhowResult<Self>
 fn clerkenwell_fs_kernel::collaboration_storage::FileCollaborationStorage::with_records_at(mut self, records: &Path) -> AnyhowResult<Self>
 fn clerkenwell_fs_kernel::collaboration_storage::declared_envelope_format(bytes: &[u8]) -> Option<u32>

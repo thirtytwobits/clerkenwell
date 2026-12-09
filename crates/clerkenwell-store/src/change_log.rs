@@ -1,6 +1,7 @@
 //! The store's change log: one entry for each event a document's journal
 //! takes, numbered in the order the store accepted them, and one for each
-//! envelope removed without a journal to record the removal in.
+//! other write to an envelope: a change to a document's proposals, or the
+//! removal of an envelope without a journal to record the removal in.
 use super::*;
 use clerkenwell_events::{ChangeCursor, StoreCursor};
 use schemars::JsonSchema;
@@ -18,7 +19,9 @@ pub struct StoreChange {
     pub document: CollaborationDocumentId,
     /// The change, as its cursor in `document`'s history, where
     /// [`CollaborationService::change`] reads it. `None` when the entry is of
-    /// an envelope removed without a journal to record the removal in.
+    /// a write that `document`'s journal does not record: a change to its
+    /// proposals, or the removal of an envelope without a journal to record
+    /// the removal in. A reader of such an entry reads `document` again.
     pub change: Option<ChangeCursor>,
 }
 
@@ -110,7 +113,30 @@ impl CollaborationService {
         })
     }
 
-    fn log_cursor(&self, sequence: u64) -> StoreCursor {
+    /// The sequence of the change log's last entry, or 0 while the log holds
+    /// none.
+    pub(super) fn log_end(&self) -> StoreResult<u64> {
+        let followed =
+            |sequence| Ok::<_, StoreError>(!self.storage.change_log(sequence, 1)?.is_empty());
+        // An entry follows every sequence before `low`, and none follows
+        // `high`.
+        let (mut low, mut high) = (0, 1u64);
+        while followed(high)? {
+            low = high + 1;
+            high = high.saturating_mul(2);
+        }
+        while low < high {
+            let middle = low + (high - low) / 2;
+            if followed(middle)? {
+                low = middle + 1;
+            } else {
+                high = middle;
+            }
+        }
+        Ok(low)
+    }
+
+    pub(super) fn log_cursor(&self, sequence: u64) -> StoreCursor {
         StoreCursor {
             store: self.source.to_string(),
             sequence,

@@ -4,7 +4,7 @@
 #![allow(dead_code)]
 
 use clerkenwell_doc::CollaborationReplica;
-use clerkenwell_events::{ActorKind, Principal};
+use clerkenwell_events::{ActorKind, ChangeCursor, ChangeEvent, Principal};
 use clerkenwell_schema::{
     CollaborationExchangeMode, GeneratedCollaborationConflict, GeneratedCollaborationEntitySpec,
     GeneratedCollaborationFieldSpec, GeneratedCollaborationStorageKind,
@@ -12,13 +12,14 @@ use clerkenwell_schema::{
 };
 use clerkenwell_store::testing::MemoryStorage;
 use clerkenwell_store::{
-    CollaborationAuditQuery, CollaborationAuditRecord, CollaborationAuthoringState,
-    CollaborationCandidate, CollaborationDocumentId, CollaborationImportRequest,
-    CollaborationService, CollaborationStoragePort, CommitPolicy, ImportFence, JournalPosition,
-    LoggedChange, PeerBlock, PeerKey, StoreResult, StoredEnvelope,
+    CollaborationAttribution, CollaborationAuditQuery, CollaborationAuditRecord,
+    CollaborationAuthoringState, CollaborationCandidate, CollaborationDocumentId,
+    CollaborationDocumentRead, CollaborationImportRequest, CollaborationService,
+    CollaborationStoragePort, CommitPolicy, ImportFence, JournalPosition, LoggedChange, PeerBlock,
+    PeerKey, StoreChange, StoreResult, StoredEnvelope,
 };
-use serde_json::Value;
-use std::num::NonZeroU32;
+use serde_json::{json, Value};
+use std::num::{NonZeroU32, NonZeroUsize};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -175,6 +176,108 @@ pub const POLICY: CommitPolicy = CommitPolicy {
     },
     backoff: Duration::from_millis(2),
 };
+
+/// The note `resource_id` names.
+pub fn note(resource_id: &str) -> CollaborationDocumentId {
+    CollaborationDocumentId::new("Note", resource_id)
+}
+
+/// A service over `storage`, as a process that opens the store builds it.
+pub fn open(storage: &MemoryStorage) -> CollaborationService {
+    CollaborationService::new(storage.clone(), PLANS, POLICY, key(), "notes")
+}
+
+/// Creates the note `resource_id`.
+pub fn create(service: &CollaborationService, resource_id: &str) {
+    service
+        .bootstrap(
+            &NOTE_PLAN,
+            &note(resource_id),
+            &json!({ "note_id": resource_id, "body": "Seeded.", "etag": "" }),
+            accept,
+        )
+        .expect("bootstrap");
+}
+
+/// Imports an edit that sets the note's body, from what the store holds now.
+pub fn edit(service: &CollaborationService, resource_id: &str, operation_id: &str, body: &str) {
+    let document = note(resource_id);
+    let state = service
+        .authoring_state(&NOTE_PLAN, &document, None)
+        .expect("authoring state");
+    let (mut client, block) = client(service, &document, &writer(), &state);
+    let mut edited = client.materialized_document("edit").expect("document");
+    edited["body"] = Value::from(body);
+    client.replace_document(&edited).expect("edit");
+    let update = client
+        .export_incremental_update_base64(&state.accepted_frontier_base64)
+        .expect("update");
+    service
+        .import(
+            &NOTE_PLAN,
+            request(
+                &document,
+                &writer(),
+                &block,
+                operation_id,
+                &state.accepted_frontier_base64,
+                update,
+            ),
+            accept,
+        )
+        .expect("import");
+}
+
+/// Replaces the stored envelope of `resource_id` with what `rewrite` makes of
+/// its bytes, as a writer outside the service would.
+pub fn rewrite(storage: &MemoryStorage, resource_id: &str, rewrite: impl Fn(&[u8]) -> Vec<u8>) {
+    let document = note(resource_id);
+    let stored = storage.read(&storage.source(&document)).unwrap().unwrap();
+    storage
+        .compare_and_swap(
+            &document,
+            Some(&stored.version),
+            &rewrite(&stored.bytes),
+            &[],
+        )
+        .unwrap()
+        .expect("a swap over the version just read is kept");
+}
+
+/// Every entry of `service`'s change log, oldest first.
+pub fn log(service: &CollaborationService) -> Vec<StoreChange> {
+    service
+        .change_log(None, NonZeroUsize::MAX)
+        .expect("the change log")
+}
+
+/// What a store holds for one document: what it is and its accepted state,
+/// who made its operations, and the journal of its incarnation.
+#[derive(Debug, PartialEq)]
+pub struct Held {
+    pub read: CollaborationDocumentRead,
+    pub attribution: Option<CollaborationAttribution>,
+    pub history: Vec<ChangeEvent>,
+    pub through: ChangeCursor,
+}
+
+/// What `service` holds for the note `resource_id`, or `None` when it holds
+/// no such note.
+pub fn held(service: &CollaborationService, resource_id: &str) -> Option<Held> {
+    let document = note(resource_id);
+    let read = service
+        .read_document(&NOTE_PLAN, &document)
+        .expect("a readable document")?;
+    let history = service
+        .history(&document, None, None, NonZeroUsize::MAX)
+        .expect("history");
+    Some(Held {
+        read,
+        attribution: service.attribution(&document).expect("attribution"),
+        history: history.records,
+        through: history.through,
+    })
+}
 
 /// A port keeping its bytes in memory under sources and versions named
 /// otherwise than [`MemoryStorage`] names them.

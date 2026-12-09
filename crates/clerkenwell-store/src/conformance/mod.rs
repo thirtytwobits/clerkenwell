@@ -111,7 +111,7 @@ impl<'a> Fixture<'a> {
     }
 
     /// Keeps `bytes` as `document`'s envelope over whatever the port keeps
-    /// for it, logging no change, and returns their version.
+    /// for it, naming no change, and returns their version.
     fn write(&self, document: &CollaborationDocumentId, bytes: &[u8]) -> String {
         self.write_logging(document, bytes, &[])
     }

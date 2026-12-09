@@ -185,8 +185,8 @@ impl CollaborationStoragePort for SqliteCollaborationStorage {
                 ),
             }? == 1;
             if kept {
-                for position in changes {
-                    log(&writing, document, Some(position))?;
+                for position in JournalPosition::logged(changes) {
+                    log(&writing, document, position.as_ref())?;
                 }
             }
             writing.commit()?;
