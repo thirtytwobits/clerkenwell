@@ -2,8 +2,27 @@
 
 ## Unreleased
 
+### Breaking
+
+- A replica names a keyed item's containers with the item's identity escaped: `%25`, `%2E`, `%2F`
+  and `%00` stand for `%`, `.`, `/` and NUL. A stored document whose identity holds one of those
+  characters keeps that item's fields under the unescaped name, where a replica no longer reads
+  them. Where such a document holds both `a.b` and `a%2Eb`, a replica reads `a.b` from the name
+  `a%2Eb` was stored under.
+- The generator refuses a container name in which a placeholder is not a whole segment between
+  dots, such as `column-{column_id}`.
+
+### Added
+
+- `Conformance::identities` exchanges keyed items whose identities hold `.`, `%`, `/`, NUL and
+  braces between Rust and TypeScript replicas.
+
 ### Fixed
 
+- Keyed items whose identities differ only by dots, such as card `b.card.c` of column `a` and card
+  `c` of column `a.card.b`, have containers of their own.
+- A Rust replica accepts an identity that holds `{` or `}`, and a TypeScript replica one that
+  holds `/` or NUL.
 - `clerkenwell-ops` takes `clerkenwell-axum` without its default features, so a consumer of
   `clerkenwell-ops` builds the WebSocket server only when the consumer asks `clerkenwell-axum`
   for `websocket`.

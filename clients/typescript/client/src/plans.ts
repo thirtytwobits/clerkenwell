@@ -45,7 +45,8 @@ export type CollaborationWriterKind = "human" | "agent" | "service" | "system";
 /**
  * Where a field lives in the document. `container` names one container;
  * `containerTemplate` names one per keyed item through `{identity}`
- * placeholders that {@link resolveCollaborationContainer} fills.
+ * placeholders that {@link resolveCollaborationContainer} fills. An item's
+ * identity is any string that is not empty.
  */
 export interface CollaborationFieldStorage {
   readonly kind: CollaborationStorageKind;
@@ -137,22 +138,46 @@ export type CollaborationPlanTextFieldPath<TPlan extends CollaborationEntityPlan
     : never;
 }[keyof TPlan["fields"] & string];
 
+/** What stands for each character of an identity that is not the identity's own in a container's name. */
+const IDENTITY_ESCAPES: Readonly<Record<string, string>> = {
+  "%": "%25",
+  ".": "%2E",
+  "/": "%2F",
+  "\u0000": "%00"
+};
+
+/**
+ * The container `template` names for `identities`. A template is segments joined by `.`, and a
+ * segment written `{variable}` stands for the identity `identities` holds for that variable. An
+ * identity is written escaped, so the container of one item is the container of no other item,
+ * whatever the two identities hold: `%` and two hexadecimal digits stand for the `.` that
+ * separates segments, the `/` and the NUL that no container's name holds, and `%`.
+ */
 export function resolveCollaborationContainer(
   template: string,
   identities: Readonly<Record<string, string>>
 ): string {
-  return template.replace(/\{([^{}]*)\}|\{/g, (_match, identity: string | undefined) => {
-    if (identity === undefined) {
-      throw new Error(`Unclosed placeholder in collaboration container ${JSON.stringify(template)}.`);
-    }
-    const value = identities[identity];
-    if (value === undefined || value.length === 0) {
-      throw new Error(
-        `Missing collaboration identity ${JSON.stringify(identity)} for ${JSON.stringify(template)}.`
-      );
-    }
-    return value;
-  });
+  return template
+    .split(".")
+    .map((segment) => {
+      if (!/[{}]/.test(segment)) {
+        return segment;
+      }
+      const variable = /^\{([^{}]*)\}$/.exec(segment)?.[1];
+      if (variable === undefined) {
+        throw new Error(
+          `A placeholder fills a whole segment of collaboration container ${JSON.stringify(template)}.`
+        );
+      }
+      const value = identities[variable];
+      if (value === undefined || value.length === 0) {
+        throw new Error(
+          `Missing collaboration identity ${JSON.stringify(variable)} for ${JSON.stringify(template)}.`
+        );
+      }
+      return value.replace(/[%./\u0000]/g, (character) => IDENTITY_ESCAPES[character]!);
+    })
+    .join(".");
 }
 
 /** How a client folds one projection's patches into its last snapshot. */

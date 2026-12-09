@@ -22,6 +22,7 @@ fn rust_and_typescript_replicas_of_the_notes_example_converge() {
     let conformance = Conformance::start(&bindings());
     conformance.seeding();
     conformance.fixture_operations();
+    conformance.identities();
     conformance.concurrent_edits();
     conformance.concurrent_typing();
     conformance.offline_reconnect();

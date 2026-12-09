@@ -23,7 +23,7 @@ use serde_json::{json, Value};
 
 use bridge::{Bridge, TypeScriptReplica};
 use corpus::{Corpus, EntityFixture};
-use documents::{held_document, text_targets};
+use documents::{held_document, text_targets, with_reserved_identities};
 
 /// The revision every materialisation is read at.
 const REVISION: &str = "replica:conformance";
@@ -286,6 +286,59 @@ impl Conformance {
                     );
                     document = edited;
                 }
+            }
+        }
+    }
+
+    /// Gives every keyed item of the fixture document an identity that holds
+    /// each character a container's name gives a meaning or cannot hold: the
+    /// `.` that separates its segments, the `%` of an escape, `/`, NUL, and
+    /// the braces of a placeholder. One language writes the renamed document
+    /// over the seeded one and the other receives the incremental update;
+    /// both must then materialise the wire document a replica holds of the
+    /// renamed document. Runs once writing in each language. An entity whose
+    /// fixture document holds no keyed item is passed over.
+    pub fn identities(&self) {
+        for (plan, fixture) in self.fixtures() {
+            let Some(renamed) = with_reserved_identities(plan, &fixture.wire_document) else {
+                continue;
+            };
+            let expected = held_document(plan, &renamed, REVISION);
+            for rust_writes in [true, false] {
+                let Pair {
+                    mut rust,
+                    typescript,
+                    frontier,
+                    ..
+                } = self.pair(plan, fixture);
+                let context = if rust_writes {
+                    rust.replace_document(&renamed).unwrap_or_else(|error| {
+                        panic!("{}: Rust writes the identities: {error}", plan.name)
+                    });
+                    let update = rust
+                        .export_incremental_update_base64(&frontier)
+                        .expect("Rust exports");
+                    typescript
+                        .import(fixture.schema_version, &update)
+                        .unwrap_or_else(|error| {
+                            panic!("{}: TypeScript imports the identities: {error}", plan.name)
+                        });
+                    format!("{} identities written in Rust", plan.name)
+                } else {
+                    typescript.replace(&renamed);
+                    let update = typescript.export_incremental(&frontier);
+                    rust.adopt_versioned_update_base64(fixture.schema_version, &update)
+                        .unwrap_or_else(|error| {
+                            panic!("{}: Rust imports the identities: {error}", plan.name)
+                        });
+                    format!("{} identities written in TypeScript", plan.name)
+                };
+                self.assert_converged(&context, &rust, &typescript);
+                assert_eq!(
+                    typescript.materialize(REVISION),
+                    expected,
+                    "{context}: TypeScript materialises the renamed document"
+                );
             }
         }
     }

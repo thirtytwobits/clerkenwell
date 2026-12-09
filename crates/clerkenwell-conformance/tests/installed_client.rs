@@ -167,6 +167,7 @@ fn a_consumer_drives_conformance_against_the_client_it_installed() {
     let conformance = Conformance::start_in(&bindings(project.path()), project.path());
     conformance.seeding();
     conformance.fixture_operations();
+    conformance.identities();
     conformance.concurrent_edits();
     conformance.concurrent_typing();
     conformance.offline_reconnect();

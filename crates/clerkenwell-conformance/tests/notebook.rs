@@ -33,6 +33,11 @@ fn fixture_operations_written_in_either_language_read_back_in_the_other() {
 }
 
 #[test]
+fn keyed_items_whose_identities_hold_reserved_characters_read_back_in_the_other_language() {
+    Conformance::start(&bindings()).identities();
+}
+
+#[test]
 fn concurrent_fixture_operations_from_both_languages_converge() {
     Conformance::start(&bindings()).concurrent_edits();
 }
