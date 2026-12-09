@@ -43,6 +43,13 @@ field clerkenwell_store::CollaborationAuthoringState::replaces_held: bool
 field clerkenwell_store::CollaborationAuthoringState::schema_version: u32
 field clerkenwell_store::CollaborationAuthoringState::update_base64: String
 field clerkenwell_store::CollaborationAuthoringState::version: CollaborationVersion
+struct clerkenwell_store::CollaborationDocumentCreation
+derive clerkenwell_store::CollaborationDocumentCreation: Clone, Debug
+field clerkenwell_store::CollaborationDocumentCreation::actor: Principal
+field clerkenwell_store::CollaborationDocumentCreation::created: Value
+field clerkenwell_store::CollaborationDocumentCreation::document: CollaborationDocumentId
+field clerkenwell_store::CollaborationDocumentCreation::intent: Option<String>
+field clerkenwell_store::CollaborationDocumentCreation::operation_id: String
 struct clerkenwell_store::CollaborationDocumentEdit
 derive clerkenwell_store::CollaborationDocumentEdit: Clone, Debug
 field clerkenwell_store::CollaborationDocumentEdit::actor: Principal
@@ -149,6 +156,7 @@ fn clerkenwell_store::CollaborationService::bootstrap_update<E: From<StoreError>
 fn clerkenwell_store::CollaborationService::changes(&self) -> &ChangeFeed
 fn clerkenwell_store::CollaborationService::checkpoint(&self, plan: &'static GeneratedCollaborationEntitySpec, document: &CollaborationDocumentId) -> StoreResult<CollaborationAuthoringState>
 fn clerkenwell_store::CollaborationService::counters(&self) -> CollaborationRuntimeCountersSnapshot
+fn clerkenwell_store::CollaborationService::create<E: From<StoreError>>(&self, plan: &'static GeneratedCollaborationEntitySpec, creation: CollaborationDocumentCreation, validate: impl Fn(&Value) -> Result<(), E>) -> Result<CollaborationImportResult, E>
 fn clerkenwell_store::CollaborationService::delete(&self, actor: &Principal, document: &CollaborationDocumentId) -> StoreResult<Option<CollaborationVersion>>
 fn clerkenwell_store::CollaborationService::detail(&self, plan: &'static GeneratedCollaborationEntitySpec, document: &CollaborationDocumentId) -> StoreResult<Option<Value>>
 fn clerkenwell_store::CollaborationService::discard_audit_before(&self, cutoff: SystemTime) -> StoreResult<usize>

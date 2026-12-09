@@ -185,6 +185,22 @@ enum Retried {
     ByPrincipal,
 }
 
+impl Retried {
+    /// Whether `request`, which carries `imported_update`, is a retry of
+    /// `retained`, the operation its document retains under its operation id.
+    fn recognises(
+        self,
+        retained: &CollaborationOperation,
+        request: &CollaborationImportRequest,
+        imported_update: &[u8],
+    ) -> bool {
+        match self {
+            Self::ByUpdate => retained.update_sha256 == sha256_hex(imported_update),
+            Self::ByPrincipal => retained.actor == request.actor,
+        }
+    }
+}
+
 /// One operation to commit over the envelope the service read.
 #[derive(Debug, Clone)]
 struct CollaborationCommit {
@@ -285,6 +301,18 @@ pub struct CollaborationImportRequest {
     /// under.
     pub peer_nonces: Vec<String>,
     /// Why the principal made the change, as its client describes it.
+    pub intent: Option<String>,
+}
+
+/// A principal's creation of a document.
+#[derive(Debug, Clone)]
+pub struct CollaborationDocumentCreation {
+    pub document: CollaborationDocumentId,
+    pub operation_id: String,
+    /// The document as its first version holds it.
+    pub created: Value,
+    pub actor: Principal,
+    /// Why the principal made the document.
     pub intent: Option<String>,
 }
 
@@ -1684,13 +1712,67 @@ impl CollaborationService {
         }
     }
 
+    /// Writes `creation`'s document as operations under a peer allocated to
+    /// its actor, and commits them as the first version of a document the
+    /// store does not hold. A document the store holds is refused as
+    /// `collaboration_document_exists`. A retry of a creation the document
+    /// still retains is answered as a duplicate, with the document as the
+    /// store holds it.
+    pub fn create<E: From<StoreError>>(
+        &self,
+        plan: &'static GeneratedCollaborationEntitySpec,
+        creation: CollaborationDocumentCreation,
+        validate: impl Fn(&Value) -> Result<(), E>,
+    ) -> Result<CollaborationImportResult, E> {
+        let mut request = CollaborationImportRequest {
+            document: creation.document,
+            schema_version: plan.schema_version,
+            operation_id: creation.operation_id,
+            exchange_mode: CollaborationExchangeMode::Bootstrap,
+            base_frontier_base64: String::new(),
+            update_base64: String::new(),
+            fence: ImportFence::Frontier,
+            actor: creation.actor,
+            peer_nonces: Vec::new(),
+            intent: creation.intent,
+        };
+        match self.prepare_creation(plan, &mut request, &creation.created) {
+            Ok(()) => self.import_recognising(plan, request, Retried::ByPrincipal, validate),
+            Err(error) => Err(self.refuse(&request, ImportFailure::Store(error))),
+        }
+    }
+
+    /// Fills `request` with `created` written as operations under a peer
+    /// allocated to its actor. A creation the document retains as the
+    /// operation that made it is not prepared again: it carries the retained
+    /// update.
+    fn prepare_creation(
+        &self,
+        plan: &'static GeneratedCollaborationEntitySpec,
+        request: &mut CollaborationImportRequest,
+        created: &Value,
+    ) -> StoreResult<()> {
+        let retained = self
+            .read_envelope(&request.document)?
+            .and_then(|resident| retained_creation(&resident, &request.operation_id));
+        let block = self.allocate_peers(&request.actor, &request.document);
+        request.update_base64 = match retained {
+            Some(retained) => retained,
+            None => CollaborationReplica::from_document(plan, created, block.base)
+                .and_then(|replica| replica.export_update_base64())
+                .map_err(|error| replica_error(&request.document, error))?,
+        };
+        request.peer_nonces = vec![block.nonce];
+        Ok(())
+    }
+
     /// Writes `edit`'s document as the operations between the accepted
     /// document and it, under a peer allocated to its actor, and commits them
     /// as an import fenced on the etag the document was read at. A document
     /// changed since is refused as a `collaboration_revision` conflict
     /// carrying the accepted document and its etag. A retry of an edit the
-    /// document still retains is answered as a duplicate with the result it
-    /// was accepted with.
+    /// document still retains is answered as a duplicate, with the document
+    /// as the store holds it.
     pub fn edit<E: From<StoreError>>(
         &self,
         plan: &'static GeneratedCollaborationEntitySpec,
@@ -1750,8 +1832,8 @@ impl CollaborationService {
     /// that frontier: edits made since merge with it. Text other than what
     /// the field held at the frontier is refused as
     /// `collaboration_text_mismatch`. A retry of an edit the document still
-    /// retains is answered as a duplicate with the result it was accepted
-    /// with.
+    /// retains is answered as a duplicate, with the document as the store
+    /// holds it.
     pub fn edit_text<E: From<StoreError>>(
         &self,
         plan: &'static GeneratedCollaborationEntitySpec,
@@ -1919,7 +2001,16 @@ impl CollaborationService {
             }
             let read = self.read_envelope(&request.document)?;
             let current = match read.as_ref().map(|read| &read.envelope) {
-                Some(_) if request.exchange_mode == CollaborationExchangeMode::Bootstrap => {
+                // A retry of the operation that made the document is answered
+                // below as a duplicate.
+                Some(current)
+                    if request.exchange_mode == CollaborationExchangeMode::Bootstrap
+                        && !current.retained_operations.iter().any(|retained| {
+                            made_its_document(retained)
+                                && retained.operation_id == request.operation_id
+                                && retried.recognises(retained, request, &imported_update)
+                        }) =>
+                {
                     return Err(StoreError::conflict(format!(
                         "Collaborative {} document \"{}\" already exists.",
                         request.document.entity, request.document.resource_id
@@ -1999,8 +2090,8 @@ impl CollaborationService {
                     operation_id_collision(&request.document, &request.operation_id).into(),
                 );
             }
-            // A retry is answered with what its operation left, before
-            // anything is judged of it again.
+            // A retry is answered as a duplicate with the document as it
+            // stands, before anything is judged of it again.
             if let Some(resident) = &read {
                 if let Some(retained) = resident
                     .envelope
@@ -2015,11 +2106,7 @@ impl CollaborationService {
                         )
                         .into());
                     }
-                    let retry = match retried {
-                        Retried::ByUpdate => retained.update_sha256 == sha256_hex(&imported_update),
-                        Retried::ByPrincipal => retained.actor == request.actor,
-                    };
-                    if !retry {
+                    if !retried.recognises(retained, request, &imported_update) {
                         return Err(operation_id_collision(
                             &request.document,
                             &request.operation_id,
@@ -3041,7 +3128,7 @@ fn load_authoring_document(
 
 /// The update of the operation `operation_id` that `resident` retains. An
 /// edit whose operation is retained is not prepared again: its import is
-/// recognised as a retry and answered with what the operation left.
+/// recognised as a retry and answered as a duplicate.
 fn retained_update(resident: &Resident, operation_id: &str) -> Option<String> {
     resident
         .envelope
@@ -3049,6 +3136,24 @@ fn retained_update(resident: &Resident, operation_id: &str) -> Option<String> {
         .iter()
         .find(|operation| operation.operation_id == operation_id)
         .map(|operation| operation.update_base64.clone())
+}
+
+/// The update of the operation `operation_id` that `resident` retains as the
+/// operation that made its document.
+fn retained_creation(resident: &Resident, operation_id: &str) -> Option<String> {
+    resident
+        .envelope
+        .retained_operations
+        .iter()
+        .find(|operation| made_its_document(operation) && operation.operation_id == operation_id)
+        .map(|operation| operation.update_base64.clone())
+}
+
+/// Whether `operation` made its document: the import, creation or seed
+/// committed as the first of the document's history. A later operation of
+/// the same history is an edit.
+fn made_its_document(operation: &CollaborationOperation) -> bool {
+    operation.sequence == 1
 }
 
 /// The refusal of an operation id an operation the import is not a retry of

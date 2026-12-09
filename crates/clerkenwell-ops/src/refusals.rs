@@ -14,6 +14,7 @@ pub(crate) const STORE_REFUSALS: &[(&str, Category)] = &[
     ("collaboration_document_not_found", Category::NotFound),
     ("not_found", Category::NotFound),
     ("history_unavailable", Category::NotFound),
+    ("collaboration_document_exists", Category::Conflict),
     ("collaboration_revision", Category::Conflict),
     ("collaboration_policy", Category::Conflict),
     ("collaboration_resync_required", Category::Conflict),

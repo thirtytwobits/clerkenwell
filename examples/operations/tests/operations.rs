@@ -169,6 +169,158 @@ async fn a_document_is_read_and_edited_from_the_etag_it_was_read_at() {
     assert_eq!(details["current_etag"], edited["etag"]);
 }
 
+/// The creation of the task `id`, titled `title`, as the operation
+/// `operation_id` names.
+fn creation(id: &str, operation_id: &str, title: &str) -> Value {
+    let mut create = task(id);
+    create["operation_id"] = json!(operation_id);
+    create["document"] = json!({ "title": title, "notes": "", "status": "open" });
+    create
+}
+
+#[tokio::test]
+async fn a_document_is_created_as_the_caller_and_then_read() {
+    let set = composed(server());
+    let mut create = creation("task-trip", "plan", "Plan the trip");
+    create["intent"] = json!("start planning");
+
+    let created = result(&set, "clerkenwell.document.create", create).await;
+
+    assert_eq!(created["document"]["title"], "Plan the trip");
+    assert_eq!(created["duplicate"], false);
+    let read = result(&set, "clerkenwell.document.get", task("task-trip")).await;
+    assert_eq!(read["document"], created["document"]);
+    assert_eq!(read["etag"], created["etag"]);
+    let history = result(&set, "clerkenwell.document.history", task("task-trip")).await;
+    let [first] = history["records"].as_array().expect("records").as_slice() else {
+        panic!("one change: {history}");
+    };
+    assert_eq!(first["actorid"], "person");
+    assert_eq!(first["actorkind"], "human");
+    assert_eq!(first["intent"], "start planning");
+    assert_eq!(first["data"]["operation_id"], "plan");
+    let listed = result(
+        &set,
+        "clerkenwell.document.list",
+        json!({ "entity": "Task" }),
+    )
+    .await;
+    let ids: Vec<&Value> = listed["documents"]
+        .as_array()
+        .expect("documents")
+        .iter()
+        .map(|document| &document["id"])
+        .collect();
+    assert!(ids.contains(&&json!("task-trip")), "{ids:?}");
+}
+
+#[tokio::test]
+async fn a_retried_creation_is_answered_as_a_duplicate() {
+    let set = composed(server());
+    let create = creation("task-trip", "plan", "Plan the trip");
+
+    let created = result(&set, "clerkenwell.document.create", create.clone()).await;
+    let retried = result(&set, "clerkenwell.document.create", create).await;
+
+    assert_eq!(retried["duplicate"], true);
+    assert_eq!(retried["etag"], created["etag"]);
+    assert_eq!(retried["document"], created["document"]);
+}
+
+#[tokio::test]
+async fn a_creation_under_an_id_the_store_holds_is_refused_and_changes_nothing() {
+    let set = composed(server());
+    let before = result(&set, "clerkenwell.document.get", task("task-1")).await;
+
+    let refused = refusal(
+        &set,
+        person(),
+        "clerkenwell.document.create",
+        creation("task-1", "replace", "Replace the report"),
+    )
+    .await;
+
+    assert_eq!(refused.code, "collaboration_document_exists");
+    assert_eq!(refused.category, Category::Conflict);
+    let after = result(&set, "clerkenwell.document.get", task("task-1")).await;
+    assert_eq!(after, before);
+}
+
+#[tokio::test]
+async fn a_creation_the_application_refuses_is_refused_as_validation_failed_and_stores_nothing() {
+    let set = composed(server());
+
+    let refused = refusal(
+        &set,
+        person(),
+        "clerkenwell.document.create",
+        creation("task-trip", "untitled", ""),
+    )
+    .await;
+
+    assert_eq!(refused.code, "validation_failed");
+    assert_eq!(refused.category, Category::InvalidInput);
+    let absent = refusal(
+        &set,
+        person(),
+        "clerkenwell.document.get",
+        task("task-trip"),
+    )
+    .await;
+    assert_eq!(absent.code, "collaboration_document_not_found");
+}
+
+#[tokio::test]
+async fn the_application_s_policy_judges_a_creation_by_the_id_it_names() {
+    let set = composed(server());
+    // The store holds the private task, so its owner's creation reaches the
+    // store and is refused there; another grant's is refused before it runs.
+    let create = creation(PRIVATE_TASK, "surprise", "Plan another surprise");
+
+    let refused = refusal(
+        &set,
+        person(),
+        "clerkenwell.document.create",
+        create.clone(),
+    )
+    .await;
+    let owned = refusal(
+        &set,
+        grant("owner", EVERY_SCOPE),
+        "clerkenwell.document.create",
+        create,
+    )
+    .await;
+
+    assert_eq!(refused.code, "forbidden");
+    assert_eq!(refused.evidence, Evidence::NotDispatched);
+    assert_eq!(owned.code, "collaboration_document_exists");
+}
+
+#[tokio::test]
+async fn a_creation_is_refused_to_a_grant_without_the_write_scope() {
+    let set = composed(server());
+
+    let refused = refusal(
+        &set,
+        grant("person", &[clerkenwell_ops::DOCUMENTS_READ]),
+        "clerkenwell.document.create",
+        creation("task-trip", "plan", "Plan the trip"),
+    )
+    .await;
+
+    assert_eq!(refused.category, Category::Refused);
+    assert_eq!(refused.evidence, Evidence::NotDispatched);
+    let absent = refusal(
+        &set,
+        person(),
+        "clerkenwell.document.get",
+        task("task-trip"),
+    )
+    .await;
+    assert_eq!(absent.code, "collaboration_document_not_found");
+}
+
 #[tokio::test]
 async fn an_edit_the_application_refuses_is_refused_as_validation_failed() {
     let set = composed(server());
@@ -321,7 +473,7 @@ async fn the_generated_operations_leave_the_private_task_out() {
 }
 
 #[tokio::test]
-async fn a_whole_document_edit_is_idempotent_and_a_text_edit_is_not() {
+async fn a_creation_and_a_whole_document_edit_are_idempotent_and_a_text_edit_is_not() {
     let set = composed(server());
     let idempotent = |name: &str| {
         set.operations()
@@ -330,6 +482,7 @@ async fn a_whole_document_edit_is_idempotent_and_a_text_edit_is_not() {
             .idempotent
     };
 
+    assert!(idempotent("clerkenwell.document.create"));
     assert!(idempotent("clerkenwell.document.edit"));
     assert!(!idempotent("clerkenwell.document.editText"));
 }
@@ -369,7 +522,7 @@ async fn an_edit_retried_once_its_operation_is_no_longer_retained_is_refused_as_
 }
 
 #[tokio::test]
-async fn an_edit_under_a_blank_operation_id_is_refused_as_invalid_input() {
+async fn a_write_under_a_blank_operation_id_is_refused_as_invalid_input() {
     let set = composed(server());
     let first = result(&set, "clerkenwell.document.get", task("task-1")).await;
     let second = result(&set, "clerkenwell.document.get", task("task-2")).await;
@@ -385,6 +538,10 @@ async fn an_edit_under_a_blank_operation_id_is_refused_as_invalid_input() {
     text["replacement"] = json!("Blank.");
 
     for (name, input) in [
+        (
+            "clerkenwell.document.create",
+            creation("task-trip", " ", "Plan the trip"),
+        ),
         ("clerkenwell.document.edit", edit),
         ("clerkenwell.document.editText", text),
     ] {
