@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- `clerkenwell-ops` takes `clerkenwell-axum` without its default features, so a consumer of
+  `clerkenwell-ops` builds the WebSocket server only when the consumer asks `clerkenwell-axum`
+  for `websocket`.
+
 ## 0.23.0
 
 ### Breaking
