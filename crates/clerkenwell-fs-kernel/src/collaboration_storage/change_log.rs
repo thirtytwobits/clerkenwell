@@ -3,12 +3,14 @@
 //! The change log of a file-backed store.
 //!
 //! `changes.ndjson` holds one line for each write to an envelope: the document, the version the
-//! write leaves the envelope at, and the entries the write logs. A write appends its line and
-//! then changes its envelope, both under `changes.lock`, the store's write lock, so the last
-//! line may be of a write that was stopped before it changed its envelope. The last line is part of the log only while its
-//! document's envelope is at the version the line names: a read passes over a last line whose
-//! envelope is not, and the next write replaces that line. Every write appends a line, so the
-//! last line is always of the last write to its document.
+//! write leaves the envelope at, and the entries the write logs. A write appends its line,
+//! changes its envelope and then appends an empty line, all under `changes.lock`, the store's
+//! write lock. A line that an empty line or another write's line follows is part of the log,
+//! whatever its document's envelope holds afterwards.
+//!
+//! A last line that nothing follows is of a write that was stopped. The stopped write's line is
+//! part of the log when its document's envelope is at the version the line names: a read passes
+//! over a last line whose envelope is not, and the next write replaces that line.
 
 use super::{append_record, complete_length, complete_within, FileCollaborationStorage, Place};
 use crate::hashing::sha256_hex;
@@ -16,7 +18,7 @@ use clerkenwell_store::{
     CollaborationDocumentId, JournalPosition, LoggedChange, StoreError, StoreResult,
 };
 use serde::{Deserialize, Serialize};
-use std::io::{BufRead, BufReader, Seek, SeekFrom};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write as _};
 
 pub(super) const CHANGE_LOG_FILE: &str = "changes.ndjson";
 const CHANGE_LOG_LOCK_FILE: &str = "changes.lock";
@@ -54,16 +56,38 @@ fn reading(error: impl std::fmt::Display) -> StoreError {
     ))
 }
 
-/// The write whose line starts at `start`, and where the line after it starts.
-fn write_at(file: &mut std::fs::File, start: u64) -> StoreResult<(Write, u64)> {
+/// The first write whose line starts in `start..end`, where its line starts, and where the line
+/// after it starts. `start` is where a line starts. `None` when only empty lines start there.
+fn write_from(
+    file: &mut std::fs::File,
+    start: u64,
+    end: u64,
+) -> StoreResult<Option<(Write, u64, u64)>> {
+    file.seek(SeekFrom::Start(start)).map_err(reading)?;
+    let mut lines = BufReader::new(&mut *file);
+    let mut start = start;
     let mut line = Vec::new();
-    file.seek(SeekFrom::Start(start))
-        .and_then(|_| BufReader::new(&mut *file).read_until(b'\n', &mut line))
+    while start < end {
+        line.clear();
+        let length = lines.read_until(b'\n', &mut line).map_err(reading)? as u64;
+        if line != b"\n" {
+            let write = serde_json::from_slice(&line).map_err(|error| {
+                StoreError::internal(format!("Invalid collaboration change log line: {error}"))
+            })?;
+            return Ok(Some((write, start, start + length)));
+        }
+        start += length;
+    }
+    Ok(None)
+}
+
+/// Whether the byte of `file` at `at` is a newline.
+fn newline_at(file: &mut std::fs::File, at: u64) -> StoreResult<bool> {
+    let mut byte = [0];
+    file.seek(SeekFrom::Start(at))
+        .and_then(|_| file.read_exact(&mut byte))
         .map_err(reading)?;
-    let write = serde_json::from_slice(&line).map_err(|error| {
-        StoreError::internal(format!("Invalid collaboration change log line: {error}"))
-    })?;
-    Ok((write, start + line.len() as u64))
+    Ok(byte == *b"\n")
 }
 
 /// The entries after `after` among the lines in the first `end` bytes of `file`, oldest first
@@ -74,23 +98,25 @@ fn entries_after(
     after: u64,
     limit: usize,
 ) -> StoreResult<Vec<LoggedChange>> {
-    // No line that starts before `low` holds an entry after `after`. The line that starts at
-    // `high` holds one or follows a line that does, unless `high` is the end.
+    // No write's line that starts before `low` holds an entry after `after`. A line starts at
+    // `high`, and the first write's line at or after `high` holds an entry after `after` or
+    // follows a line that does, unless `high` is the end.
     let (mut low, mut high) = (0, end);
     while high - low > SCANNED {
         let middle = low + (high - low) / 2;
-        let start = complete_within(file, middle).map_err(reading)?;
-        let (write, next) = write_at(file, start)?;
-        if write.next() > after.saturating_add(1) {
-            high = start;
-        } else {
-            low = next;
+        let line = complete_within(file, middle).map_err(reading)?;
+        match write_from(file, line, high)? {
+            Some((write, start, _)) if write.next() > after.saturating_add(1) => high = start,
+            Some((_, _, next)) => low = next,
+            None => high = line,
         }
     }
     let mut entries = Vec::new();
     let mut start = low;
-    while start < end && entries.len() < limit {
-        let (write, next) = write_at(file, start)?;
+    while entries.len() < limit {
+        let Some((write, _, next)) = write_from(file, start, end)? else {
+            break;
+        };
         let document = CollaborationDocumentId::new(write.entity, write.resource_id);
         entries.extend(
             (write.sequence..)
@@ -122,13 +148,14 @@ pub(super) struct ChangeLog<'a> {
 impl ChangeLog<'_> {
     /// Appends the line of a write that leaves `document`'s envelope at `version` and logs
     /// `entries`, in place of whatever the file holds past the log's end. The writer then
-    /// changes the envelope.
+    /// changes the envelope and calls [`Self::settle`].
     pub(super) fn append(
         &mut self,
         document: &CollaborationDocumentId,
         version: Option<&str>,
         entries: Vec<Option<JournalPosition>>,
     ) -> StoreResult<()> {
+        let logged = entries.len() as u64;
         let mut line = serde_json::to_vec(&Write {
             sequence: self.next,
             entity: document.entity.clone(),
@@ -146,18 +173,34 @@ impl ChangeLog<'_> {
             |file| durability.sync(file),
             || durability.sync_dir(&self.records.dir),
         )
-        .map_err(|error| {
-            StoreError::internal(format!(
-                "Could not append to the collaboration change log: {error}"
-            ))
-        })
+        .map_err(appending)?;
+        self.end += line.len() as u64;
+        self.next += logged;
+        Ok(())
     }
+
+    /// Appends the empty line that follows the line of a write that changed its envelope. The
+    /// empty line needs no sync: without it, the envelope says whether the write changed it.
+    pub(super) fn settle(&mut self) -> StoreResult<()> {
+        self.file
+            .seek(SeekFrom::Start(self.end))
+            .and_then(|_| self.file.write_all(b"\n"))
+            .map_err(appending)?;
+        self.end += 1;
+        Ok(())
+    }
+}
+
+fn appending(error: std::io::Error) -> StoreError {
+    StoreError::internal(format!(
+        "Could not append to the collaboration change log: {error}"
+    ))
 }
 
 impl FileCollaborationStorage {
     /// Runs `write` while holding the store's write lock, the lock file of the change log. A
-    /// write to an envelope appends its line to the log it is given and then changes the
-    /// envelope.
+    /// write to an envelope appends its line to the log it is given, changes the envelope and
+    /// settles the line.
     pub(super) fn writing<T>(
         &self,
         write: impl FnOnce(&mut ChangeLog<'_>) -> StoreResult<T>,
@@ -196,16 +239,26 @@ impl FileCollaborationStorage {
     }
 
     /// How many of `file`'s bytes are the log's, and the sequence the next entry takes. The
-    /// bytes after the last line end are an append that did not finish. The last line is the
-    /// log's when its document's envelope is at the version the line names, and is otherwise of
-    /// a write that was stopped before it changed the envelope.
+    /// bytes after the last line end are an append that did not finish. A last write's line
+    /// that an empty line follows is the log's. A last write's line that nothing follows is of
+    /// a write that was stopped: the line is the log's when its document's envelope is at the
+    /// version the line names, and is otherwise of a write that did not change the envelope.
     fn log_end(&self, file: &mut std::fs::File) -> StoreResult<(u64, u64)> {
         let complete = complete_length(file).map_err(reading)?;
         if complete == 0 {
             return Ok((0, 1));
         }
-        let start = complete_within(file, complete - 1).map_err(reading)?;
-        let (write, _) = write_at(file, start)?;
+        let settled = complete > 1 && newline_at(file, complete - 2)?;
+        let line_end = complete - u64::from(settled);
+        let line = complete_within(file, line_end - 1).map_err(reading)?;
+        let Some((write, start, _)) = write_from(file, line, line_end)? else {
+            return Err(StoreError::internal(
+                "Invalid collaboration change log: no write's line ends the log.",
+            ));
+        };
+        if settled {
+            return Ok((complete, write.next()));
+        }
         let document =
             CollaborationDocumentId::new(write.entity.clone(), write.resource_id.clone());
         let kept = match self.entity_dir(&document.entity)? {
@@ -226,7 +279,6 @@ mod tests {
     use crate::clock::WallClock;
     use crate::durability::WriteDurability;
     use clerkenwell_store::CollaborationStoragePort;
-    use std::io::Write as _;
     use std::path::Path;
     use std::time::UNIX_EPOCH;
 
@@ -369,6 +421,84 @@ mod tests {
             logged.push(entry(logged.len() as u64 + 1, &next, generation));
             assert_eq!(log(&storage), logged);
         }
+    }
+
+    /// A write that finished stays in the log whatever becomes of its envelope afterwards: the
+    /// log holds the write's entry, and the next write's entry takes the sequence after it.
+    ///
+    /// The test damages an envelope through the file system, as a program other than the store
+    /// would, after each of three writes: it removes the first envelope of a document, puts
+    /// other bytes in place of an envelope a write replaced, and puts an envelope back where a
+    /// write removed one. After each it reads the log and writes through the store again. The
+    /// second of those writes removes the damaged envelope, as a reset of a document the store
+    /// cannot read does.
+    #[test]
+    fn a_finished_write_stays_in_the_log_whatever_becomes_of_its_envelope() {
+        let root = tempfile::tempdir().unwrap();
+        let storage = storage(root.path());
+        let (first, second, third) = (note("a"), note("b"), note("c"));
+        let removal = |sequence, document: &CollaborationDocumentId| LoggedChange {
+            sequence,
+            document: document.clone(),
+            position: None,
+        };
+
+        write(&storage, &first, b"one", &[1]);
+        std::fs::remove_file(storage.source(&first)).unwrap();
+        let mut logged = vec![entry(1, &first, 1)];
+        assert_eq!(log(&storage), logged, "after the first envelope is removed");
+
+        write(&storage, &second, b"one", &[1]);
+        write(&storage, &second, b"two", &[2]);
+        std::fs::write(storage.source(&second), b"damaged").unwrap();
+        logged.extend([entry(2, &second, 1), entry(3, &second, 2)]);
+        assert_eq!(log(&storage), logged, "after an envelope is damaged");
+
+        let damaged = sha256_hex(b"damaged");
+        assert!(storage.compare_and_remove(&second, &damaged).unwrap());
+        std::fs::write(storage.source(&second), b"put back").unwrap();
+        logged.push(removal(4, &second));
+        assert_eq!(
+            log(&storage),
+            logged,
+            "after a removed envelope is put back"
+        );
+
+        write(&storage, &third, b"one", &[1]);
+        logged.push(entry(5, &third, 1));
+        assert_eq!(log(&storage), logged);
+    }
+
+    /// A write that was stopped after it changed its envelope and before it appended its empty
+    /// line is part of the log: the log holds the write's entries, and the next write's entry
+    /// takes the sequence after them.
+    ///
+    /// The test makes the stopped write by appending the write's line under the log's lock, as
+    /// a write does, and putting the bytes the line names in place of the envelope.
+    #[test]
+    fn a_write_stopped_after_it_changed_its_envelope_is_logged() {
+        let root = tempfile::tempdir().unwrap();
+        let storage = storage(root.path());
+        let (document, other) = (note("a"), note("b"));
+        write(&storage, &document, b"one", &[1]);
+
+        storage
+            .writing(|log| {
+                let positions = vec![Some(position(2)), Some(position(3))];
+                log.append(&document, Some(&sha256_hex(b"two")), positions)
+            })
+            .unwrap();
+        std::fs::write(storage.source(&document), b"two").unwrap();
+        let mut logged = vec![
+            entry(1, &document, 1),
+            entry(2, &document, 2),
+            entry(3, &document, 3),
+        ];
+        assert_eq!(log(&storage), logged);
+
+        write(&storage, &other, b"one", &[1]);
+        logged.push(entry(4, &other, 1));
+        assert_eq!(log(&storage), logged);
     }
 
     /// Bytes after the log's last line end are an append that did not finish: they are no entry,

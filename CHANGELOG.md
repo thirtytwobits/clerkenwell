@@ -15,7 +15,6 @@
   keeps no lock file beside the envelopes. A process on an earlier release orders writers by a
   lock file for each document, so the two do not hold each other out: run one release against a
   root.
-
 - `GeneratedCommandSpec` holds `changes_state`. Code that builds a spec by hand sets the field, and
   generated bindings are regenerated.
 
