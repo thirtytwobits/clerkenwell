@@ -562,6 +562,7 @@ mod tests {
                 retained_operations: 8,
                 attempts: NonZeroU32::MIN,
                 backoff: Duration::ZERO,
+                proposals: clerkenwell_store::ProposalPolicy::WhenHumanPresent,
             },
             PeerKey::new([7; 32]).unwrap(),
             "clerkenwell-fs-test",

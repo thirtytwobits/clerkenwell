@@ -256,6 +256,7 @@ struct clerkenwell_store::CommitPolicy
 derive clerkenwell_store::CommitPolicy: Clone, Copy, Debug, Eq, PartialEq
 field clerkenwell_store::CommitPolicy::attempts: NonZeroU32
 field clerkenwell_store::CommitPolicy::backoff: Duration
+field clerkenwell_store::CommitPolicy::proposals: ProposalPolicy
 field clerkenwell_store::CommitPolicy::retained_operations: usize
 struct clerkenwell_store::DocumentPresence { .. }
 derive clerkenwell_store::DocumentPresence: Debug

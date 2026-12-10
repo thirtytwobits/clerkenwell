@@ -39,6 +39,7 @@ fn authoring() -> AuthoringStates {
             retained_operations: 8,
             attempts: NonZeroU32::MIN,
             backoff: Duration::ZERO,
+            proposals: clerkenwell_store::ProposalPolicy::WhenHumanPresent,
         },
         PeerKey::new([7; 32]).unwrap(),
     );

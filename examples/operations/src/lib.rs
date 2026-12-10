@@ -89,6 +89,7 @@ pub const COMMIT_POLICY: CommitPolicy = CommitPolicy {
         None => panic!("attempts are non-zero"),
     },
     backoff: Duration::from_millis(2),
+    proposals: clerkenwell_store::ProposalPolicy::WhenHumanPresent,
 };
 
 static REGISTRY: ProjectionRegistry = ProjectionRegistry::new(

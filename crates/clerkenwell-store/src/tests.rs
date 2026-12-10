@@ -101,6 +101,7 @@ const POLICY: CommitPolicy = CommitPolicy {
         None => panic!("attempts are non-zero"),
     },
     backoff: Duration::from_millis(2),
+    proposals: ProposalPolicy::WhenHumanPresent,
 };
 
 /// A validator that accepts every document.

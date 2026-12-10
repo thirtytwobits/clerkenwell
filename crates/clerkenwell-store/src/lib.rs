@@ -755,8 +755,9 @@ pub trait CollaborationStoragePort: std::fmt::Debug + Send + Sync {
     fn discard_audit_before(&self, unix_ms: u128) -> StoreResult<usize>;
 }
 
-/// How a service commits imports: the history each envelope keeps, and how
-/// it tries again when another writer commits first.
+/// How a service commits imports: the history each envelope keeps, how it
+/// tries again when another writer commits first, and the proposal policy
+/// each document starts with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CommitPolicy {
     /// Operations an envelope keeps past its checkpoint. An import retried
@@ -767,6 +768,9 @@ pub struct CommitPolicy {
     /// The bound on the pause before an import's second attempt. Each later
     /// bound doubles, and each pause is a random fraction of its bound.
     pub backoff: Duration,
+    /// The proposal policy of a document the service creates. The document
+    /// keeps the policy until `set_proposal_policy` gives it another.
+    pub proposals: ProposalPolicy,
 }
 
 /// Entity-neutral collaboration transaction service.
@@ -1590,7 +1594,7 @@ impl CollaborationService {
             .unwrap_or_else(new_incarnation);
         Ok(DurableCollaborationEnvelope {
             history: None,
-            proposal_policy: current.map(|e| e.proposal_policy).unwrap_or_default(),
+            proposal_policy: current.map_or(self.policy.proposals, |e| e.proposal_policy),
             proposals: current
                 .filter(|e| e.incarnation == incarnation)
                 .map(|e| e.proposals.clone())
@@ -2222,7 +2226,7 @@ impl CollaborationService {
                     DurableCollaborationEnvelope {
                         history: None,
                         proposals: Default::default(),
-                        proposal_policy: Default::default(),
+                        proposal_policy: self.policy.proposals,
                         envelope_version: ENVELOPE_VERSION,
                         entity: request.document.entity.clone(),
                         resource_id: request.document.resource_id.clone(),
