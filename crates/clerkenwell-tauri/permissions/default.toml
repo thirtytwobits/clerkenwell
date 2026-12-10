@@ -1,0 +1,5 @@
+"$schema" = "schemas/schema.json"
+
+[default]
+description = "Opens a projection session, sends its frames and closes it."
+permissions = ["allow-open", "allow-send", "allow-close"]

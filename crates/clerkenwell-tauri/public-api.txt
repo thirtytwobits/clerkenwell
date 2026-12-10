@@ -1,0 +1,10 @@
+# The public API of clerkenwell_tauri. Written by `cargo run -p clerkenwell-public-api`.
+# Types named from: clerkenwell_axum, clerkenwell_events, clerkenwell_session, tauri
+
+const clerkenwell_tauri::PLUGIN: &str
+fn clerkenwell_tauri::init<R, A>(server: Arc<ProjectionServer<A>>, principal: impl Fn(&Webview<R>) -> Option<Principal> + Send + Sync + 'static) -> TauriPlugin<R> where R: Runtime, A: ProjectionHost<Failure = RpcFailure> + Send + 'static, A::Snapshot: 'static, A::Patch: Sync + 'static, A::Delivery: Sync + 'static, A::MutationResult: 'static, A::CommandResult: 'static, A::Announcement: 'static,
+#[cfg(feature = "testing")] async fn clerkenwell_tauri::testing::close<R: Runtime>(webview: &Webview<R>, session: u64) -> Result<(), String>
+#[cfg(feature = "testing")] async fn clerkenwell_tauri::testing::open<R: Runtime>(webview: &Webview<R>, on_message: impl Fn(String) + Send + Sync + 'static) -> Result<u64, String>
+#[cfg(feature = "testing")] fn clerkenwell_tauri::testing::page_loading<R: Runtime>(webview: &Webview<R>)
+#[cfg(feature = "testing")] async fn clerkenwell_tauri::testing::send<R: Runtime>(webview: &Webview<R>, session: u64, text: String) -> Result<(), String>
+#[cfg(feature = "testing")] fn clerkenwell_tauri::testing::window_destroyed<R: Runtime>(app: &impl Manager<R>, window: &str)

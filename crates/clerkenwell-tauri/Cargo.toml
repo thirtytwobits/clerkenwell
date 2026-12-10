@@ -1,0 +1,33 @@
+[package]
+name = "clerkenwell-tauri"
+description = "Projection sessions over Tauri's IPC"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+# Tauri reads a plugin's permissions through this key, which names the plugin.
+links = "clerkenwell-tauri"
+
+[dependencies]
+clerkenwell-axum = { path = "../clerkenwell-axum", default-features = false }
+clerkenwell-events = { path = "../clerkenwell-events" }
+clerkenwell-session = { path = "../clerkenwell-session" }
+futures-util = { version = "0.3.32", default-features = false, features = ["sink", "std"] }
+serde.workspace = true
+serde_json.workspace = true
+tauri = { version = "2.13.0", default-features = false }
+tokio = { version = "1.50.0", features = ["sync"] }
+
+[build-dependencies]
+tauri-plugin = { version = "2.7.4", features = ["build"] }
+
+[features]
+# The plugin's commands as functions, for Clerkenwell's own tests.
+testing = []
+
+[dev-dependencies]
+clerkenwell-tauri = { path = ".", features = ["testing"] }
+clerkenwell-schema = { path = "../clerkenwell-schema" }
+tauri = { version = "2.13.0", default-features = false, features = ["test"] }
+tokio = { version = "1.50.0", features = ["macros", "rt-multi-thread", "sync", "time"] }

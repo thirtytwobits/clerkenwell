@@ -5,6 +5,7 @@
   "files": [
     "clerkenwell-client-*.tgz",
     "clerkenwell-react-*.tgz",
+    "clerkenwell-tauri-*.tgz",
     "clerkenwell-docs-v*.tar.gz"
   ],
   "steps": {

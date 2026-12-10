@@ -1,0 +1,33 @@
+{
+  "name": "@clerkenwell/tauri",
+  "version": "0.27.0",
+  "description": "Tauri transport for @clerkenwell/client: a frame transport over the commands of the clerkenwell-tauri plugin.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "exports": {
+    ".": {
+      "@clerkenwell/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "src"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "prepack": "npm run build",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "node --conditions=@clerkenwell/source --import tsx --test \"tests/**/*.test.ts\""
+  },
+  "dependencies": {
+    "@clerkenwell/client": "0.27.0"
+  },
+  "devDependencies": {
+    "@tauri-apps/api": "^2.13.0"
+  }
+}
