@@ -47,8 +47,8 @@ jobs:
       - name: Install the npm workspace
         run: npm ci
 
-      - name: Install GTK for the Tauri plugin
-        run: sudo apt-get update && sudo apt-get install --no-install-recommends -y libgtk-3-dev
+      - name: Install GTK and WebKitGTK for the Tauri plugin
+        run: sudo apt-get update && sudo apt-get install --no-install-recommends -y libgtk-3-dev libwebkit2gtk-4.1-dev
 
       - name: Format
         run: cargo fmt --all --check
@@ -117,8 +117,8 @@ jobs:
       - name: Install the npm workspace
         run: npm ci
 
-      - name: Install GTK for the Tauri plugin
-        run: sudo apt-get update && sudo apt-get install --no-install-recommends -y libgtk-3-dev
+      - name: Install GTK and WebKitGTK for the Tauri plugin
+        run: sudo apt-get update && sudo apt-get install --no-install-recommends -y libgtk-3-dev libwebkit2gtk-4.1-dev
 
       - name: Clippy
         run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
@@ -147,8 +147,8 @@ jobs:
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@v2
 
-      - name: Install GTK for the Tauri plugin
-        run: sudo apt-get update && sudo apt-get install --no-install-recommends -y libgtk-3-dev
+      - name: Install GTK and WebKitGTK for the Tauri plugin
+        run: sudo apt-get update && sudo apt-get install --no-install-recommends -y libgtk-3-dev libwebkit2gtk-4.1-dev
 
       - name: Build the documentation
         run: cargo doc --workspace --all-features --no-deps --locked
@@ -280,8 +280,8 @@ jobs:
       - name: Install the npm workspace
         run: npm ci
 
-      - name: Install GTK for the Tauri plugin
-        run: sudo apt-get update && sudo apt-get install --no-install-recommends -y libgtk-3-dev
+      - name: Install GTK and WebKitGTK for the Tauri plugin
+        run: sudo apt-get update && sudo apt-get install --no-install-recommends -y libgtk-3-dev libwebkit2gtk-4.1-dev
 
       - name: Test
         run: cargo +1.95.0 test --workspace --all-features --locked
