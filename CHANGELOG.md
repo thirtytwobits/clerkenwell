@@ -16,6 +16,9 @@
 - A deletion's tombstone keeps the checkpoint the deletion removed and the principal each of its
   peers is bound to. An earlier release refuses such a tombstone as corrupt: run one release
   against a root.
+- `CommitPolicy` holds `proposals`, the proposal policy of each document its service creates.
+  Code that builds a `CommitPolicy` sets the field: `ProposalPolicy::WhenHumanPresent` keeps the
+  policy a document started with in earlier releases.
 
 ### Added
 

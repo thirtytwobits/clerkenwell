@@ -177,10 +177,11 @@ merges those operations with the live document, runs the field policies and appl
 and saves the commit and decision in one conditional write. Its journal event names the proposer
 as actor, the proposal ID as operation ID, and the reviewer in `data.accepted_by`.
 
-Direct agent edits require review while a human subscribes to the document's authoring state,
-history or proposals. Each subscription holds presence until it ends. A host can set the
-document's durable `ProposalPolicy` to allow direct agent edits or require review regardless of
-presence. A field's `writers` override can require `propose` for a writer kind. Approval then
+A document's durable `ProposalPolicy` says when an agent's direct edit requires review: while a
+human subscribes to the document's authoring state, history or proposals, always, or never. Each
+subscription holds presence until it ends. A document starts with the policy the `CommitPolicy`
+of the service that creates it names, and `CollaborationService::set_proposal_policy` gives a
+document another. A field's `writers` override can require `propose` for a writer kind. Approval then
 applies the field's underlying conflict policy. A refused direct edit carries `proposal_required`.
 
 The Clapham resource `clerkenwell://{entity}/{id}/proposals` reads the proposal list. Store
