@@ -51,7 +51,7 @@ root.
 
 | Package | Owns |
 |---|---|
-| `@clerkenwell/client` | plan types, the authoring state generated bindings re-export, projection materialisation and subscriptions, the projection protocol over a JSON-RPC WebSocket with reconnection, the authoring runtime and its persisted form, text bindings, field conflict policy |
+| `@clerkenwell/client` | plan types, the authoring state generated bindings re-export, projection materialisation and subscriptions, the projection protocol over a JSON-RPC WebSocket with reconnection, the authoring runtime and its persisted form, live documents, text bindings, field conflict policy |
 | `@clerkenwell/client/replica` | plan-driven Loro replicas, read and written as an application's drafts; the package's only importer of `loro-crdt` |
 | `@clerkenwell/tauri` | a frame transport over the commands of the `clerkenwell-tauri` plugin, called through the `@tauri-apps/api/core` module the application passes it |
 | `@clerkenwell/prosemirror` | a ProseMirror plugin that shows text fields in the nodes an application names: the editor's edits to each field's text binding, each binding's changes to the editor, the editor's undo steps across the fields, kept in the editor's order or in the order the application gives, and the hold on imports while the editor composes |
@@ -71,6 +71,20 @@ the member at each path where a replica may leave out a member the schema requir
 never materialises a `derivedIdentity` member outside keyed items, materialises a
 `derivedRevision` member only when its caller names a revision, and writes an object only
 beneath a field it writes.
+
+A subscription to the authoring state of a document its store does not hold is accepted with
+`absent` and sent no snapshot. The subscription sends the document's state once the store holds
+the document, and `watchProjection` gives its caller `null` until then, as after a removal.
+
+`openLiveDocument` keeps one collaborative document's session in an authoring runtime in step
+with its store over a projection session. It watches the document's authoring state and gives
+the runtime each accepted state, a replaced history and a removal. A live document has no
+session while its store holds no document. It sends the operations the
+session's replica made since the newest accepted state as one frontier-fenced import, one import
+at a time, after a delay the application gives. An edit made while an import is on its way goes
+in the next. Operations the store refused wait until the draft changes, and an import lost with
+its connection goes again under its id when the connection returns. The application supplies the
+entity's replicas, which `CollaborationDrafts` of `@clerkenwell/client/replica` is.
 
 ## Document history
 

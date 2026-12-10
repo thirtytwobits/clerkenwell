@@ -69,6 +69,12 @@ export interface ProjectionSubscribeAccepted {
    * snapshot follows: it keeps what it holds, at `revision`.
    */
   up_to_date?: boolean;
+  /**
+   * The store holds no document for the authoring state to follow, so no
+   * snapshot follows: the client holds nothing of the document, and the
+   * subscription sends the document's state once the store holds it.
+   */
+  absent?: boolean;
 }
 
 export interface ProjectionResyncAccepted {

@@ -5,6 +5,7 @@ import {
   type ProjectionName,
   type ProjectionNotification,
   type ProjectionParams,
+  type ProjectionSubscribeAccepted,
   type ProjectionTransport,
   type ProjectionTransportEvent
 } from "@clerkenwell/client";
@@ -17,7 +18,7 @@ export function transportHarness() {
   const connections = new Set<(state: ProjectionConnectionState) => void>();
   const pending: Array<{
     params: ProjectionParams<Model, ProjectionName<Model>>;
-    resolve: (value: { subscription_id: number; revision: number; up_to_date?: boolean }) => void;
+    resolve: (value: ProjectionSubscribeAccepted) => void;
     reject: (error: unknown) => void;
   }> = [];
   // What each subscribe said the client holds.

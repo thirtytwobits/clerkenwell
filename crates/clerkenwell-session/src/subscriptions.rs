@@ -356,9 +356,28 @@ impl<P, D: PartialEq + Serialize> ProjectionSubscriptions<P, D> {
                 subscription_id,
                 revision,
                 up_to_date,
+                absent: false,
             },
             events,
         )
+    }
+
+    /// Accepts a subscription to the authoring state of a document its store
+    /// does not hold. The subscription sends its client no snapshot and
+    /// leaves it holding nothing.
+    pub fn accept_absent(
+        &mut self,
+        projection: String,
+        params: Value,
+    ) -> ProjectionSubscribeAccepted {
+        let revision = self.current_revision().max(1);
+        let subscription_id = self.insert(projection, params, revision, 0);
+        ProjectionSubscribeAccepted {
+            subscription_id,
+            revision,
+            up_to_date: false,
+            absent: true,
+        }
     }
 
     /// Records a delivery that follows the one the client held at

@@ -198,6 +198,87 @@ test("a reconnecting watch sends what it holds and keeps its value when the serv
   await watch.unsubscribe();
 });
 
+test("a watch of a document its store does not hold starts from no state and takes the document once stored", async () => {
+  const h = transportHarness();
+  const values: unknown[] = [];
+  const ready = watchProjection({
+    client: h.client,
+    plans: TEST_COMPOSITION_PLANS,
+    projection: "notes.authoringState",
+    params: { note_id: "note-1" },
+    onValue: (value) => values.push(value),
+    onError: (error) => assert.fail(String(error))
+  });
+  await tick();
+  h.pending[0]!.resolve({ subscription_id: 1, revision: 4, absent: true });
+  const watch = await ready;
+  assert.deepEqual(values, [null]);
+
+  const stored = { update_base64: "stored" };
+  h.emit({
+    kind: "patch",
+    subscription_id: 1,
+    from_revision: 4,
+    to_revision: 5,
+    patch: { projection: "notes.authoringState", value: { kind: "replace", state: stored } }
+  });
+
+  assert.deepEqual(values, [null, stored]);
+  await watch.unsubscribe();
+});
+
+test("a reconnecting watch whose document its store holds no longer is left holding no state", async () => {
+  const h = transportHarness();
+  const values: unknown[] = [];
+  const ready = watchProjection({
+    client: h.client,
+    plans: TEST_COMPOSITION_PLANS,
+    projection: "notes.authoringState",
+    params: { note_id: "note-1" },
+    onValue: (value) => values.push(value),
+    onError: (error) => assert.fail(String(error))
+  });
+  await tick();
+  const stored = { update_base64: "stored" };
+  const held = { frontier: "first" };
+  h.pending[0]!.resolve({ subscription_id: 1, revision: 1 });
+  await tick();
+  h.emit({
+    kind: "snapshot",
+    subscription_id: 1,
+    revision: 1,
+    snapshot: { projection: "notes.authoringState", value: stored },
+    held
+  });
+  const watch = await ready;
+
+  h.connection("disconnected");
+  h.connection("connected");
+  await tick();
+  h.pending[1]!.resolve({ subscription_id: 2, revision: 7, absent: true });
+  await tick();
+
+  assert.deepEqual(h.heldSent, [undefined, held]);
+  assert.deepEqual(values, [stored, null]);
+  await watch.unsubscribe();
+});
+
+test("a one-shot subscription to a document its store does not hold resolves with no state", async () => {
+  const h = transportHarness();
+  const subscribing = subscribeProjection({
+    client: h.client,
+    projection: "notes.authoringState",
+    params: { note_id: "note-1" }
+  });
+  await tick();
+  h.pending[0]!.resolve({ subscription_id: 1, revision: 4, absent: true });
+
+  const subscription = await subscribing;
+
+  assert.equal(subscription.snapshot, null);
+  await subscription.unsubscribe();
+});
+
 test("a watch whose last update named nothing it holds resubscribes holding nothing", async () => {
   const h = transportHarness();
   const ready = watchProjection({

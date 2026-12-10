@@ -148,6 +148,7 @@ field clerkenwell_session::ProjectionSubscriptionDiagnostics::params_sha256: Str
 field clerkenwell_session::ProjectionSubscriptionDiagnostics::projection: String
 struct clerkenwell_session::ProjectionSubscriptions<P, D> { .. }
 derive clerkenwell_session::ProjectionSubscriptions: Debug
+impl<P, D: PartialEq + Serialize> fn clerkenwell_session::ProjectionSubscriptions::accept_absent(&mut self, projection: String, params: Value) -> ProjectionSubscribeAccepted
 impl<P, D: PartialEq + Serialize> fn clerkenwell_session::ProjectionSubscriptions::accept_subscription<S>(&mut self, projection: String, params: Value, held: Option<D>, snapshot: NumberedSnapshot<S>, delivered: Option<D>) -> (ProjectionSubscribeAccepted, Vec<ProjectionTransportEvent<S, P>>,)
 impl<P, D> fn clerkenwell_session::ProjectionSubscriptions::all(&self) -> &HashMap<u64, ProjectionSubscription<D>>
 impl<P, D> fn clerkenwell_session::ProjectionSubscriptions::change_revision(&self, publishes: bool) -> u64
@@ -419,6 +420,7 @@ field clerkenwell_session::transport::ProjectionResyncRequest::authoring_frontie
 field clerkenwell_session::transport::ProjectionResyncRequest::subscription_id: u64
 struct clerkenwell_session::transport::ProjectionSubscribeAccepted
 derive clerkenwell_session::transport::ProjectionSubscribeAccepted: Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize
+field clerkenwell_session::transport::ProjectionSubscribeAccepted::absent: bool
 field clerkenwell_session::transport::ProjectionSubscribeAccepted::revision: u64
 field clerkenwell_session::transport::ProjectionSubscribeAccepted::subscription_id: u64
 field clerkenwell_session::transport::ProjectionSubscribeAccepted::up_to_date: bool

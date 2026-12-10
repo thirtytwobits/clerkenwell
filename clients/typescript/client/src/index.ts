@@ -22,7 +22,17 @@ export type {
   RedactedAuthoringSessionDiagnostic
 } from "./authoring-session.js";
 export { AuthoringRuntime, redactedAuthoringRuntimeDiagnostic } from "./authoring-runtime.js";
+export type { AuthoringSessionHandle } from "./authoring-runtime.js";
 export { authoringSessionAcceptsDraft } from "./authoring-state-machine.js";
+
+// A document's session kept in step with its store over a projection session.
+export type {
+  LiveDocument,
+  LiveDocumentOptions,
+  LiveDocumentReplicas,
+  LiveDocumentTransport
+} from "./live-document.js";
+export { openLiveDocument } from "./live-document.js";
 
 // The authoring state every collaborative entity's projection delivers.
 export type {
