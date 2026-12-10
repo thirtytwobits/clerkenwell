@@ -23,7 +23,7 @@ use serde_json::{json, Value};
 
 use bridge::{Bridge, TypeScriptReplica};
 use corpus::{Corpus, EntityFixture};
-use documents::{held_document, text_targets, with_reserved_identities};
+use documents::{held_document, root_trees, text_targets, with_reserved_identities};
 
 /// The revision every materialisation is read at.
 const REVISION: &str = "replica:conformance";
@@ -339,6 +339,122 @@ impl Conformance {
                     expected,
                     "{context}: TypeScript materialises the renamed document"
                 );
+            }
+        }
+    }
+
+    /// Exercises every tree an entity declares outside any keyed item whose
+    /// fixture document holds at least two items, with a third item added.
+    /// One language moves the second item beneath the first and the other
+    /// receives the move, once writing in each language; both must
+    /// materialise the second item beneath the first. The languages then move
+    /// concurrently from one base: each moves one of the first two items
+    /// beneath the other, and each moves the third item beneath a different
+    /// one of them. Both replicas, and a replica receiving the updates in the
+    /// opposite order, must converge on one tree that holds every item once,
+    /// each after its parent.
+    pub fn tree_moves(&self) {
+        for (plan, fixture) in self.fixtures() {
+            for tree in root_trees(plan) {
+                let held = tree.places(&fixture.wire_document);
+                let [(first, _), (second, _), ..] = held.as_slice() else {
+                    continue;
+                };
+                let third = format!("{first}-third");
+                let mut grown = fixture.clone();
+                grown.wire_document = tree.with_item(&fixture.wire_document, &third);
+                let base = &grown.wire_document;
+                let parent_of = |document: &Value, item: &str| {
+                    tree.places(document)
+                        .into_iter()
+                        .find(|(held, _)| held == item)
+                        .unwrap_or_else(|| panic!("{}: {document} holds {item}", plan.name))
+                        .1
+                };
+
+                for rust_writes in [true, false] {
+                    let Pair {
+                        mut rust,
+                        typescript,
+                        frontier,
+                        ..
+                    } = self.pair(plan, &grown);
+                    let moved = tree.beneath(base, second, first);
+                    let context = if rust_writes {
+                        rust.replace_document(&moved)
+                            .unwrap_or_else(|error| panic!("{}: Rust moves: {error}", plan.name));
+                        let update = rust
+                            .export_incremental_update_base64(&frontier)
+                            .expect("Rust exports");
+                        typescript
+                            .import(fixture.schema_version, &update)
+                            .unwrap_or_else(|error| {
+                                panic!("{}: TypeScript imports the move: {error}", plan.name)
+                            });
+                        format!("{} item moved in Rust", plan.name)
+                    } else {
+                        typescript.replace(&moved);
+                        let update = typescript.export_incremental(&frontier);
+                        rust.adopt_versioned_update_base64(fixture.schema_version, &update)
+                            .unwrap_or_else(|error| {
+                                panic!("{}: Rust imports the move: {error}", plan.name)
+                            });
+                        format!("{} item moved in TypeScript", plan.name)
+                    };
+                    self.assert_converged(&context, &rust, &typescript);
+                    let read = typescript.materialize(REVISION);
+                    assert_eq!(
+                        tree.places(&read),
+                        [
+                            (first.clone(), None),
+                            (second.clone(), Some(first.clone())),
+                            (third.clone(), None),
+                        ],
+                        "{context}"
+                    );
+                }
+
+                for (rust_move, typescript_move) in [
+                    ((first, second), (second, first)),
+                    ((second, first), (first, second)),
+                    ((&third, first), (&third, second)),
+                    ((&third, second), (&third, first)),
+                ] {
+                    let context = format!(
+                        "{}: Rust moves {} beneath {} with TypeScript moving {} beneath {}",
+                        plan.name, rust_move.0, rust_move.1, typescript_move.0, typescript_move.1
+                    );
+                    let mut pair = self.pair(plan, &grown);
+                    pair.rust
+                        .replace_document(&tree.beneath(base, rust_move.0, rust_move.1))
+                        .unwrap_or_else(|error| panic!("{context}: Rust moves: {error}"));
+                    pair.typescript.replace(&tree.beneath(
+                        base,
+                        typescript_move.0,
+                        typescript_move.1,
+                    ));
+                    self.exchange(plan, &grown, &context, &mut pair);
+
+                    let merged = pair.typescript.materialize(REVISION);
+                    let mut seen = Vec::new();
+                    for (item, parent) in tree.places(&merged) {
+                        assert!(
+                            parent.as_ref().is_none_or(|parent| seen.contains(parent)),
+                            "{context}: {item} follows its parent in {merged}"
+                        );
+                        assert!(!seen.contains(&item), "{context}: {item} repeats");
+                        seen.push(item);
+                    }
+                    assert_eq!(seen.len(), 3, "{context}: {merged}");
+                    let moved = [
+                        parent_of(&merged, rust_move.0) == Some(rust_move.1.clone()),
+                        parent_of(&merged, typescript_move.0) == Some(typescript_move.1.clone()),
+                    ];
+                    assert!(
+                        moved.contains(&true),
+                        "{context}: one of the moves took effect in {merged}"
+                    );
+                }
             }
         }
     }

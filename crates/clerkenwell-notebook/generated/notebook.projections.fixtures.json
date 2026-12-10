@@ -734,6 +734,79 @@
           "expectedSnapshot": null
         }
       ]
+    },
+    {
+      "projection": "outlines.authoringState",
+      "strategy": "replaceOrRemove",
+      "snapshot": {
+        "projection": "outlines.authoringState",
+        "value": {
+          "schema_version": 1,
+          "accepted_frontier_base64": "fixture",
+          "update_base64": "fixture",
+          "etag": "fixture",
+          "exchange_modes": [
+            "incremental"
+          ],
+          "peer_block": {
+            "nonce": "fixture",
+            "base": "fixture",
+            "index_bits": 1
+          },
+          "replaces_held": true
+        }
+      },
+      "cases": [
+        {
+          "kind": "replace",
+          "patch": {
+            "projection": "outlines.authoringState",
+            "value": {
+              "kind": "replace",
+              "state": {
+                "schema_version": 1,
+                "accepted_frontier_base64": "fixture",
+                "update_base64": "fixture",
+                "etag": "fixture",
+                "exchange_modes": [
+                  "incremental"
+                ],
+                "peer_block": {
+                  "nonce": "fixture",
+                  "base": "fixture",
+                  "index_bits": 1
+                },
+                "replaces_held": true
+              }
+            }
+          },
+          "expectedSnapshot": {
+            "schema_version": 1,
+            "accepted_frontier_base64": "fixture",
+            "update_base64": "fixture",
+            "etag": "fixture",
+            "exchange_modes": [
+              "incremental"
+            ],
+            "peer_block": {
+              "nonce": "fixture",
+              "base": "fixture",
+              "index_bits": 1
+            },
+            "replaces_held": true
+          }
+        },
+        {
+          "kind": "remove",
+          "patch": {
+            "projection": "outlines.authoringState",
+            "value": {
+              "kind": "remove"
+            }
+          },
+          "expectedSnapshot": null
+        }
+      ]
     }
   ]
 }

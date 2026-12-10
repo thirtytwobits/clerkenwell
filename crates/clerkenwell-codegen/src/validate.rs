@@ -673,12 +673,9 @@ fn check_collaboration_entity(
     let required_paths = collect_collaboration_schema_paths(definition, entity_schema, "")?;
     let fields: Vec<_> = collaboration.fields().collect();
 
-    // Each member of a keyed sequence's item is held in a container of its
-    // own, which an open object's or a record's members are not.
-    for field in fields
-        .iter()
-        .filter(|field| field.storage_kind() == "keyedSequence")
-    {
+    // Each member of a keyed item is held in a container of its own, which an
+    // open object's or a record's members are not.
+    for field in fields.iter().filter(|field| field.holds_keyed_items()) {
         let path = field.path;
         let items =
             collaboration_schema_at(definition, entity_schema, path)?.and_then(|(_, sequence)| {
@@ -694,7 +691,8 @@ fn check_collaboration_entity(
             || items.get("additionalProperties") != Some(&Json::Bool(false))
         {
             return refuse(format!(
-                "{context}.fields.{path} is a keyed sequence, whose items must be closed objects."
+                "{context}.fields.{path} is {}, whose items must be closed objects.",
+                keyed_items_name(field)
             ));
         }
     }
@@ -767,6 +765,7 @@ fn check_collaboration_entity(
 
     check_container_segments(&context, &fields)?;
     check_keyed_sequence_containers(&context, &fields)?;
+    check_tree_parents(definition, entity_schema, &context, &fields)?;
 
     // A field whose codec stores its value whole covers every path under it.
     let missing: IndexSet<&str> = required_paths
@@ -876,14 +875,15 @@ fn check_container_segments(context: &str, fields: &[CollaborationField]) -> Res
     Ok(())
 }
 
-/// A container inside a keyed sequence holds one item's data, so its name
-/// carries the identity of the item of every sequence that encloses it, and a
-/// sequence's item containers carry the identity of its own items too.
-/// Without one, items of different parents share a container.
+/// A container inside a keyed sequence or a tree holds one item's data, so its
+/// name carries the identity of the item of every sequence and tree that
+/// encloses it, and the item containers of a sequence or a tree carry the
+/// identity of its own items too. Without one, items of different parents
+/// share a container.
 fn check_keyed_sequence_containers(context: &str, fields: &[CollaborationField]) -> Result<()> {
     let sequences: Vec<&CollaborationField> = fields
         .iter()
-        .filter(|field| field.storage_kind() == "keyedSequence")
+        .filter(|field| field.holds_keyed_items())
         .collect();
     for field in fields {
         let enclosing: Vec<&str> = sequences
@@ -899,7 +899,7 @@ fn check_keyed_sequence_containers(context: &str, fields: &[CollaborationField])
             for variable in enclosing.iter().copied().chain(own) {
                 if !template.contains(&format!("{{{variable}}}")) {
                     return refuse(format!(
-                        "{context}.fields.{}.storage.{key} must name {{{variable}}}: each item of its keyed sequence needs a container of its own.",
+                        "{context}.fields.{}.storage.{key} must name {{{variable}}}: each keyed item that holds it needs a container of its own.",
                         field.path
                     ));
                 }
@@ -909,12 +909,82 @@ fn check_keyed_sequence_containers(context: &str, fields: &[CollaborationField])
     Ok(())
 }
 
-/// The variable a keyed sequence's item identity is named by in templates.
+/// The variable the item identity of a keyed sequence or a tree is named by
+/// in templates.
 fn sequence_identity<'a>(sequence: &CollaborationField<'a>) -> &'a str {
     sequence
         .storage_setting("identityVariable")
         .or(sequence.storage_setting("identityPath"))
-        .expect("a keyed sequence names its identity")
+        .expect("a keyed sequence or a tree names its identity")
+}
+
+/// What a field that holds keyed items is, in a refusal.
+fn keyed_items_name(field: &CollaborationField) -> &'static str {
+    if field.storage_kind() == "tree" {
+        "a tree"
+    } else {
+        "a keyed sequence"
+    }
+}
+
+/// A tree's item names its parent in one member, a `treeParent` field: an
+/// optional string, which a root item leaves out. No other field is a
+/// `treeParent`.
+fn check_tree_parents(
+    definition: &Definition,
+    entity_schema: &Object,
+    context: &str,
+    fields: &[CollaborationField],
+) -> Result<()> {
+    let innermost = |path: &str| {
+        fields
+            .iter()
+            .filter(|field| {
+                field.holds_keyed_items() && path.starts_with(&format!("{}.*.", field.path))
+            })
+            .max_by_key(|field| field.path.len())
+    };
+    for field in fields.iter().filter(|field| field.is_tree_parent()) {
+        let path = field.path;
+        if innermost(path).is_none_or(|holder| holder.storage_kind() != "tree") {
+            return refuse(format!(
+                "{context}.fields.{path} is a treeParent, which only a member of a tree's item is."
+            ));
+        }
+        if field.codec() != "identity" {
+            return refuse(format!(
+                "{context}.fields.{path} is a treeParent, whose codec is identity."
+            ));
+        }
+        if field.required_in_parent() {
+            return refuse(format!(
+                "{context}.fields.{path} is a treeParent, which a root item leaves out: the item schema must not require it."
+            ));
+        }
+        let (_, schema) = collaboration_schema_at(definition, entity_schema, path)?
+            .expect("the path resolved above");
+        if !has_type(schema, "string") {
+            return refuse(format!(
+                "{context}.fields.{path} is a treeParent, which holds the identity of an item: a string."
+            ));
+        }
+    }
+    for tree in fields.iter().filter(|field| field.storage_kind() == "tree") {
+        let parents = fields
+            .iter()
+            .filter(|field| {
+                field.is_tree_parent()
+                    && innermost(field.path).is_some_and(|holder| holder.path == tree.path)
+            })
+            .count();
+        if parents != 1 {
+            return refuse(format!(
+                "{context}.fields.{} is a tree, whose item names its parent in one treeParent member, but {parents} are declared.",
+                tree.path
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn check_collaboration_storage(context: &str, storage: &Object) -> Result<()> {
@@ -944,12 +1014,12 @@ fn check_collaboration_storage(context: &str, storage: &Object) -> Result<()> {
             }
             Ok(())
         }
-        "keyedSequence" => {
+        "keyedSequence" | "tree" => {
             require("identityPath")?;
             require("orderContainer")?;
             require("itemContainerTemplate")
         }
-        "derivedIdentity" | "derivedRevision" => Ok(()),
+        "derivedIdentity" | "derivedRevision" | "treeParent" => Ok(()),
         other => unreachable!("the meta-schema admits no storage kind {other:?}"),
     }
 }

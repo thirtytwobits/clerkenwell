@@ -89,6 +89,22 @@ different identities. A container name is segments joined by `.`, and a placehol
 `{column_id}` in `column.{column_id}.card.{card_id}` is a whole segment. A replica writes an
 identity into its segment with `%25`, `%2E`, `%2F` and `%00` in place of `%`, `.`, `/` and NUL.
 
+A tree is a keyed sequence whose items each name a parent. Its storage `kind` is `tree`, with a
+keyed sequence's settings. One member of its item has the storage kind `treeParent` and the
+`identity` codec: an optional string that holds the identity of the item's parent, which a root
+item leaves out. A document lists a tree's items in one array. A replica reads the array with
+each item before the items beneath it, and the items of one parent in their order. A writer lists
+the items in any order: the items of one parent take the order the array gives them. A replica
+refuses a tree in which an item names a parent the tree does not hold or is its own ancestor.
+
+A writer moves an item by writing its parent member, and the items beneath the item move with it.
+An item's other members are kept under its identity, as a keyed sequence's are, so a move changes
+none of them. Concurrent moves of one item beneath different parents converge on one of the
+parents. Concurrent moves that together would make an item its own ancestor converge on a tree in
+which one of them took effect. Removing an item removes the items beneath it, except an item
+another writer concurrently moved out from beneath it. The parent member's `conflict` and
+`writers` policies judge a move, item by item.
+
 A string-valued `authoringState.importMutation` names a declared mutation. An object such as
 `{"name":"board.importUpdate"}` generates the mutation and its parameter and result schemas.
 The input uses the same document ID and store parameters as the authoring projection. The

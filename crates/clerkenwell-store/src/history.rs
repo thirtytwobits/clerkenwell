@@ -2,7 +2,7 @@
 //! Earlier events are immutable, checksummed blocks reachable from that head.
 use super::*;
 use clerkenwell_events::{ChangeCursor, ChangeDelta, ChangeOperation, ChangeSegment};
-use clerkenwell_schema::{GeneratedCollaborationFieldSpec, GeneratedCollaborationStorageKind};
+use clerkenwell_schema::GeneratedCollaborationFieldSpec;
 use schemars::JsonSchema;
 use std::collections::VecDeque;
 use std::num::NonZeroUsize;
@@ -805,7 +805,7 @@ fn keyed_sequence(
     path: &[ChangeSegment],
 ) -> Option<&'static GeneratedCollaborationFieldSpec> {
     plan?.fields.iter().find(|field| {
-        field.storage_kind == GeneratedCollaborationStorageKind::KeyedSequence
+        field.storage_kind.holds_keyed_items()
             && field
                 .path
                 .split('.')

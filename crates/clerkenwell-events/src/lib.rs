@@ -184,7 +184,8 @@ impl ChangeEvent {
     }
 }
 
-/// A member name, positional index or stable keyed-sequence identity.
+/// A member name, positional index or the stable identity of an item of a
+/// keyed sequence or a tree.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ChangeSegment {
@@ -221,10 +222,16 @@ pub enum ChangeOperation {
         delete: usize,
         insert: Vec<serde_json::Value>,
     },
+    /// Adds the item the path names. `index` is the item's place in its keyed
+    /// sequence or, in a tree, among the items of the parent `value` names.
     InsertItem {
         index: usize,
         value: serde_json::Value,
     },
+    /// Moves the item the path names. `index` is the item's place in its
+    /// keyed sequence or, in a tree, among the items of its parent, which an
+    /// earlier edit of the item's parent member names when the move is
+    /// beneath another parent.
     MoveItem {
         index: usize,
     },

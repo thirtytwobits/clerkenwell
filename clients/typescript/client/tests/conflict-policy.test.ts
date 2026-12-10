@@ -207,3 +207,38 @@ test("a kind of writer adds a keyed item only as it may create a document", () =
       .includes(`archive[${column}].wip_limit`)
   );
 });
+
+test("a move is judged by the policy of the member that names the parent", () => {
+  const outline = COLLABORATION_PLANS.Outline;
+  const judgedAs = (conflict: CollaborationFieldPlan["conflict"]) => ({
+    ...outline,
+    fields: {
+      ...outline.fields,
+      "items.*.parent_id": { ...outline.fields["items.*.parent_id"], conflict }
+    }
+  });
+  const item = (itemId: string, parent?: string): DocumentRecord => ({
+    item_id: itemId,
+    ...(parent === undefined ? {} : { parent_id: parent }),
+    text: itemId,
+    done: false
+  });
+  const tree = (...items: DocumentRecord[]): DocumentRecord => ({ ...sample("Outline"), items });
+  const base = tree(item("a"), item("b"), item("c"), item("d"));
+  const client = tree(item("a"), item("b"), item("c", "a"), item("d"));
+  const movedElsewhere = tree(item("a"), item("b"), item("c", "b"), item("d"));
+  const anotherMoved = tree(item("a"), item("b"), item("c"), item("d", "b"));
+  const edited = tree(item("a"), item("b"), { ...item("c"), text: "edited" }, item("d"));
+
+  for (const kind of ["human", "agent", "service", "system"] as const) {
+    const judged = (conflict: CollaborationFieldPlan["conflict"], current: DocumentRecord) =>
+      conflictingFieldPaths(judgedAs(conflict), base, client, current, kind);
+    assert.deepEqual(judged("explicit", movedElsewhere), ["items[c].parent_id"], kind);
+    for (const accepted of [base, client, anotherMoved, edited]) {
+      assert.deepEqual(judged("explicit", accepted), [], kind);
+    }
+    for (const accepted of [base, client, movedElsewhere, anotherMoved, edited]) {
+      assert.deepEqual(judged("lastWriterWins", accepted), [], kind);
+    }
+  }
+});

@@ -18,4 +18,5 @@ fn clerkenwell_conformance::Conformance::seeding(&self)
 #[cfg(feature = "testing")] fn clerkenwell_conformance::Conformance::start(bindings: &Bindings) -> Self
 fn clerkenwell_conformance::Conformance::start_in(bindings: &Bindings, project: &Path) -> Self
 fn clerkenwell_conformance::Conformance::text_consumption(&self)
+fn clerkenwell_conformance::Conformance::tree_moves(&self)
 #[cfg(feature = "testing")] fn clerkenwell_conformance::workspace() -> PathBuf

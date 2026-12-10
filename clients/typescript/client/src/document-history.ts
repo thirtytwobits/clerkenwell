@@ -15,7 +15,17 @@ export type ChangeDelta = { path: readonly ChangeSegment[] } & (
   | { op: "remove" }
   | { op: "text"; start: number; delete: number; insert: string }
   | { op: "splice"; length: number; start: number; delete: number; insert: readonly unknown[] }
+  /**
+   * Adds the item the path names. `index` is the item's place in its keyed
+   * sequence or, in a tree, among the items of the parent `value` names.
+   */
   | { op: "insert_item"; index: number; value: unknown }
+  /**
+   * Moves the item the path names. `index` is the item's place in its keyed
+   * sequence or, in a tree, among the items of its parent, which an earlier
+   * edit of the item's parent member names when the move is beneath another
+   * parent.
+   */
   | { op: "move_item"; index: number }
 );
 

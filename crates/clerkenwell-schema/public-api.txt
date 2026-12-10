@@ -112,6 +112,9 @@ variant clerkenwell_schema::GeneratedCollaborationStorageKind::StructuredDocumen
 variant clerkenwell_schema::GeneratedCollaborationStorageKind::StructuredList
 variant clerkenwell_schema::GeneratedCollaborationStorageKind::StructuredMap
 variant clerkenwell_schema::GeneratedCollaborationStorageKind::Text
+variant clerkenwell_schema::GeneratedCollaborationStorageKind::Tree
+variant clerkenwell_schema::GeneratedCollaborationStorageKind::TreeParent
+const fn clerkenwell_schema::GeneratedCollaborationStorageKind::holds_keyed_items(self) -> bool
 enum clerkenwell_schema::GeneratedCollaborationValueCodec
 derive clerkenwell_schema::GeneratedCollaborationValueCodec: Clone, Copy, Debug, Eq, PartialEq
 variant clerkenwell_schema::GeneratedCollaborationValueCodec::Boolean

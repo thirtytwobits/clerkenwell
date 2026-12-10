@@ -88,11 +88,14 @@ fn visit(
             return Ok(());
         }
         (Some(Value::Array(a)), Some(Value::Array(b))) => {
-            if let Some(key) = field
-                .filter(|f| f.storage_kind == Kind::KeyedSequence)
-                .and_then(|f| f.identity_path)
+            if let Some((field, key)) = field
+                .filter(|f| f.storage_kind.holds_keyed_items())
+                .and_then(|f| Some((f, f.identity_path?)))
             {
-                return keyed(plan, path, a, b, key, out);
+                return match crate::substrate::tree_parent_path(plan, field) {
+                    Some(parent) => tree(plan, path, a, b, key, parent, out),
+                    None => keyed(plan, path, a, b, key, out),
+                };
             }
             let mut length = a.len();
             for (delete, range) in sequence_edits(a, b) {
@@ -121,6 +124,158 @@ fn visit(
     Ok(())
 }
 
+/// The identity of each of `items`, none of which another of them holds.
+fn ids<'a>(items: &'a [Value], key: &str) -> Result<Vec<&'a str>, CollaborationReplicaError> {
+    let mut seen = BTreeSet::new();
+    items
+        .iter()
+        .map(|item| {
+            crate::substrate::value_at_path(item, key)
+                .and_then(Value::as_str)
+                .filter(|id| seen.insert(*id))
+                .ok_or_else(|| CollaborationReplicaError::InvalidField {
+                    path: key.to_owned(),
+                    expected: "a unique string identity",
+                })
+        })
+        .collect()
+}
+
+/// The edits that take the items of a tree from `before` to `after`. An
+/// item's place is its place among the items of its parent, so an item that
+/// keeps its parent and its place among the siblings it keeps has no edit of
+/// its place, whatever moves above or beside it. An item that takes another
+/// parent has the edit of its parent member, then its move.
+fn tree(
+    plan: &GeneratedCollaborationEntitySpec,
+    path: &mut Vec<Segment>,
+    before: &[Value],
+    after: &[Value],
+    key: &str,
+    parent_key: &str,
+    out: &mut Vec<ChangeDelta>,
+) -> Result<(), CollaborationReplicaError> {
+    let parent_of = |item: &'_ Value| -> Option<String> {
+        crate::substrate::value_at_path(item, parent_key)
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+    };
+    let previous_ids = ids(before, key)?;
+    let previous: BTreeMap<_, _> = previous_ids.iter().copied().zip(before).collect();
+    let next = ids(after, key)?;
+    let kept: BTreeSet<_> = next.iter().copied().collect();
+    for id in previous_ids.iter().filter(|id| !kept.contains(**id)) {
+        path.push(Segment::Item((*id).to_owned()));
+        out.push(ChangeDelta {
+            path: path.clone(),
+            operation: Op::Remove,
+        });
+        path.pop();
+    }
+
+    // The items of each parent as the edits so far leave them, and the parent
+    // each item is under.
+    let mut children: BTreeMap<Option<String>, Vec<&str>> = BTreeMap::new();
+    let mut under: BTreeMap<&str, Option<String>> = BTreeMap::new();
+    for (id, item) in previous_ids.iter().copied().zip(before) {
+        if kept.contains(id) {
+            children.entry(parent_of(item)).or_default().push(id);
+            under.insert(id, parent_of(item));
+        }
+    }
+    // The items each parent holds in `after`, each parent where the first of
+    // its items is.
+    let mut parents: Vec<Option<String>> = Vec::new();
+    let mut wanted: BTreeMap<Option<String>, Vec<(&str, &Value)>> = BTreeMap::new();
+    for (id, item) in next.iter().copied().zip(after) {
+        let parent = parent_of(item);
+        if !wanted.contains_key(&parent) {
+            parents.push(parent.clone());
+        }
+        wanted.entry(parent).or_default().push((id, item));
+    }
+
+    for parent in parents {
+        let siblings = &wanted[&parent];
+        let in_place = kept_in_order(
+            children.get(&parent).map_or(&[], Vec::as_slice),
+            &siblings.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
+        );
+        let mut preceding: Option<&str> = None;
+        for (id, item) in siblings.iter().copied() {
+            path.push(Segment::Item(id.to_owned()));
+            if let Some(old) = previous.get(id) {
+                visit(plan, path, Some(old), Some(item), out)?;
+            }
+            if !in_place.contains(id) {
+                if let Some(held) = under.get(id).and_then(|held| children.get_mut(held)) {
+                    held.retain(|sibling| *sibling != id);
+                }
+                let placed = children.entry(parent.clone()).or_default();
+                let index = preceding.map_or(0, |preceding| {
+                    1 + placed
+                        .iter()
+                        .position(|sibling| *sibling == preceding)
+                        .expect("the preceding sibling is placed under the same parent")
+                });
+                placed.insert(index, id);
+                under.insert(id, parent.clone());
+                out.push(ChangeDelta {
+                    path: path.clone(),
+                    operation: if previous.contains_key(id) {
+                        Op::MoveItem { index }
+                    } else {
+                        Op::InsertItem {
+                            index,
+                            value: item.clone(),
+                        }
+                    },
+                });
+            }
+            preceding = Some(id);
+            path.pop();
+        }
+    }
+    Ok(())
+}
+
+/// The largest set of the identities in both `current` and `wanted` that are
+/// in the same order in each.
+pub(crate) fn kept_in_order<'a>(current: &[&str], wanted: &[&'a str]) -> BTreeSet<&'a str> {
+    let position: BTreeMap<&str, usize> = current
+        .iter()
+        .enumerate()
+        .map(|(index, identity)| (*identity, index))
+        .collect();
+    // `wanted`, as the positions its identities hold in `current`. The kept
+    // set is a longest increasing run of them.
+    let held: Vec<(usize, &str)> = wanted
+        .iter()
+        .filter_map(|identity| Some((*position.get(identity)?, *identity)))
+        .collect();
+    // `ends[length - 1]` is the index into `held` that ends the increasing run
+    // of `length` with the smallest position, and `before[index]` the index
+    // that precedes `index` in the run it ends.
+    let mut ends: Vec<usize> = Vec::new();
+    let mut before: Vec<Option<usize>> = Vec::with_capacity(held.len());
+    for (index, (place, _)) in held.iter().enumerate() {
+        let length = ends.partition_point(|end| held[*end].0 < *place);
+        before.push(length.checked_sub(1).map(|shorter| ends[shorter]));
+        if length == ends.len() {
+            ends.push(index);
+        } else {
+            ends[length] = index;
+        }
+    }
+    let mut kept = BTreeSet::new();
+    let mut end = ends.last().copied();
+    while let Some(index) = end {
+        kept.insert(held[index].1);
+        end = before[index];
+    }
+    kept
+}
+
 fn keyed(
     plan: &GeneratedCollaborationEntitySpec,
     path: &mut Vec<Segment>,
@@ -129,21 +284,6 @@ fn keyed(
     key: &str,
     out: &mut Vec<ChangeDelta>,
 ) -> Result<(), CollaborationReplicaError> {
-    fn ids<'a>(items: &'a [Value], key: &str) -> Result<Vec<&'a str>, CollaborationReplicaError> {
-        let mut seen = BTreeSet::new();
-        items
-            .iter()
-            .map(|item| {
-                crate::substrate::value_at_path(item, key)
-                    .and_then(Value::as_str)
-                    .filter(|id| seen.insert(*id))
-                    .ok_or_else(|| CollaborationReplicaError::InvalidField {
-                        path: key.to_owned(),
-                        expected: "a unique string identity",
-                    })
-            })
-            .collect()
-    }
     let mut order = ids(before, key)?;
     let previous: BTreeMap<_, _> = order.iter().copied().zip(before).collect();
     let next = ids(after, key)?;

@@ -602,3 +602,86 @@ fn a_kind_that_proposes_an_immutable_field_sets_it_on_a_keyed_item_it_adds_with_
         "approval does not let a kind change an immutable field"
     );
 }
+
+/// `plan` with the field at `path` judged by `conflict`.
+fn with_conflict(
+    plan: &GeneratedCollaborationEntitySpec,
+    path: &str,
+    conflict: GeneratedCollaborationConflict,
+) -> GeneratedCollaborationEntitySpec {
+    let fields: Vec<_> = plan
+        .fields
+        .iter()
+        .map(|field| GeneratedCollaborationFieldSpec {
+            conflict: if field.path == path {
+                conflict
+            } else {
+                field.conflict
+            },
+            ..*field
+        })
+        .collect();
+    assert!(fields.iter().any(|field| field.path == path), "{path}");
+    GeneratedCollaborationEntitySpec {
+        fields: fields.leak(),
+        ..*plan
+    }
+}
+
+// A move is a change to the member that names an item's parent, judged per
+// item by that member's policy. Under `explicit`, a move is refused where the
+// accepted document has meanwhile moved the same item elsewhere, and the
+// refusal names the member by the item's identity. The same move is accepted
+// where the accepted document made the same move, moved another item, or
+// edited another member of the moved item; and under `lastWriterWins` it is
+// accepted against any of them.
+#[test]
+fn a_move_is_judged_by_the_policy_of_the_member_that_names_the_parent() {
+    let base = outline(&[("a", None), ("b", None), ("c", None), ("d", None)]);
+    let beneath = |item: &str, parent: &str| {
+        let mut moved = base.clone();
+        for held in items_mut(&mut moved, "/items") {
+            if held["item_id"] == item {
+                held["parent_id"] = json!(parent);
+            }
+        }
+        moved
+    };
+    let client = beneath("c", "a");
+    let moved_elsewhere = beneath("c", "b");
+    let another_moved = beneath("d", "b");
+    let edited = with(&base, "/items/2/text", json!("Text of c, edited"));
+    let explicit = with_conflict(
+        OUTLINE,
+        "items.*.parent_id",
+        GeneratedCollaborationConflict::Explicit,
+    );
+    let last_writer_wins = with_conflict(
+        OUTLINE,
+        "items.*.parent_id",
+        GeneratedCollaborationConflict::LastWriterWins,
+    );
+
+    for kind in KINDS {
+        let judged = |plan: &GeneratedCollaborationEntitySpec, current: &Value| {
+            conflicting_field_paths(plan, &base, &client, current, kind)
+        };
+        assert_eq!(
+            judged(&explicit, &moved_elsewhere),
+            ["items[c].parent_id"],
+            "{kind:?}"
+        );
+        for accepted in [&base, &client, &another_moved, &edited] {
+            assert!(
+                judged(&explicit, accepted).is_empty(),
+                "{kind:?} {accepted}"
+            );
+        }
+        for accepted in [&base, &client, &moved_elsewhere, &another_moved, &edited] {
+            assert!(
+                judged(&last_writer_wins, accepted).is_empty(),
+                "{kind:?} {accepted}"
+            );
+        }
+    }
+}

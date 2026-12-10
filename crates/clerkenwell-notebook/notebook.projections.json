@@ -31,6 +31,19 @@
         ]
       }
     },
+    "Outline": {
+      "id": "outline_id",
+      "schema": {
+        "$ref": "#/$defs/OutlineDocument"
+      },
+      "revision": {
+        "kind": "replica"
+      },
+      "authoring": {
+        "kind": "collaborative",
+        "planningMutations": []
+      }
+    },
     "Task": {
       "id": "task_id",
       "schema": {
@@ -372,6 +385,18 @@
       },
       "touches": [
         "Board"
+      ]
+    },
+    "outline.importUpdate": {
+      "description": "Imports operations a replica of an outline wrote, under the peers allocated to its writer.",
+      "params": {
+        "$ref": "#/$defs/ReplicaUpdateParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ReplicaUpdateResult"
+      },
+      "touches": [
+        "Outline"
       ]
     },
     "task.save": {
@@ -1047,6 +1072,118 @@
             },
             "required": false,
             "conflict": "merge"
+          }
+        }
+      },
+      "Outline": {
+        "schemaVersion": 1,
+        "authoringState": {
+          "projection": "outlines.authoringState",
+          "importMutation": "outline.importUpdate"
+        },
+        "rootContainer": "outline",
+        "fields": {
+          "outline_id": {
+            "storage": {
+              "kind": "derivedIdentity"
+            },
+            "value": {
+              "codec": "identity"
+            },
+            "required": true,
+            "conflict": "immutable"
+          },
+          "etag": {
+            "storage": {
+              "kind": "derivedRevision"
+            },
+            "value": {
+              "codec": "string"
+            },
+            "required": true,
+            "conflict": "immutable"
+          },
+          "title": {
+            "storage": {
+              "kind": "scalar",
+              "container": "outline",
+              "key": "title"
+            },
+            "value": {
+              "codec": "string"
+            },
+            "required": true,
+            "conflict": "explicit"
+          },
+          "items": {
+            "storage": {
+              "kind": "tree",
+              "identityPath": "item_id",
+              "identityVariable": "item_id",
+              "orderContainer": "item_tree",
+              "itemContainerTemplate": "item.{item_id}"
+            },
+            "value": {
+              "codec": "keyedSequence"
+            },
+            "required": true,
+            "conflict": "merge"
+          },
+          "items.*.item_id": {
+            "storage": {
+              "kind": "derivedIdentity",
+              "identityPath": "item_id"
+            },
+            "value": {
+              "codec": "identity"
+            },
+            "required": true,
+            "conflict": "immutable"
+          },
+          "items.*.parent_id": {
+            "storage": {
+              "kind": "treeParent"
+            },
+            "value": {
+              "codec": "identity"
+            },
+            "required": false,
+            "conflict": "lastWriterWins"
+          },
+          "items.*.text": {
+            "storage": {
+              "kind": "text",
+              "containerTemplate": "item.{item_id}.text"
+            },
+            "value": {
+              "codec": "string"
+            },
+            "required": true,
+            "conflict": "merge"
+          },
+          "items.*.done": {
+            "storage": {
+              "kind": "scalar",
+              "containerTemplate": "item.{item_id}",
+              "key": "done"
+            },
+            "value": {
+              "codec": "boolean"
+            },
+            "required": true,
+            "conflict": "lastWriterWins"
+          },
+          "items.*.note": {
+            "storage": {
+              "kind": "scalar",
+              "containerTemplate": "item.{item_id}",
+              "key": "note"
+            },
+            "value": {
+              "codec": "optionalString"
+            },
+            "required": false,
+            "conflict": "lastWriterWins"
           }
         }
       }
@@ -1748,6 +1885,59 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/BoardColumn"
+          }
+        }
+      }
+    },
+    "OutlineItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "item_id",
+        "text",
+        "done"
+      ],
+      "properties": {
+        "item_id": {
+          "type": "string"
+        },
+        "parent_id": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "done": {
+          "type": "boolean"
+        },
+        "note": {
+          "type": "string"
+        }
+      }
+    },
+    "OutlineDocument": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "outline_id",
+        "etag",
+        "title",
+        "items"
+      ],
+      "properties": {
+        "outline_id": {
+          "type": "string"
+        },
+        "etag": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/OutlineItem"
           }
         }
       }

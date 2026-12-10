@@ -3,8 +3,9 @@
 //! A concurrent edit is judged field by field: `immutable` fields may not
 //! change at all, `explicit` fields refuse two different changes to one value,
 //! and `merge` and `lastWriterWins` fields always accept. Fields inside a keyed
-//! sequence are judged per item, addressed by the item's identity. A field
-//! may judge one kind of writer by another policy than its own.
+//! sequence or a tree are judged per item, addressed by the item's identity,
+//! and a move of a tree's item is a change to the member that names its
+//! parent. A field may judge one kind of writer by another policy than its own.
 //!
 //! An `immutable` field takes the value its creation sets, with its document
 //! or with its keyed item. An edit that adds a keyed item sets the item's
@@ -179,8 +180,7 @@ fn collect_field_values(
         .fields
         .iter()
         .find(|candidate| {
-            candidate.path == sequence_path
-                && candidate.storage_kind == GeneratedCollaborationStorageKind::KeyedSequence
+            candidate.path == sequence_path && candidate.storage_kind.holds_keyed_items()
         })
         .and_then(|candidate| candidate.identity_path);
     let (Some(identity_path), Some(items)) = (

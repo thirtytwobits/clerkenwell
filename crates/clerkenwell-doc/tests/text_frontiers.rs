@@ -355,3 +355,70 @@ fn frontier_inclusion_requires_causal_observation_not_matching_visible_text() {
     assert!(includes(&joined, &right));
     assert!(includes(&joined, &joined));
 }
+
+// The text of a tree's item is addressed by the item's identity alone. It is
+// captured and replaced at a frontier while the item is beneath one parent,
+// the replacement is accepted after the item has moved beneath another, and a
+// replacement prepared for an item is refused once the item has been removed
+// with the item above it.
+#[test]
+fn a_tree_items_text_is_addressed_by_identity_through_a_move_and_refused_after_removal() {
+    let base = outline(&[("a", None), ("a1", Some("a")), ("b", None)]);
+    let mut authority = seed(OUTLINE, &base);
+    let path = "items.*.text";
+    let identities = HashMap::from([("item_id".to_string(), "a1".to_string())]);
+    let frontier = authority.accepted_frontier_base64();
+    let captured = authority
+        .text_at_frontier(path, &identities, &frontier)
+        .expect("captured item text");
+    assert_eq!(captured, "Text of a1");
+    let prepared = authority
+        .prepare_text_replacement_at_frontier(
+            path,
+            &identities,
+            &frontier,
+            &captured,
+            "Replaced",
+            peer(),
+        )
+        .expect("prepare");
+
+    let mut document = read(&authority);
+    document["items"][0]["parent_id"] = json!("b");
+    authority.replace_document(&document).expect("move");
+    authority
+        .adopt_versioned_update_base64(OUTLINE.schema_version, &prepared)
+        .expect("accept");
+
+    let moved = read(&authority);
+    assert_eq!(
+        outline_places(&moved),
+        [
+            ("b".to_string(), None),
+            ("a".to_string(), Some("b".to_string())),
+            ("a1".to_string(), Some("a".to_string())),
+        ]
+    );
+    assert_eq!(moved["items"][2]["text"], "Replaced");
+
+    let absent = HashMap::from([("item_id".to_string(), "absent".to_string())]);
+    assert!(authority
+        .text_at_frontier(path, &absent, &authority.accepted_frontier_base64())
+        .is_err());
+    let mut removed = moved.clone();
+    items_mut(&mut removed, "/items").truncate(1);
+    authority.replace_document(&removed).expect("remove");
+    assert!(
+        authority
+            .prepare_text_replacement_at_frontier(
+                path,
+                &identities,
+                &authority.accepted_frontier_base64(),
+                "Replaced",
+                "",
+                peer()
+            )
+            .is_err(),
+        "the item is no longer in the tree"
+    );
+}

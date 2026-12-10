@@ -486,6 +486,125 @@ export function boardDocument(): BoardDocument {
   };
 }
 
+export const OUTLINE_PLAN = {
+  schemaVersion: 1,
+  authoringState: { projection: "outlines.authoringState", importMutation: "outline.importUpdate" },
+  rootContainer: "outline",
+  fields: {
+    outline_id: {
+      path: "outline_id",
+      storage: { kind: "derivedIdentity" },
+      value: { codec: "identity" },
+      required: true,
+      requiredInParent: true,
+      conflict: "immutable"
+    },
+    title: {
+      path: "title",
+      storage: { kind: "scalar", container: "outline", key: "title" },
+      value: { codec: "string" },
+      required: true,
+      requiredInParent: true,
+      conflict: "explicit"
+    },
+    items: {
+      path: "items",
+      storage: {
+        kind: "tree",
+        identityPath: "item_id",
+        orderContainer: "outline.item_tree",
+        itemContainerTemplate: "outline.item.{item_id}"
+      },
+      value: { codec: "keyedSequence" },
+      required: true,
+      requiredInParent: true,
+      conflict: "merge"
+    },
+    "items.*.item_id": {
+      path: "items.*.item_id",
+      storage: { kind: "derivedIdentity", identityPath: "item_id" },
+      value: { codec: "identity" },
+      required: true,
+      requiredInParent: true,
+      conflict: "immutable"
+    },
+    "items.*.parent_id": {
+      path: "items.*.parent_id",
+      storage: { kind: "treeParent" },
+      value: { codec: "identity" },
+      required: false,
+      requiredInParent: false,
+      conflict: "explicit"
+    },
+    "items.*.text": {
+      path: "items.*.text",
+      storage: { kind: "text", containerTemplate: "outline.item.{item_id}.text" },
+      value: { codec: "string" },
+      required: true,
+      requiredInParent: true,
+      conflict: "merge"
+    },
+    "items.*.done": {
+      path: "items.*.done",
+      storage: { kind: "scalar", containerTemplate: "outline.item.{item_id}", key: "done" },
+      value: { codec: "boolean" },
+      required: true,
+      requiredInParent: true,
+      conflict: "lastWriterWins"
+    },
+    etag: {
+      path: "etag",
+      storage: { kind: "derivedRevision" },
+      value: { codec: "string" },
+      required: true,
+      requiredInParent: true,
+      conflict: "immutable"
+    }
+  }
+} as const satisfies CollaborationEntityPlan<"outlines.authoringState", "outline.importUpdate">;
+
+export interface OutlineItem {
+  item_id: string;
+  parent_id?: string;
+  text: string;
+  done: boolean;
+}
+
+export interface OutlineDocument {
+  outline_id: string;
+  title: string;
+  items: OutlineItem[];
+  etag?: string;
+}
+
+/** An outline item beneath `parent`, or a root item. */
+export function outlineItem(itemId: string, parent?: string): OutlineItem {
+  return {
+    item_id: itemId,
+    ...(parent === undefined ? {} : { parent_id: parent }),
+    text: `Text of ${itemId}`,
+    done: false
+  };
+}
+
+/** An outline of `items`, each an identity and, beneath a parent, the parent's identity. */
+export function outlineDocument(items: readonly (readonly [string, string?])[]): OutlineDocument {
+  return {
+    outline_id: "outline-1",
+    title: "Plan",
+    items: items.map(([itemId, parent]) => outlineItem(itemId, parent))
+  };
+}
+
+/**
+ * Each item of an outline as its identity and, beneath a parent, the parent's
+ * identity, in the order the outline lists them.
+ */
+export function outlinePlaces(document: OutlineDocument): (readonly [string, string?])[] {
+  return document.items.map((item) =>
+    item.parent_id === undefined ? [item.item_id] : [item.item_id, item.parent_id]);
+}
+
 /** The value a document holds at a dotted path without `*`. */
 export function valueAt(document: unknown, path: string): unknown {
   let current: unknown = document;

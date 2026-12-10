@@ -704,6 +704,123 @@ fn blame_addresses_keyed_items_by_identity_and_positional_items_by_index() {
     );
 }
 
+// A tree a service wrote reads back the same from a service opened on the
+// same storage afterwards. An edit that moves an item beneath another is
+// recorded as the edit of the member that names the item's parent, then the
+// item's place among the items of that parent. Blame for the moved item and
+// for that member names the edit, and blame for an item beneath the moved
+// item still names the change that created it.
+#[test]
+fn a_tree_reads_back_from_a_reopened_store_and_history_and_blame_report_a_move() {
+    use clerkenwell_events::ChangeSegment::{Field, Item};
+    use clerkenwell_events::{ChangeDelta, ChangeOperation};
+    use clerkenwell_notebook::{
+        GENERATED_COLLABORATION_SPECS, OUTLINE_COLLABORATION_SPEC as OUTLINE,
+    };
+    use clerkenwell_store::CollaborationDocumentEdit;
+    use std::num::NonZeroUsize;
+
+    let storage = MemoryStorage::default();
+    let open = || {
+        CollaborationService::new(
+            storage.clone(),
+            GENERATED_COLLABORATION_SPECS,
+            POLICY,
+            key(),
+            "outlines",
+        )
+    };
+    let service = open();
+    let doc = CollaborationDocumentId::new(OUTLINE.name, "outline-1");
+    let item = |item_id: &str, parent: Option<&str>| {
+        let mut item = json!({ "item_id": item_id, "text": item_id, "done": false });
+        if let Some(parent) = parent {
+            item["parent_id"] = json!(parent);
+        }
+        item
+    };
+    let seeded = json!([item("a", None), item("a1", Some("a")), item("b", None)]);
+    service
+        .bootstrap(
+            &OUTLINE,
+            &doc,
+            &json!({ "outline_id": "outline-1", "title": "Plan", "items": seeded }),
+            accept,
+        )
+        .unwrap();
+    let created = service.watch(&doc, None).unwrap().cursor().generation;
+
+    let mut read = open().read_document(&OUTLINE, &doc).unwrap().unwrap();
+    assert_eq!(read.document["items"], seeded);
+
+    read.document["items"][0]["parent_id"] = json!("b");
+    let moved = service
+        .edit(
+            &OUTLINE,
+            CollaborationDocumentEdit {
+                document: doc.clone(),
+                edited: read.document,
+                etag: read.summary.etag,
+                actor: writer(),
+                operation_id: "move".into(),
+                intent: None,
+            },
+            accept,
+        )
+        .unwrap();
+
+    let reopened = open();
+    assert_eq!(
+        reopened
+            .read_document(&OUTLINE, &doc)
+            .unwrap()
+            .unwrap()
+            .document["items"],
+        json!([item("b", None), item("a", Some("b")), item("a1", Some("a"))])
+    );
+    let a = [Field("items".into()), Item("a".into())];
+    let parent = [a[0].clone(), a[1].clone(), Field("parent_id".into())];
+    let records = reopened
+        .history(&doc, None, None, NonZeroUsize::MAX)
+        .unwrap()
+        .records;
+    let of_items: Vec<_> = records
+        .last()
+        .unwrap()
+        .data
+        .diff
+        .iter()
+        .filter(|delta| delta.path.starts_with(&a[..1]))
+        .cloned()
+        .collect();
+    assert_eq!(
+        of_items,
+        [
+            ChangeDelta {
+                path: parent.to_vec(),
+                operation: ChangeOperation::Set { value: json!("b") },
+            },
+            ChangeDelta {
+                path: a.to_vec(),
+                operation: ChangeOperation::MoveItem { index: 0 },
+            },
+        ]
+    );
+    for path in [&a[..], &parent[..]] {
+        let blamed = reopened.blame(&doc, path, None).unwrap().unwrap();
+        assert_eq!(blamed.generation, Some(moved.generation), "{path:?}");
+    }
+    let beneath = [a[0].clone(), Item("a1".into())];
+    assert_eq!(
+        reopened
+            .blame(&doc, &beneath, None)
+            .unwrap()
+            .unwrap()
+            .generation,
+        Some(created)
+    );
+}
+
 #[test]
 fn reset_removes_an_invalid_journal_head_and_announces_no_resume_cursor() {
     use clerkenwell_store::CollaborationStoragePort;
