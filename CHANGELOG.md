@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `clerkenwell-tauri`, a Tauri plugin that serves a `ProjectionServer`'s text-frame sessions to an
+  application's webviews. `init` takes the server and the principal the application names for
+  each webview. A webview's sessions end when the webview loads a page and when its window is
+  destroyed. An application grants its webviews the plugin's commands with the permission
+  `clerkenwell-tauri:default`.
+- `@clerkenwell/tauri`, whose `tauriFrameTransport` is a `FrameTransport` over the plugin's
+  commands. It takes the application's `@tauri-apps/api/core` module.
+
 ## 0.27.0
 
 ### Breaking

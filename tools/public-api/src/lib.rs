@@ -31,6 +31,7 @@ pub const RECORDED: &[&str] = &[
     "clerkenwell-session",
     "clerkenwell-sqlite",
     "clerkenwell-store",
+    "clerkenwell-tauri",
 ];
 
 /// The crates under `crates/` that hold generated bindings, which

@@ -6,7 +6,7 @@
  * into an empty project, imports every entry point under plain Node, and
  * typechecks two consumers under NodeNext resolution, checking every
  * declaration file they load: a Node command-line tool using the client, and a
- * web application using all three entry points. It also starts a replica in
+ * web application using every entry point. It also starts a replica in
  * Chromium under Vite's dev server and production build. The tarballs stay in the
  * directory the first argument names; otherwise they are removed.
  */
@@ -21,8 +21,13 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const bin = (name) => path.join(root, "node_modules", ".bin", name);
 const manifest = (directory) => JSON.parse(readFileSync(path.join(root, directory, "package.json"), "utf8"));
 
-const PACKAGES = ["clients/typescript/client", "clients/typescript/react"];
-const ENTRY_POINTS = ["@clerkenwell/client", "@clerkenwell/client/replica", "@clerkenwell/react"];
+const PACKAGES = ["clients/typescript/client", "clients/typescript/react", "clients/typescript/tauri"];
+const ENTRY_POINTS = [
+  "@clerkenwell/client",
+  "@clerkenwell/client/replica",
+  "@clerkenwell/react",
+  "@clerkenwell/tauri"
+];
 
 function run(command, args, cwd) {
   execFileSync(command, args, { cwd, stdio: "inherit" });
