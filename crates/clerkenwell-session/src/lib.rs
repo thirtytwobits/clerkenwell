@@ -17,6 +17,7 @@ pub mod history;
 mod modifications;
 pub mod proposals;
 mod registry;
+pub mod reversals;
 pub mod server;
 mod subscriptions;
 #[cfg(feature = "testing")]

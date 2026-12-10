@@ -193,6 +193,19 @@ pub fn fixture(seed: Seed) -> Fixture {
     renamed["title"] = json!("Write the summary");
     let document = |id: &str| json!({ "entity": "Task", "id": id });
     let stored = |id: &str| json!({ "store": "tasks", "entity": "Task", "id": id });
+    // The change that made the first task, and a change its journal does
+    // not hold.
+    let made = tasks
+        .service()
+        .watch(&task("task-1"), None)
+        .expect("a seeded task's journal reads")
+        .cursor()
+        .clone();
+    let unheld = ChangeCursor {
+        generation: made.generation + 98,
+        ..made.clone()
+    };
+    let revert = |change: &ChangeCursor| json!({ "operation_id": "undo", "changes": [{ "change": change }] });
     let mut cases = vec![
         case("clerkenwell.document.list", json!({ "entity": "Task" })),
         case("clerkenwell.document.list", json!({ "entity": "Board" })),
@@ -268,6 +281,8 @@ pub fn fixture(seed: Seed) -> Fixture {
                 "document": { "title": "Write the report", "notes": "", "status": "open" },
             }),
         ),
+        case("clerkenwell.document.revert", revert(&made)),
+        case("clerkenwell.document.revert", revert(&unheld)),
         case("clerkenwell.recovery.stores", json!({})),
         case("clerkenwell.recovery.verify", stored("task-1")),
         case(

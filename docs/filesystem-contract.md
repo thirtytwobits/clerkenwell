@@ -333,7 +333,8 @@ An envelope is kept at `<root>/<entity directory>/<sha-256 of the resource id>.j
   history block. Earlier blocks are kept by digest with the extension `.change` in the entity
   directory. Journal nodes record the first generation of their incarnation and can link
   directly to an earlier block for paged reads. Each referenced block is durable before the
-  envelope is replaced. A deletion writes a tombstone holding the terminal event.
+  envelope is replaced. A deletion writes a tombstone holding the terminal event, the checkpoint
+  the deletion removed and the principal each of its peers is bound to.
 - The records are `audit.ndjson`, `changes.ndjson`, the lock files `audit.lock` and
   `changes.lock`, and `quarantine/`. They are kept beside the envelopes, or under the records
   directory when one is given. The root of a store with a records directory holds the entity

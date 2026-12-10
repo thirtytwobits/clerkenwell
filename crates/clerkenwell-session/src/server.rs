@@ -190,6 +190,32 @@ pub trait ProjectionHost: Sync {
         ))
     }
 
+    /// Route a principal's reversal of the change `target` names to the
+    /// store that keeps the change's document, after checking the principal
+    /// may write the document.
+    fn reversal_store(
+        &self,
+        _principal: &Principal,
+        _target: &crate::reversals::RevertTarget,
+    ) -> Option<clerkenwell_store::CollaborationService> {
+        None
+    }
+
+    /// Judges `candidate`, the document the reversal of the change `target`
+    /// names would leave and the document its store holds, before the
+    /// reversal is committed.
+    fn validate_reversal(
+        &self,
+        _target: &crate::reversals::RevertTarget,
+        _candidate: &clerkenwell_store::CollaborationCandidate<'_>,
+    ) -> Result<(), ProjectionRefusal> {
+        Err(ProjectionRefusal::new(
+            ProjectionErrorCode::UnsupportedMutation,
+            "Reversal validation is unavailable.",
+            None,
+        ))
+    }
+
     /// The feed for changes published by the host or its stores.
     fn announcements(&self) -> Option<&AnnouncementFeed<Self::Announcement>> {
         None

@@ -10,6 +10,7 @@ import type {
   AuthoringPlan,
   AuthoringState,
   AuthoringStatePatch,
+  ChangeCursor,
   CollaborationEntityPlan as ClerkenwellCollaborationEntityPlan,
   CollaborationExchangeMode,
   CollaborationPlanTextFieldPath,
@@ -26,6 +27,7 @@ export type {
   AuthoringPeerBlock,
   AuthoringState,
   AuthoringStatePatch,
+  ChangeCursor,
   CollaborationExchangeMode
 };
 export { resolveCollaborationContainer } from "@clerkenwell/client";

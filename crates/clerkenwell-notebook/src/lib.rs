@@ -6,8 +6,8 @@
 
 pub use clerkenwell_schema::{
     ActorKind, AuthoringPeerBlock, AuthoringState, AuthoringStatePatch, AuthoringStatePatchKind,
-    CollaborationExchangeMode, DeclaredMemberError, DeclaredMembers, GeneratedAuthoringPolicyKind,
-    GeneratedCollaborationConflict, GeneratedCollaborationEntitySpec,
+    ChangeCursor, CollaborationExchangeMode, DeclaredMemberError, DeclaredMembers,
+    GeneratedAuthoringPolicyKind, GeneratedCollaborationConflict, GeneratedCollaborationEntitySpec,
     GeneratedCollaborationFieldSpec, GeneratedCollaborationStorageKind,
     GeneratedCollaborationValueCodec, GeneratedCommandSpec, GeneratedEntityAuthoringSpec,
     GeneratedMaterializationPlan, GeneratedMutationSpec, GeneratedProjectionSpec,

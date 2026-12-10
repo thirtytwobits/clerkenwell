@@ -3,8 +3,8 @@
  *
  * Text fields in a ProseMirror document. The application names the nodes that
  * show a text field. The plugin sends each edit of such a node to the field's
- * `TextBinding`, makes each change a binding reports in the node, and keeps
- * the order of the editor's undo steps across its fields.
+ * `TextBinding`, makes each change a binding reports in the node, and gives
+ * each undo step of the editor to the order that keeps it.
  */
 import {
   PLATFORM_TIMERS,
@@ -43,6 +43,43 @@ export interface TextFieldsOptions {
   readonly binding: (key: string) => TextBinding;
   /** The timers the plugin waits for a composition's text by; the platform's when absent. */
   readonly timers?: Timers;
+  /**
+   * The order that keeps the editor's undo steps. Absent, the editor keeps
+   * its steps in an order of its own. An application gives the order it keeps
+   * its other changes in, so that one undo sequence runs across them.
+   */
+  readonly order?: UndoOrder;
+}
+
+/** One undo step of an editor: the edits of one gesture, in every text field the gesture changed. */
+export interface UndoStep {
+  /**
+   * Undoes the step's edits in each field the editor shows. Returns whether
+   * the step had an edit to undo.
+   */
+  undo(): boolean;
+  /** Redoes the edits `undo` took back. Returns whether the step had an edit to redo. */
+  redo(): boolean;
+}
+
+/**
+ * An order of changes that holds an editor's undo steps. The order undoes
+ * the steps it holds newest first, and redoes a step before any step it undid
+ * earlier.
+ */
+export interface UndoOrder {
+  /** Takes a step the editor recorded as the newest change of the order, which leaves the order nothing to redo. */
+  record(step: UndoStep): void;
+  /** Whether `step` is the newest change of the order. Typing joins the step it goes on from only while it is. */
+  newest(step: UndoStep): boolean;
+  /** Whether the order holds a change to undo. */
+  canUndo(): boolean;
+  /** Whether the order holds a change to redo. */
+  canRedo(): boolean;
+  /** Undoes the newest change of the order. Returns whether the order had a change to undo. */
+  undo(): boolean;
+  /** Redoes the change the order last undid. Returns whether the order had a change to redo. */
+  redo(): boolean;
 }
 
 /** A node that shows a text field, and the position of the node in its document. */
@@ -351,6 +388,49 @@ interface Step {
   readonly keys: readonly string[];
   readonly anchor: string | null;
   readonly head: string | null;
+  /** The step as the order holds it. */
+  readonly held: UndoStep;
+}
+
+/** Moves the newest step of `from` that `revert` finds an edit in to `to`, and drops each newer step. */
+function moved(from: UndoStep[], to: UndoStep[], revert: (step: UndoStep) => boolean): boolean {
+  for (let step = from.pop(); step !== undefined; step = from.pop()) {
+    if (!revert(step)) continue;
+    to.push(step);
+    return true;
+  }
+  return false;
+}
+
+/** The order an editor keeps its undo steps in when the application gives none. */
+class Steps implements UndoOrder {
+  private readonly done: UndoStep[] = [];
+  private readonly undone: UndoStep[] = [];
+
+  record(step: UndoStep): void {
+    this.done.push(step);
+    this.undone.length = 0;
+  }
+
+  newest(step: UndoStep): boolean {
+    return this.done.at(-1) === step;
+  }
+
+  canUndo(): boolean {
+    return this.done.length > 0;
+  }
+
+  canRedo(): boolean {
+    return this.undone.length > 0;
+  }
+
+  undo(): boolean {
+    return moved(this.done, this.undone, (step) => step.undo());
+  }
+
+  redo(): boolean {
+    return moved(this.undone, this.done, (step) => step.redo());
+  }
 }
 
 /** The typing that the next edit may join. */
@@ -369,11 +449,10 @@ interface Attached {
   release: (() => void) | null;
 }
 
-/** The plugin's side of one editor view: its bindings and its undo steps. */
+/** The plugin's side of one editor view: its bindings and the order of its undo steps. */
 class Owner {
   private readonly attached = new Map<string, Attached>();
-  private readonly done: Step[] = [];
-  private readonly undone: Step[] = [];
+  private readonly order: UndoOrder;
   private run: Run | null = null;
   private arrangement: object | null = null;
   private groups = 0;
@@ -392,6 +471,7 @@ class Owner {
     private readonly handle: Handle
   ) {
     this.timers = options.timers ?? PLATFORM_TIMERS;
+    this.order = options.order ?? new Steps();
     this.arrange(this.value());
   }
 
@@ -411,44 +491,48 @@ class Owner {
     this.handle.owner = null;
   }
 
-  /** Whether the editor has a step to undo, or to redo. */
+  /** Whether the order holds a change to undo, or to redo. */
   reverts(redo: boolean): boolean {
-    return (redo ? this.undone : this.done).length > 0;
+    return redo ? this.order.canRedo() : this.order.canUndo();
   }
 
-  /** Undoes, or redoes, the newest step that still has something to revert. */
-  revert(dispatch: (tr: Transaction) => void, redo: boolean): boolean {
-    const from = redo ? this.undone : this.done;
+  /** Has the order undo its newest change, or redo the change it last undid. */
+  revert(redo: boolean): boolean {
+    return redo ? this.order.redo() : this.order.undo();
+  }
+
+  /**
+   * Undoes, or redoes, the edits of `step` in each field the document shows,
+   * and puts the selection where the step's gesture had it. Returns whether
+   * a field had an edit of the step to revert.
+   */
+  private reverted(step: Step, redo: boolean): boolean {
     this.run = null;
-    for (let step = from.pop(); step !== undefined; step = from.pop()) {
-      const tr = this.view.state.tr;
-      const selections = new Map<string, FieldSelection>();
-      this.collecting = tr;
-      try {
-        for (const key of redo ? step.keys : [...step.keys].reverse()) {
-          const attached = this.attached.get(key);
-          const field = this.shown(tr, key);
-          if (!attached || !field) continue;
-          const selection = within(field, tr.selection);
-          const restored = redo ? attached.binding.redo(selection) : attached.binding.undo(selection);
-          if (restored) selections.set(key, restored);
-        }
-      } finally {
-        this.collecting = null;
+    const tr = this.view.state.tr;
+    const selections = new Map<string, FieldSelection>();
+    this.collecting = tr;
+    try {
+      for (const key of redo ? step.keys : [...step.keys].reverse()) {
+        const attached = this.attached.get(key);
+        const field = this.shown(tr, key);
+        if (!attached || !field) continue;
+        const selection = within(field, tr.selection);
+        const restored = redo ? attached.binding.redo(selection) : attached.binding.undo(selection);
+        if (restored) selections.set(key, restored);
       }
-      if (selections.size === 0) continue;
-      (redo ? this.done : this.undone).push(step);
-      const first = selections.keys().next().value!;
-      const anchor = step.anchor !== null && selections.has(step.anchor) ? step.anchor : first;
-      const head = step.head !== null && selections.has(step.head) ? step.head : first;
-      tr.setSelection(TextSelection.between(
-        tr.doc.resolve(this.position(tr, anchor, selections.get(anchor)!.anchor)),
-        tr.doc.resolve(this.position(tr, head, selections.get(head)!.head))
-      ));
-      dispatch(tr.setMeta(KEY, "show" satisfies Meta).setMeta("addToHistory", false).scrollIntoView());
-      return true;
+    } finally {
+      this.collecting = null;
     }
-    return false;
+    if (selections.size === 0) return false;
+    const first = selections.keys().next().value!;
+    const anchor = step.anchor !== null && selections.has(step.anchor) ? step.anchor : first;
+    const head = step.head !== null && selections.has(step.head) ? step.head : first;
+    tr.setSelection(TextSelection.between(
+      tr.doc.resolve(this.position(tr, anchor, selections.get(anchor)!.anchor)),
+      tr.doc.resolve(this.position(tr, head, selections.get(head)!.head))
+    ));
+    this.view.dispatch(tr.setMeta(KEY, "show" satisfies Meta).setMeta("addToHistory", false).scrollIntoView());
+    return true;
   }
 
   /** Holds every binding's imports until the composition ends. */
@@ -548,8 +632,8 @@ class Owner {
   /**
    * Sends an entry's edits to their bindings as one undo step. Typing that
    * goes on from the caret of the last edit joins that edit's step while the
-   * binding still holds the step's group; so does every edit of one
-   * composition.
+   * binding still holds the step's group and the step is the newest change of
+   * the order; so does every edit of one composition.
    */
   private send(entry: Entry): void {
     const only = entry.edits.length === 1 ? entry.edits[0]! : null;
@@ -563,20 +647,25 @@ class Owner {
     const joins = run !== null && only !== null && kind !== null
       && run.key === only.key && run.kind === kind
       && this.attached.get(only.key)?.binding.group === run.step.group
+      && this.order.newest(run.step.held)
       && (kind === "composition" || only.change.from === run.caret || (kind === "delete" && only.change.to === run.caret));
     let step: Step;
     if (joins) {
       step = run.step;
     } else {
-      step = {
+      const recorded: Step = {
         group: `${GROUP}${this.groups++}`,
         keys: [...new Set(entry.edits.map((edit) => edit.key))],
         anchor: entry.anchor,
-        head: entry.head
+        head: entry.head,
+        held: {
+          undo: () => this.reverted(recorded, false),
+          redo: () => this.reverted(recorded, true)
+        }
       };
-      this.done.push(step);
+      step = recorded;
+      this.order.record(step.held);
     }
-    this.undone.length = 0;
     this.run = null;
     for (const edit of entry.edits) {
       const attached = this.attached.get(edit.key);
@@ -605,20 +694,22 @@ function reverting(redo: boolean): Command {
   return (state, dispatch) => {
     const owner = KEY.getState(state)?.handle.owner;
     if (!owner) return false;
-    return dispatch ? owner.revert(dispatch, redo) : owner.reverts(redo);
+    return dispatch ? owner.revert(redo) : owner.reverts(redo);
   };
 }
 
 /**
- * Undoes the editor's newest undo step: the local writer's last group of
- * edits, in every text field the step changed. Another writer's changes stay.
+ * Undoes the newest change of the order that keeps the editor's undo steps.
+ * In the editor's own order that change is the editor's newest undo step that
+ * still has an edit to undo: the local writer's last group of edits, in every
+ * text field the step changed. Another writer's changes stay.
  *
  * An editor of text fields binds its undo and redo keys to `undo` and `redo`.
  * The fields take an undo of `prosemirror-history` as a new edit.
  */
 export const undo: Command = reverting(false);
 
-/** Redoes the step the editor last undid. */
+/** Redoes the change the order last undid. */
 export const redo: Command = reverting(true);
 
 /**
@@ -652,8 +743,9 @@ export function arrangeFields(tr: Transaction): Transaction {
  * them.
  *
  * Consecutive typing is one undo step, and so is one composition, one paste
- * and one edit of several fields. While the editor composes text, the
- * bindings of its fields hold their imports.
+ * and one edit of several fields. The browser's undo and redo input run
+ * `undo` and `redo`. While the editor composes text, the bindings of its
+ * fields hold their imports.
  *
  * The plugin dispatches a transaction while the editor view is constructed,
  * which brings each field node to its field's text. A `dispatchTransaction`

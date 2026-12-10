@@ -166,6 +166,98 @@ fn a_deletion_announces_the_state_it_removed() {
     assert_eq!(deleted.data.etag_after, None);
 }
 
+// An accepted import's result names the change the store journalled for the
+// import: the service reads that change by the cursor, the change holds the
+// import's operation and the frontier the import left, and it is the change
+// the service announced last.
+#[test]
+fn an_accepted_import_names_the_change_the_store_journalled_for_it() {
+    let (service, heard) = heard_service();
+    bootstrap(&service);
+
+    let result = edit(&service, "edit-once", "Once.");
+
+    let named = result.change.clone().expect("the import's change");
+    let journalled = service.change(&named).expect("the journalled change");
+    assert_eq!(journalled.data.operation_id.as_deref(), Some("edit-once"));
+    assert_eq!(
+        journalled.data.frontier_after.as_deref(),
+        Some(result.accepted_frontier_base64.as_str())
+    );
+    let heard = heard.lock().unwrap();
+    assert_eq!(heard.last().and_then(ChangeEvent::cursor), Some(named));
+}
+
+// An import is sent twice under one operation id, and another import is
+// accepted between the two. The second result is a duplicate and names the
+// change the first import was journalled as, not the newest change.
+#[test]
+fn a_retried_import_names_the_change_the_first_import_made() {
+    let (service, _) = heard_service();
+    bootstrap(&service);
+    let request = edit_request(&service, &writer(), "edit-once", "Once.");
+    let first = service
+        .import(&NOTE_PLAN, request.clone(), accept)
+        .expect("the first import");
+    edit(&service, "edit-twice", "Twice.");
+
+    let retried = service
+        .import(&NOTE_PLAN, request, accept)
+        .expect("the retried import");
+
+    assert!(retried.duplicate);
+    assert!(first.change.is_some());
+    assert_eq!(retried.change, first.change);
+}
+
+// An import under a new operation id carries only operations the store
+// already accepted. The store journals nothing for the import, and the
+// import's result names no change.
+#[test]
+fn an_import_of_operations_the_store_holds_names_no_change() {
+    let (service, heard) = heard_service();
+    bootstrap(&service);
+    let request = edit_request(&service, &writer(), "edit-once", "Once.");
+    service
+        .import(&NOTE_PLAN, request.clone(), accept)
+        .expect("the first import");
+    let announced = heard.lock().unwrap().len();
+
+    let resent = service
+        .import(
+            &NOTE_PLAN,
+            CollaborationImportRequest {
+                operation_id: "edit-resent".to_string(),
+                ..request
+            },
+            accept,
+        )
+        .expect("the resent import");
+
+    assert_eq!(resent.change, None);
+    assert_eq!(heard.lock().unwrap().len(), announced);
+}
+
+// A deletion reports the change the store journalled for it: the service
+// reads that change by the cursor after the document is gone, and the change
+// is the deletion the service announced.
+#[test]
+fn a_deletion_names_the_change_the_store_journalled_for_it() {
+    let (service, heard) = heard_service();
+    bootstrap(&service);
+
+    let deletion = service
+        .delete(&operator(), &note("note-1"))
+        .expect("delete")
+        .expect("a deletion of the document");
+
+    let named = deletion.change.expect("the deletion's change");
+    let journalled = service.change(&named).expect("the journalled change");
+    assert_eq!(journalled.kind, ChangeKind::Deleted);
+    let heard = heard.lock().unwrap();
+    assert_eq!(heard.last().and_then(ChangeEvent::cursor), Some(named));
+}
+
 #[test]
 fn a_repair_announces_the_state_it_left_the_document_in() {
     let (service, heard) = heard_service();

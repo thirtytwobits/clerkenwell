@@ -30,6 +30,7 @@ pub(crate) const STORE_REFUSALS: &[(&str, Category)] = &[
     ("proposal_not_proposer", Category::Refused),
     ("proposal_not_found", Category::NotFound),
     ("conflict", Category::Conflict),
+    ("collaboration_change_irreversible", Category::Conflict),
     ("collaboration_text_mismatch", Category::InvalidInput),
     (
         "collaboration_operation_id_collision",

@@ -4,17 +4,17 @@
 
 | Crate | Owns |
 |---|---|
-| `clerkenwell-schema` | the plan types generated bindings instantiate, the authoring state every collaborative entity's projection delivers, the update and the acknowledgement of a generated import mutation, the other members of a generated open object and the members of a generated record, which generated bindings re-export, and the value a generated transport snapshot or result holds without its tag |
-| `clerkenwell-doc` | plan-driven Loro replicas: whole-document edits written as operations under a given peer, text edits at a captured frontier, forks, the peers an update holds operations of and the version it reaches, the operations a peer holding a version lacks, and field conflict policy judged by the writer's kind |
-| `clerkenwell-session` | the projection session protocol: wire contracts, registry, per-connection subscriptions and the number of the last modification each one's snapshot holds, the principal each connection is authenticated as, and what each update left its client holding, resuming a subscription from that, and serving each request against an application's host as that principal; it answers every collaborative entity's authoring state from the store keeping the document, with a block of peers allocated to the subscriber, and delivers each change a store announces to the subscriptions following it, and each change the application announces to the subscriptions it affects |
+| `clerkenwell-schema` | the plan types generated bindings instantiate, the authoring state every collaborative entity's projection delivers, the update and the acknowledgement of a generated import mutation, which names the change the store journalled, the other members of a generated open object and the members of a generated record, which generated bindings re-export, and the value a generated transport snapshot or result holds without its tag |
+| `clerkenwell-doc` | plan-driven Loro replicas: whole-document edits written as operations under a given peer, text edits at a captured frontier, forks, the peers an update holds operations of and the version it reaches, the operations a peer holding a version lacks, the reversal of the change between two versions as an edit of the document as it stands, and field conflict policy judged by the writer's kind |
+| `clerkenwell-session` | the projection session protocol: wire contracts, registry, per-connection subscriptions and the number of the last modification each one's snapshot holds, the principal each connection is authenticated as, and what each update left its client holding, resuming a subscription from that, and serving each request against an application's host as that principal; it answers every collaborative entity's authoring state from the store keeping the document, with a block of peers allocated to the subscriber, and delivers each change a store announces to the subscriptions following it, and each change the application announces to the subscriptions it affects; it reverses the journalled changes a request names, each in the store that keeps its document |
 | `clerkenwell-axum` | the session protocol as JSON-RPC 2.0 over ordered text frames or axum WebSocket connections (default feature `websocket`), each authenticated as a principal by the application, each mutation, command and application announcement published to every connection's subscriptions, the mutations and commands the application makes as a principal among them, and each store change to its authoring-state subscriptions, each command run while its connection serves its other requests, and a shutdown that answers every running command before it closes each connection |
 | `clerkenwell-tauri` | the session protocol to a Tauri application's webviews: a Tauri plugin whose commands open a text-frame session on a `ProjectionServer` as the principal the application names for the webview, carry the session's frames each way, the server's over a Tauri channel, and end a webview's sessions when the webview loads a page or its window is destroyed |
 | `clerkenwell-events` | principals, and the change-event envelope: a CloudEvents 1.0 event naming a document, its generation, the frontiers a change took it between and the principal that made it, and the in-process feed that carries it; it depends on nothing collaborative |
-| `clerkenwell-store` | durable single-authority storage: a set of named stores over whatever storage ports the application registers, accepted documents held in memory and written through, envelopes, each document's version and the incarnation it belongs to, a replaceable storage port and the conformance suite its adapters pass, fenced compare-and-swap commits, a principal's new document, and its edits of a whole document or of one text field, written as operations under a peer allocated to it, the peer blocks writers write under and the principal each peer is bound to, quarantine, repair, and an audit of every recovery request and refused import; each accepted generation has a durable, cursor-addressed change event, and the store logs those events in the order it accepted them, for a reader to resume from a store cursor |
+| `clerkenwell-store` | durable single-authority storage: a set of named stores over whatever storage ports the application registers, accepted documents held in memory and written through, envelopes, each document's version and the incarnation it belongs to, a replaceable storage port and the conformance suite its adapters pass, fenced compare-and-swap commits, a principal's new document, its edits of a whole document or of one text field, and its reversal of a journalled change, written as operations under a peer allocated to it, the peer blocks writers write under and the principal each peer is bound to, quarantine, repair, and an audit of every recovery request and refused import; each accepted generation has a durable, cursor-addressed change event, and the store logs those events in the order it accepted them, for a reader to resume from a store cursor |
 | `clerkenwell-codegen` | the definition language, the authoring-state projection it declares for each collaborative entity, its validation, and the Rust, TypeScript and fixture generator |
 | `clerkenwell-notebook` | the example definition the tests share, and its generated bindings |
 | `clerkenwell-conformance` | cross-language conformance: Rust and TypeScript replicas of one definition's entities exchange the generated fixture operations, concurrent edits and text consumption, and must converge on the wire document a replica holds of what was written; the TypeScript compiler checks each document TypeScript materialises against its entity's generated `CollaborationDocument`; TypeScript clients sync a note through the Rust notes server. An application runs it in its npm project, against the `@clerkenwell/client` installed there |
-| `clerkenwell-ops` | Clerkenwell's operations for Clapham: history, watch, blame, creating, reading and editing an application's collaborative documents and recovering its stores' documents, and one operation per projection, mutation and command of its definition, run by its server; each runs under the caller's verified OAuth grant, as the principal the application maps it to, and each document operation names the resource policy the application registers for it |
+| `clerkenwell-ops` | Clerkenwell's operations for Clapham: history, watch, blame, creating, reading and editing an application's collaborative documents, reversing their journalled changes and recovering its stores' documents, and one operation per projection, mutation and command of its definition, run by its server; each runs under the caller's verified OAuth grant, as the principal the application maps it to, and each document operation names the resource policy the application registers for it |
 | `clerkenwell-fs-kernel` | file-backed collaboration storage, fenced file publication, local records, leases and daemon lifecycle |
 | `clerkenwell-fs-workspace` | typed workspace documents, mounts, schema guidance and pending publications |
 | `clerkenwell-fs-logs` | ordered log documents, blobs, their storage ports and adapter conformance suites |
@@ -54,7 +54,7 @@ root.
 | `@clerkenwell/client` | plan types, the authoring state generated bindings re-export, projection materialisation and subscriptions, the projection protocol over a JSON-RPC WebSocket with reconnection, the authoring runtime and its persisted form, text bindings, field conflict policy |
 | `@clerkenwell/client/replica` | plan-driven Loro replicas, read and written as an application's drafts; the package's only importer of `loro-crdt` |
 | `@clerkenwell/tauri` | a frame transport over the commands of the `clerkenwell-tauri` plugin, called through the `@tauri-apps/api/core` module the application passes it |
-| `@clerkenwell/prosemirror` | a ProseMirror plugin that shows text fields in the nodes an application names: the editor's edits to each field's text binding, each binding's changes to the editor, undo and redo across the fields, and the hold on imports while the editor composes |
+| `@clerkenwell/prosemirror` | a ProseMirror plugin that shows text fields in the nodes an application names: the editor's edits to each field's text binding, each binding's changes to the editor, the editor's undo steps across the fields, kept in the editor's order or in the order the application gives, and the hold on imports while the editor composes |
 | `@clerkenwell/react` | React stores, a hook that watches a projection by its JSON parameters, edit overlays, text-binding hooks, autosync and the authoring runtime provider |
 
 The code generator's optional `schemaImports` configuration lists JSON Schema bundles with
@@ -129,6 +129,43 @@ The `document.watch` reply identifies the subscription and starting cursor. Each
 last processed event's cursor in a new watch request. Without a cursor the watch starts at the
 head observed during admission. `document.unwatch` releases a subscription. Clapham's document
 policies govern its history, watch and blame operations, including requests for deleted documents.
+
+## Reversal
+
+`CollaborationService::revert` reverses one journalled change as a new change by the principal
+who asks, and returns the cursor of that change. The result of an import, a creation, an edit and
+a deletion names the change the store journalled for it, and so does a generated import
+mutation's acknowledgement.
+
+The reversal of an edit takes back what the edit changed in the document as the store holds it.
+Text, lists, keyed sequences and trees keep what other changes have made of them since, and a
+`lastWriterWins` member returns to the value it held before the edit. The store judges the
+reversal as an edit by that principal: a member changed since the edit is judged by its conflict
+policy, and the application's validator judges the document the reversal would leave. The
+reversal of a creation deletes the document. The reversal of a deletion restores the document
+from the checkpoint the deletion's tombstone keeps, under a new incarnation. A reversal that
+would change nothing journals nothing.
+
+Reverse successive changes of one document newest first: the reversal of an older change judges
+a newer change of the same member as a change made since. A store refuses a reversal with
+`history_unavailable` when its history does not hold the change, and with
+`collaboration_change_irreversible` when it cannot make the reversal: the change is a history's
+baseline or the opening of a migrated incarnation, the document's operations no longer hold the
+change, the tombstone of a deletion keeps no checkpoint, the document was deleted again since, or
+another document holds the id.
+
+`clerkenwell_session::reversals::revert` reverses the changes of one request, which may be of
+several documents in several stores. It reverses them newest first, each as the operation
+`{operation_id}/{position}` of its document, and reports each change as reversed, unchanged or
+refused. A refused change leaves the others reversed. The Clapham operation
+`clerkenwell.document.revert` runs under the document policy of every document the request names.
+On a session, `document.revert` reaches each store through `ProjectionHost::reversal_store` and
+validates through `validate_reversal`.
+
+`@clerkenwell/prosemirror` gives each undo step its editor records to an `UndoOrder`. An
+application that keeps one undo sequence across an editor's text and its other changes supplies
+the order, undoes a step through the step, and reverses each other change through
+`document.revert`.
 
 ## Document proposals
 

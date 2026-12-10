@@ -353,7 +353,8 @@ impl CollaborativeDocuments {
         actor: &Principal,
     ) -> KernelResult<Option<CollaborationVersion>> {
         let _pending = self.pending(resource_id)?;
-        Ok(self.service.delete(actor, &self.id(resource_id))?)
+        let deleted = self.service.delete(actor, &self.id(resource_id))?;
+        Ok(deleted.and_then(|deleted| deleted.version))
     }
 
     /// Commits `actor`'s edit to the accepted document, as any writer's edit is

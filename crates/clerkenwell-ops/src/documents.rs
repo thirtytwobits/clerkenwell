@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use clapham::{Call, Category, Contribution, Effect, Locality, Refusal, TypedOperation};
+use clerkenwell_events::ChangeCursor;
 use clerkenwell_schema::GeneratedCollaborationEntitySpec;
 use clerkenwell_session::AuthoringStates;
 use clerkenwell_store::{
@@ -246,6 +247,10 @@ pub(crate) struct Created {
     pub accepted_frontier_base64: String,
     /// Whether the call was a retry of a creation already accepted.
     pub duplicate: bool,
+    /// The change the store journalled for the creation, as a reversal
+    /// names it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub change: Option<ChangeCursor>,
 }
 
 impl From<CollaborationImportResult> for Created {
@@ -257,6 +262,7 @@ impl From<CollaborationImportResult> for Created {
             version: imported.version.into(),
             accepted_frontier_base64: imported.accepted_frontier_base64,
             duplicate: imported.duplicate,
+            change: imported.change,
         }
     }
 }
@@ -273,6 +279,10 @@ pub(crate) struct Edited {
     pub accepted_frontier_base64: String,
     /// Whether the call was a retry of an edit already accepted.
     pub duplicate: bool,
+    /// The change the store journalled for the edit, as a reversal names
+    /// it. An edit that changed nothing has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub change: Option<ChangeCursor>,
 }
 
 impl From<CollaborationImportResult> for Edited {
@@ -284,6 +294,7 @@ impl From<CollaborationImportResult> for Edited {
             version: imported.version.into(),
             accepted_frontier_base64: imported.accepted_frontier_base64,
             duplicate: imported.duplicate,
+            change: imported.change,
         }
     }
 }
@@ -347,6 +358,7 @@ pub(crate) fn contribute(
 ) -> Contribution {
     let contribution = crate::proposals::contribute(contribution, &authoring, &host);
     let contribution = crate::history::contribute(contribution, &authoring, &host);
+    let contribution = crate::reversals::contribute(contribution, &authoring, &host);
     let authoring = Arc::new(authoring);
     let (list_authoring, list_host) = (authoring.clone(), host.clone());
     let (get_authoring, get_host) = (authoring.clone(), host.clone());

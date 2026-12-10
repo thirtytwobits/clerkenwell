@@ -15,7 +15,8 @@ use crate::documents::{
 };
 
 /// What a document operation reaches: one document of an entity, or, for
-/// `clerkenwell.document.list`, every document of it.
+/// `clerkenwell.document.list`, every document of it. A reversal reaches the
+/// document of each change it names.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DocumentScope {
     pub entity: String,
@@ -91,11 +92,12 @@ where
         policy::<GetInput, _, _>(GET, check.clone(), GetInput::scope),
         policy::<CreateInput, _, _>(CREATE, check.clone(), CreateInput::scope),
         policy::<EditInput, _, _>(EDIT, check.clone(), EditInput::scope),
-        policy::<EditTextInput, _, _>(EDIT_TEXT, check, EditTextInput::scope),
+        policy::<EditTextInput, _, _>(EDIT_TEXT, check.clone(), EditTextInput::scope),
+        policy_of_each(crate::reversals::REVERT, check, crate::reversals::scopes),
     ]
 }
 
-/// The policy of the operation `name`, whose input is `I`.
+/// The policy of the operation `name`, whose input `I` reaches one scope.
 fn policy<I, F, Fut>(
     name: &str,
     check: Arc<F>,
@@ -106,9 +108,29 @@ where
     F: Fn(OAuthContext, DocumentScope) -> Fut + Send + Sync + 'static,
     Fut: Future<Output = Result<(), Forbidden>> + Send + 'static,
 {
+    policy_of_each(name, check, move |input: &I| vec![scope(input)])
+}
+
+/// The policy of the operation `name`, whose input `I` reaches each of
+/// `scopes`: a call `check` refuses any of them is refused.
+fn policy_of_each<I, F, Fut>(
+    name: &str,
+    check: Arc<F>,
+    scopes: impl Fn(&I) -> Vec<DocumentScope> + Send + Sync + 'static,
+) -> (String, ResourcePolicy)
+where
+    I: JsonSchema + DeserializeOwned + Send + 'static,
+    F: Fn(OAuthContext, DocumentScope) -> Fut + Send + Sync + 'static,
+    Fut: Future<Output = Result<(), Forbidden>> + Send + 'static,
+{
     let policy = ResourcePolicy::typed(move |auth: OAuthContext, input: I| {
-        let checked = check(auth, scope(&input));
-        async move { checked.await.map_err(forbidden) }
+        let (check, scopes) = (check.clone(), scopes(&input));
+        async move {
+            for scope in scopes {
+                check(auth.clone(), scope).await.map_err(forbidden)?;
+            }
+            Ok(())
+        }
     });
     (name.to_owned(), policy)
 }

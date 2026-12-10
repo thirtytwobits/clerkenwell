@@ -1102,6 +1102,225 @@ async fn a_session_reviewer_observes_and_accepts_a_clapham_agents_proposal() {
     call(&set,agent(),"clerkenwell.document.edit",json!({"entity":"Task","id":"task-1","operation_id":"direct-after","etag":read["etag"],"document":edited})).await.unwrap();
 }
 
+/// Sets the title of the task `id` as `auth`, and returns the change the
+/// store journalled for the edit.
+async fn retitle(set: &ComposedSet, auth: OAuthContext, id: &str, title: &str) -> Value {
+    let read = call(set, auth.clone(), "clerkenwell.document.get", task(id))
+        .await
+        .expect("the task")
+        .result
+        .expect("a result");
+    let mut edit = task(id);
+    edit["operation_id"] = json!(format!("retitle-{title}"));
+    edit["etag"] = read["etag"].clone();
+    edit["document"] = read["document"].clone();
+    edit["document"]["title"] = json!(title);
+    let edited = call(set, auth, "clerkenwell.document.edit", edit)
+        .await
+        .expect("the edit")
+        .result
+        .expect("a result");
+    assert!(edited["change"].is_object(), "an edit names its change");
+    edited["change"].clone()
+}
+
+/// The title the store holds for the task `id`.
+async fn title(set: &ComposedSet, id: &str) -> Value {
+    result(set, "clerkenwell.document.get", task(id)).await["document"]["title"].clone()
+}
+
+/// A reversal of `changes`, each of a task in the tasks' one store.
+fn revert(operation_id: &str, changes: &[&Value]) -> Value {
+    let changes: Vec<Value> = changes
+        .iter()
+        .map(|change| json!({ "change": change }))
+        .collect();
+    json!({ "operation_id": operation_id, "changes": changes })
+}
+
+// One reversal names an edit of each of two tasks. Both tasks read as they
+// did before the edits. The result reports each change as reversed, in the
+// order the request names them, with the change its reversal was journalled
+// as.
+#[tokio::test]
+async fn a_reversal_reverses_changes_of_several_documents_and_reports_each() {
+    let set = composed(server());
+    let originals = [title(&set, "task-1").await, title(&set, "task-2").await];
+    let first = retitle(&set, person(), "task-1", "Renamed").await;
+    let second = retitle(&set, person(), "task-2", "Reread").await;
+
+    let request = revert("undo", &[&first, &second]);
+    let reverted = result(&set, "clerkenwell.document.revert", request).await;
+
+    assert_eq!(
+        [title(&set, "task-1").await, title(&set, "task-2").await],
+        originals
+    );
+    let reversals = reverted["reversals"].as_array().expect("reversals");
+    assert_eq!(reversals.len(), 2);
+    for (reversal, change) in reversals.iter().zip([&first, &second]) {
+        assert_eq!(reversal["outcome"], "reversed");
+        assert_eq!(&reversal["change"], change);
+        assert_eq!(reversal["by"]["resource_id"], change["resource_id"]);
+        assert_ne!(&reversal["by"], change);
+    }
+}
+
+// A reversal names a task's creation and then an edit of the task. The edit
+// is reversed first, while the task is stored, then the creation, which
+// deletes the task.
+#[tokio::test]
+async fn the_changes_of_a_reversal_are_reversed_newest_first() {
+    let set = composed(server());
+    let create = creation("task-trip", "plan", "Plan the trip");
+    let created = result(&set, "clerkenwell.document.create", create).await;
+    let edit = retitle(&set, person(), "task-trip", "Pack for the trip").await;
+
+    let request = revert("undo", &[&created["change"], &edit]);
+    let reverted = result(&set, "clerkenwell.document.revert", request).await;
+
+    let reversals = reverted["reversals"].as_array().expect("reversals");
+    assert!(reversals
+        .iter()
+        .all(|reversal| reversal["outcome"] == "reversed"));
+    let read = refusal(
+        &set,
+        person(),
+        "clerkenwell.document.get",
+        task("task-trip"),
+    )
+    .await;
+    assert_eq!(read.code, "collaboration_document_not_found");
+}
+
+// A change the store does not reverse is reported as refused, with the code
+// of its refusal, and the other change of the request is reversed. The
+// refused change names a generation its task's journal does not hold.
+#[tokio::test]
+async fn a_change_whose_reversal_is_refused_leaves_the_others_reversed() {
+    let set = composed(server());
+    let original = title(&set, "task-1").await;
+    let edit = retitle(&set, person(), "task-1", "Renamed").await;
+    let mut unheld = retitle(&set, person(), "task-2", "Reread").await;
+    unheld["generation"] = json!(99);
+
+    let request = revert("undo", &[&edit, &unheld]);
+    let reverted = result(&set, "clerkenwell.document.revert", request).await;
+
+    assert_eq!(reverted["reversals"][0]["outcome"], "reversed");
+    assert_eq!(reverted["reversals"][1]["outcome"], "refused");
+    assert_eq!(reverted["reversals"][1]["code"], "history_unavailable");
+    assert_eq!(reverted["reversals"][1]["change"], unheld);
+    assert_eq!(title(&set, "task-1").await, original);
+    assert_eq!(title(&set, "task-2").await, "Reread");
+}
+
+// A reversal that names a change of a document the grant may not reach is
+// refused as forbidden before it runs: the change of the document the grant
+// may reach is not reversed.
+#[tokio::test]
+async fn a_reversal_that_names_a_document_the_grant_may_not_reach_is_refused_whole() {
+    let set = composed(server());
+    let edit = retitle(&set, person(), "task-1", "Renamed").await;
+    let owner = grant("owner", EVERY_SCOPE);
+    let private = retitle(&set, owner, PRIVATE_TASK, "Replanned").await;
+
+    let request = revert("undo", &[&edit, &private]);
+    let refused = refusal(&set, person(), "clerkenwell.document.revert", request).await;
+
+    assert_eq!(refused.code, "forbidden");
+    assert_eq!(title(&set, "task-1").await, "Renamed");
+}
+
+// A reversal sent again under its operation id reports the changes the first
+// was journalled as.
+#[tokio::test]
+async fn a_retried_reversal_reports_the_changes_the_first_made() {
+    let set = composed(server());
+    let edit = retitle(&set, person(), "task-1", "Renamed").await;
+    let request = revert("undo", &[&edit]);
+
+    let first = result(&set, "clerkenwell.document.revert", request.clone()).await;
+    let retried = result(&set, "clerkenwell.document.revert", request).await;
+
+    assert_eq!(first["reversals"][0]["outcome"], "reversed");
+    assert_eq!(retried, first);
+}
+
+// A reversal with a blank operation id is refused whole, and reverses
+// nothing.
+#[tokio::test]
+async fn a_reversal_without_an_operation_id_is_refused() {
+    let set = composed(server());
+    let edit = retitle(&set, person(), "task-1", "Renamed").await;
+
+    let request = revert(" ", &[&edit]);
+    let refused = refusal(&set, person(), "clerkenwell.document.revert", request).await;
+
+    assert_eq!(refused.code, "invalid_collaboration_operation_id");
+    assert_eq!(title(&set, "task-1").await, "Renamed");
+}
+
+// The application judges the document a reversal would leave, with the scope
+// of the change's document and the document its store holds. A reversal the
+// application refuses is reported as refused, and its change stays.
+#[tokio::test]
+async fn the_application_judges_the_document_a_reversal_would_leave() {
+    let application = Arc::new(Recording::default());
+    let set = compose(configured_as(server(), application.clone()));
+    let original = title(&set, "task-1").await;
+    let edit = retitle(&set, person(), "task-1", "Renamed").await;
+
+    let request = revert("undo", &[&edit]);
+    result(&set, "clerkenwell.document.revert", request).await;
+
+    let scope = DocumentScope {
+        entity: "Task".to_owned(),
+        id: Some("task-1".to_owned()),
+        store: BTreeMap::new(),
+    };
+    let original = original.as_str().expect("a title").to_owned();
+    assert_eq!(
+        application.0.lock().unwrap().last(),
+        Some(&(scope, Some("Renamed".to_owned()), original))
+    );
+}
+
+// A session reverses a change of a document its principal may reach, and
+// reports a change of a document the host does not route for the principal
+// as refused.
+#[tokio::test]
+async fn a_session_reverses_changes_and_reports_an_unreachable_document_as_refused() {
+    let server = server();
+    let set = composed(server.clone());
+    let original = title(&set, "task-1").await;
+    let edit = retitle(&set, person(), "task-1", "Renamed").await;
+    let owner = grant("owner", EVERY_SCOPE);
+    let private = retitle(&set, owner, PRIVATE_TASK, "Replanned").await;
+    let (mut tx, incoming) = futures_channel::mpsc::channel(4);
+    let (out, mut rx) = futures_channel::mpsc::channel(4);
+    let driver = tokio::spawn(
+        server
+            .try_serve_frames(
+                incoming.map(Ok::<_, std::convert::Infallible>),
+                out,
+                Principal::new("person", ActorKind::Human),
+            )
+            .unwrap(),
+    );
+
+    let request = revert("undo", &[&edit, &private]);
+    let reverted = frame_request(&mut tx, &mut rx, "document.revert", request).await;
+
+    assert_eq!(reverted["reversals"][0]["outcome"], "reversed");
+    assert_eq!(reverted["reversals"][0]["change"], edit);
+    assert_eq!(reverted["reversals"][1]["outcome"], "refused");
+    assert_eq!(reverted["reversals"][1]["code"], "not_found");
+    assert_eq!(title(&set, "task-1").await, original);
+    drop(tx);
+    driver.await.unwrap();
+}
+
 async fn frame_request(
     tx: &mut futures_channel::mpsc::Sender<String>,
     rx: &mut futures_channel::mpsc::Receiver<String>,

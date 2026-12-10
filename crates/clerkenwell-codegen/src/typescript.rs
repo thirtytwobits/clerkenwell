@@ -27,11 +27,12 @@ fn module_header(project: &Project) -> String {
 
 /// The `@clerkenwell/client` types the module imports for its own
 /// declarations, each with the name it binds.
-const CLIENT_TYPE_IMPORTS: [(&str, &str); 9] = [
+const CLIENT_TYPE_IMPORTS: [(&str, &str); 10] = [
     ("AuthoringPeerBlock", "AuthoringPeerBlock"),
     ("AuthoringPlan", "AuthoringPlan"),
     ("AuthoringState", "AuthoringState"),
     ("AuthoringStatePatch", "AuthoringStatePatch"),
+    ("ChangeCursor", "ChangeCursor"),
     (
         "CollaborationEntityPlan",
         "ClerkenwellCollaborationEntityPlan",

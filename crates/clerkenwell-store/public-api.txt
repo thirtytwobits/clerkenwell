@@ -47,6 +47,10 @@ struct clerkenwell_store::CollaborationCandidate<'a>
 derive clerkenwell_store::CollaborationCandidate: Clone, Copy, Debug, PartialEq
 field clerkenwell_store::CollaborationCandidate::accepted: Option<&'a Value>
 field clerkenwell_store::CollaborationCandidate::document: &'a Value
+struct clerkenwell_store::CollaborationDeletion
+derive clerkenwell_store::CollaborationDeletion: Clone, Debug, Eq, PartialEq
+field clerkenwell_store::CollaborationDeletion::change: Option<ChangeCursor>
+field clerkenwell_store::CollaborationDeletion::version: Option<CollaborationVersion>
 struct clerkenwell_store::CollaborationDocumentCreation
 derive clerkenwell_store::CollaborationDocumentCreation: Clone, Debug
 field clerkenwell_store::CollaborationDocumentCreation::actor: Principal
@@ -119,6 +123,7 @@ field clerkenwell_store::CollaborationImportRequest::update_base64: String
 struct clerkenwell_store::CollaborationImportResult
 derive clerkenwell_store::CollaborationImportResult: Clone, Debug
 field clerkenwell_store::CollaborationImportResult::accepted_frontier_base64: String
+field clerkenwell_store::CollaborationImportResult::change: Option<ChangeCursor>
 field clerkenwell_store::CollaborationImportResult::duplicate: bool
 field clerkenwell_store::CollaborationImportResult::etag: String
 field clerkenwell_store::CollaborationImportResult::generation: u64
@@ -138,6 +143,12 @@ variant clerkenwell_store::CollaborationRecoveryAction::Quarantine
 variant clerkenwell_store::CollaborationRecoveryAction::Reindex
 variant clerkenwell_store::CollaborationRecoveryAction::Repair
 variant clerkenwell_store::CollaborationRecoveryAction::Reset
+struct clerkenwell_store::CollaborationRevert
+derive clerkenwell_store::CollaborationRevert: Clone, Debug
+field clerkenwell_store::CollaborationRevert::actor: Principal
+field clerkenwell_store::CollaborationRevert::change: ChangeCursor
+field clerkenwell_store::CollaborationRevert::intent: Option<String>
+field clerkenwell_store::CollaborationRevert::operation_id: String
 struct clerkenwell_store::CollaborationRuntimeCountersSnapshot
 derive clerkenwell_store::CollaborationRuntimeCountersSnapshot: Clone, Copy, Debug, Default, Eq, PartialEq, Serialize
 field clerkenwell_store::CollaborationRuntimeCountersSnapshot::commit_contention: u64
@@ -165,7 +176,7 @@ fn clerkenwell_store::CollaborationService::copy_as(&self, target: &dyn Collabor
 fn clerkenwell_store::CollaborationService::copy_to(&self, target: &dyn CollaborationStoragePort, after: Option<&StoreCursor>) -> StoreResult<StoreCursor>
 fn clerkenwell_store::CollaborationService::counters(&self) -> CollaborationRuntimeCountersSnapshot
 fn clerkenwell_store::CollaborationService::create<E: From<StoreError>>(&self, plan: &'static GeneratedCollaborationEntitySpec, creation: CollaborationDocumentCreation, validate: impl Fn(&CollaborationCandidate<'_>) -> Result<(), E>) -> Result<CollaborationImportResult, E>
-fn clerkenwell_store::CollaborationService::delete(&self, actor: &Principal, document: &CollaborationDocumentId) -> StoreResult<Option<CollaborationVersion>>
+fn clerkenwell_store::CollaborationService::delete(&self, actor: &Principal, document: &CollaborationDocumentId) -> StoreResult<Option<CollaborationDeletion>>
 fn clerkenwell_store::CollaborationService::detail(&self, plan: &'static GeneratedCollaborationEntitySpec, document: &CollaborationDocumentId) -> StoreResult<Option<Value>>
 fn clerkenwell_store::CollaborationService::digest(&self) -> StoreResult<StoreDigest>
 fn clerkenwell_store::CollaborationService::digest_of_storage(&self) -> StoreResult<String>
@@ -190,6 +201,7 @@ fn clerkenwell_store::CollaborationService::reindex(&self, actor: &Principal) ->
 fn clerkenwell_store::CollaborationService::reject_proposal(&self, doc: &CollaborationDocumentId, id: &str, actor: &Principal, reason: String) -> StoreResult<Proposal>
 fn clerkenwell_store::CollaborationService::repair(&self, actor: &Principal, document: &CollaborationDocumentId, reason: &str) -> StoreResult<String>
 fn clerkenwell_store::CollaborationService::reset(&self, actor: &Principal, document: &CollaborationDocumentId) -> StoreResult<()>
+fn clerkenwell_store::CollaborationService::revert<E: From<StoreError>>(&self, revert: CollaborationRevert, validate: impl Fn(&CollaborationCandidate<'_>) -> Result<(), E>) -> Result<Option<ChangeCursor>, E>
 fn clerkenwell_store::CollaborationService::set_proposal_policy(&self, document: &CollaborationDocumentId, policy: ProposalPolicy) -> StoreResult<()>
 fn clerkenwell_store::CollaborationService::storage(&self) -> &dyn CollaborationStoragePort
 fn clerkenwell_store::CollaborationService::summaries(&self, entity: &str) -> StoreResult<Vec<CollaborationDocumentSummary>>

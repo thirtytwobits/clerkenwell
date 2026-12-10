@@ -7,6 +7,8 @@
 //! convert their types to and from these, and a store converts these to and
 //! from its own.
 
+use clerkenwell_events::ChangeCursor;
+
 use crate::CollaborationExchangeMode;
 
 /// The update a generated import mutation's parameters carry: every parameter
@@ -49,4 +51,8 @@ pub struct CollaborationImportAcknowledgement {
     /// The accepted operations the writer lacks: those beyond its base
     /// frontier and the update it sent.
     pub missing_update_base64: String,
+    /// The change the store journalled for the import. `None` when the
+    /// import changed nothing, and when the store no longer retains the
+    /// operation of a duplicate.
+    pub change: Option<ChangeCursor>,
 }

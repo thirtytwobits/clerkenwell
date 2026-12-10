@@ -188,6 +188,37 @@
       "type": "object"
     },
     {
+      "additionalProperties": false,
+      "description": "A change a store journalled: a position in one incarnation of a document.",
+      "name": "ChangeCursor",
+      "properties": {
+        "entity": {
+          "type": "string"
+        },
+        "generation": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "incarnation": {
+          "type": "string"
+        },
+        "resource_id": {
+          "type": "string"
+        },
+        "store": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "store",
+        "entity",
+        "resource_id",
+        "incarnation",
+        "generation"
+      ],
+      "type": "object"
+    },
+    {
       "description": "Whether an import creates a document (bootstrap) or edits one (incremental).",
       "enum": [
         "incremental",
@@ -504,6 +535,10 @@
         "accepted_frontier_base64": {
           "description": "The frontier of the accepted state.",
           "type": "string"
+        },
+        "change": {
+          "$ref": "#/$defs/ChangeCursor",
+          "description": "The change the store journalled for the import. Absent when the import changed nothing, and when the store no longer retains the operation of a duplicate."
         },
         "collaboration_schema_version": {
           "description": "The layout version the accepted document's operations are written in.",

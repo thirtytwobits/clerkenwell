@@ -77,8 +77,10 @@ fn clerkenwell_session::ProjectionHost::mutate(&self, principal: &Principal, mut
 fn clerkenwell_session::ProjectionHost::mutation_patch(&self, mutation: &str, result: &Self::MutationResult, subscription: &ProjectionSubscription<Held<Self::Delivery>>) -> impl Future<Output = Option<Self::Patch>> + Send
 fn clerkenwell_session::ProjectionHost::proposal_store(&self, _principal: &Principal, _target: &crate::proposals::ProposalTarget, _access: crate::proposals::ProposalAccess) -> Option<clerkenwell_store::CollaborationService> { .. }
 fn clerkenwell_session::ProjectionHost::registry(&self) -> &ProjectionRegistry
+fn clerkenwell_session::ProjectionHost::reversal_store(&self, _principal: &Principal, _target: &crate::reversals::RevertTarget) -> Option<clerkenwell_store::CollaborationService> { .. }
 fn clerkenwell_session::ProjectionHost::snapshot(&self, projection: &str, params: &Value, held: Option<&Self::Delivery>) -> impl Future<Output = Result<NumberedSnapshot<Self::Snapshot>, Self::Failure>> + Send
 fn clerkenwell_session::ProjectionHost::validate_proposal(&self, _target: &crate::proposals::ProposalTarget, _candidate: &clerkenwell_store::CollaborationCandidate<'_>) -> Result<(), ProjectionRefusal> { .. }
+fn clerkenwell_session::ProjectionHost::validate_reversal(&self, _target: &crate::reversals::RevertTarget, _candidate: &clerkenwell_store::CollaborationCandidate<'_>) -> Result<(), ProjectionRefusal> { .. }
 struct clerkenwell_session::ProjectionRefusal
 derive clerkenwell_session::ProjectionRefusal: Clone, Debug, PartialEq
 impl From<StoreError> for clerkenwell_session::ProjectionRefusal
@@ -242,6 +244,26 @@ const clerkenwell_session::proposals::WITHDRAW: &str
 async fn clerkenwell_session::publish<H, C>(host: &H, connection: &C, accepted: &Change<H>) -> (u64, Vec<Event<H>>) where H: ProjectionHost, C: ProjectionConnection<H::Patch, Held<H::Delivery>>,
 async fn clerkenwell_session::publish_command<H, C>(host: &H, connection: &C, ran: &RanCommand<H::CommandResult>) -> (u64, Vec<Event<H>>) where H: ProjectionHost, C: ProjectionConnection<H::Patch, Held<H::Delivery>>,
 async fn clerkenwell_session::resync_all<H, C>(host: &H, connection: &C, reason: &str) -> Vec<Event<H>> where H: ProjectionHost, C: ProjectionConnection<H::Patch, Held<H::Delivery>>,
+const clerkenwell_session::reversals::REVERT: &str
+enum clerkenwell_session::reversals::Reversal
+derive clerkenwell_session::reversals::Reversal: Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize
+variant clerkenwell_session::reversals::Reversal::Refused { change: ChangeCursor, code: String, message: String, #[serde(default, skip_serializing_if = "Option::is_none")] details: Option<Value> }
+variant clerkenwell_session::reversals::Reversal::Reversed { change: ChangeCursor, by: ChangeCursor }
+variant clerkenwell_session::reversals::Reversal::Unchanged { change: ChangeCursor }
+struct clerkenwell_session::reversals::Reversals
+derive clerkenwell_session::reversals::Reversals: Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize
+field clerkenwell_session::reversals::Reversals::reversals: Vec<Reversal>
+struct clerkenwell_session::reversals::RevertRequest
+derive clerkenwell_session::reversals::RevertRequest: Clone, Debug, Deserialize, JsonSchema, Serialize
+field clerkenwell_session::reversals::RevertRequest::changes: Vec<RevertTarget>
+field clerkenwell_session::reversals::RevertRequest::intent: Option<String>
+field clerkenwell_session::reversals::RevertRequest::operation_id: String
+struct clerkenwell_session::reversals::RevertTarget
+derive clerkenwell_session::reversals::RevertTarget: Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize
+field clerkenwell_session::reversals::RevertTarget::change: ChangeCursor
+fn clerkenwell_session::reversals::RevertTarget::document(&self) -> CollaborationDocumentId
+field clerkenwell_session::reversals::RevertTarget::store: BTreeMap<String, String>
+fn clerkenwell_session::reversals::revert<E: From<StoreError>>(request: &RevertRequest, actor: &Principal, store: impl Fn(&RevertTarget) -> Result<CollaborationService, E>, validate: impl Fn(&RevertTarget, &CollaborationCandidate<'_>) -> Result<(), E>, refused: impl Fn(E) -> (String, String, Option<Value>)) -> Result<Reversals, E>
 async fn clerkenwell_session::run_command<H: ProjectionHost>(host: &H, principal: &Principal, request: ProjectionCommandRequest) -> Result<RanCommand<H::CommandResult>, H::Failure>
 async fn clerkenwell_session::run_mutation<H: ProjectionHost>(host: &H, principal: &Principal, mutation: &str, params: Value) -> Result<Modified<H::MutationResult>, H::Failure>
 async fn clerkenwell_session::serve<H, C>(host: &H, connection: &C, request: ProjectionRequest) -> Result<Reply<H>, H::Failure> where H: ProjectionHost, C: ProjectionConnection<H::Patch, Held<H::Delivery>>,
@@ -277,8 +299,10 @@ fn clerkenwell_session::server::ProjectionHost::mutate(&self, principal: &Princi
 fn clerkenwell_session::server::ProjectionHost::mutation_patch(&self, mutation: &str, result: &Self::MutationResult, subscription: &ProjectionSubscription<Held<Self::Delivery>>) -> impl Future<Output = Option<Self::Patch>> + Send
 fn clerkenwell_session::server::ProjectionHost::proposal_store(&self, _principal: &Principal, _target: &crate::proposals::ProposalTarget, _access: crate::proposals::ProposalAccess) -> Option<clerkenwell_store::CollaborationService> { .. }
 fn clerkenwell_session::server::ProjectionHost::registry(&self) -> &ProjectionRegistry
+fn clerkenwell_session::server::ProjectionHost::reversal_store(&self, _principal: &Principal, _target: &crate::reversals::RevertTarget) -> Option<clerkenwell_store::CollaborationService> { .. }
 fn clerkenwell_session::server::ProjectionHost::snapshot(&self, projection: &str, params: &Value, held: Option<&Self::Delivery>) -> impl Future<Output = Result<NumberedSnapshot<Self::Snapshot>, Self::Failure>> + Send
 fn clerkenwell_session::server::ProjectionHost::validate_proposal(&self, _target: &crate::proposals::ProposalTarget, _candidate: &clerkenwell_store::CollaborationCandidate<'_>) -> Result<(), ProjectionRefusal> { .. }
+fn clerkenwell_session::server::ProjectionHost::validate_reversal(&self, _target: &crate::reversals::RevertTarget, _candidate: &clerkenwell_store::CollaborationCandidate<'_>) -> Result<(), ProjectionRefusal> { .. }
 struct clerkenwell_session::server::ProjectionRefusal
 derive clerkenwell_session::server::ProjectionRefusal: Clone, Debug, PartialEq
 field clerkenwell_session::server::ProjectionRefusal::code: ProjectionErrorCode

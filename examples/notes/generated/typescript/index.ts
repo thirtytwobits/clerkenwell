@@ -10,6 +10,7 @@ import type {
   AuthoringPlan,
   AuthoringState,
   AuthoringStatePatch,
+  ChangeCursor,
   CollaborationEntityPlan as ClerkenwellCollaborationEntityPlan,
   CollaborationExchangeMode,
   CollaborationPlanTextFieldPath,
@@ -26,6 +27,7 @@ export type {
   AuthoringPeerBlock,
   AuthoringState,
   AuthoringStatePatch,
+  ChangeCursor,
   CollaborationExchangeMode
 };
 export { resolveCollaborationContainer } from "@clerkenwell/client";
@@ -149,6 +151,8 @@ export type ReplicaUpdateResult = {
   "accepted_frontier_base64": string;
   /** The accepted operations the writer lacks: those beyond its base frontier and the update it sent. */
   "missing_update_base64": string;
+  /** The change the store journalled for the import. Absent when the import changed nothing, and when the store no longer retains the operation of a duplicate. */
+  "change"?: ChangeCursor;
 };
 
 /** Names the Note document an authoring state follows. */

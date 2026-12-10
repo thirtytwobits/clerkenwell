@@ -15,7 +15,13 @@ import type {
   ProjectionName,
   ProjectionParams
 } from "./projection-model.js";
-import type { ChangeCursor, DocumentWatchRequest, DocumentWatchUpdate } from "./document-history.js";
+import type {
+  ChangeCursor,
+  DocumentReversals,
+  DocumentRevertRequest,
+  DocumentWatchRequest,
+  DocumentWatchUpdate
+} from "./document-history.js";
 import type { ProjectionTransport } from "./projection-subscription.js";
 import {
   PROJECTION_COMMAND_METHOD,
@@ -72,6 +78,15 @@ export class ProjectionClient<M extends ProjectionModel = ProjectionModel> imple
     return this.socket.addNotificationListener(({ method, params }) => {
       if (method === "document.change") listener(params as DocumentWatchUpdate);
     });
+  }
+
+  /**
+   * Reverses journalled changes as the session's principal, newest first, each
+   * by a new change. A change whose reversal is refused leaves the others
+   * reversed.
+   */
+  documentRevert(request: DocumentRevertRequest): Promise<DocumentReversals> {
+    return this.socket.call("document.revert", request);
   }
 
   projectionResync(subscriptionId: number, authoringFrontier?: string): Promise<ProjectionResyncAccepted> {
