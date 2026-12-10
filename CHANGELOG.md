@@ -38,6 +38,12 @@
   or moves field nodes. ProseMirror is a peer dependency.
 - `TextBinding.group` names the undo group the binding's next edit joins by naming it, and is
   `null` once the group has ended.
+- `CollaborationService::copy_as` copies a store into another storage port as a store of another
+  name. Each change of a document's journal names that store as its source and is otherwise the
+  change the first store holds. A service opened on the target under the name serves the accepted
+  state, journal, attribution and proposals of each document, and journals its own changes after
+  them. The copy stages a journal's blocks before its envelope, and refuses a document the target
+  already holds as a conflict.
 
 ## 0.27.0
 

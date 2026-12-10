@@ -161,6 +161,7 @@ fn clerkenwell_store::CollaborationService::change(&self, at: &ChangeCursor) -> 
 fn clerkenwell_store::CollaborationService::change_log(&self, after: Option<&StoreCursor>, limit: NonZeroUsize) -> StoreResult<Vec<StoreChange>>
 fn clerkenwell_store::CollaborationService::changes(&self) -> &ChangeFeed
 fn clerkenwell_store::CollaborationService::checkpoint(&self, plan: &'static GeneratedCollaborationEntitySpec, document: &CollaborationDocumentId) -> StoreResult<CollaborationAuthoringState>
+fn clerkenwell_store::CollaborationService::copy_as(&self, target: &dyn CollaborationStoragePort, name: &str) -> StoreResult<()>
 fn clerkenwell_store::CollaborationService::copy_to(&self, target: &dyn CollaborationStoragePort, after: Option<&StoreCursor>) -> StoreResult<StoreCursor>
 fn clerkenwell_store::CollaborationService::counters(&self) -> CollaborationRuntimeCountersSnapshot
 fn clerkenwell_store::CollaborationService::create<E: From<StoreError>>(&self, plan: &'static GeneratedCollaborationEntitySpec, creation: CollaborationDocumentCreation, validate: impl Fn(&CollaborationCandidate<'_>) -> Result<(), E>) -> Result<CollaborationImportResult, E>
