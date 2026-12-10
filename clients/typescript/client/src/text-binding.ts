@@ -25,6 +25,11 @@ export interface TextBindingChange {
 export interface TextBinding {
   readonly revision: number;
   readonly available: boolean;
+  /**
+   * The undo group an edit joins by naming it. `null` where the next edit
+   * starts an undo group whatever it names.
+   */
+  readonly group: string | null;
   /** Initial attachment and explicit capture only; edits are delivered as ranges. */
   read(): string;
   subscribe(listener: (change: TextBindingChange) => void): () => void;

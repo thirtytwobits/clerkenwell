@@ -54,6 +54,7 @@ root.
 | `@clerkenwell/client` | plan types, the authoring state generated bindings re-export, projection materialisation and subscriptions, the projection protocol over a JSON-RPC WebSocket with reconnection, the authoring runtime and its persisted form, text bindings, field conflict policy |
 | `@clerkenwell/client/replica` | plan-driven Loro replicas, read and written as an application's drafts; the package's only importer of `loro-crdt` |
 | `@clerkenwell/tauri` | a frame transport over the commands of the `clerkenwell-tauri` plugin, called through the `@tauri-apps/api/core` module the application passes it |
+| `@clerkenwell/prosemirror` | a ProseMirror plugin that shows text fields in the nodes an application names: the editor's edits to each field's text binding, each binding's changes to the editor, undo and redo across the fields, and the hold on imports while the editor composes |
 | `@clerkenwell/react` | React stores, a hook that watches a projection by its JSON parameters, edit overlays, text-binding hooks, autosync and the authoring runtime provider |
 
 The code generator's optional `schemaImports` configuration lists JSON Schema bundles with

@@ -6,6 +6,7 @@
     "clerkenwell-client-*.tgz",
     "clerkenwell-react-*.tgz",
     "clerkenwell-tauri-*.tgz",
+    "clerkenwell-prosemirror-*.tgz",
     "clerkenwell-docs-v*.tar.gz"
   ],
   "steps": {

@@ -5,7 +5,7 @@ describes each one.
 
 | Need | How |
 |---|---|
-| An npm package | the tarball attached to the release: `npm install https://github.com/thirtytwobits/clerkenwell/releases/download/vX.Y.Z/clerkenwell-client-X.Y.Z.tgz`; for the React binding, `clerkenwell-react-X.Y.Z.tgz` in the same install, and for the Tauri transport, `clerkenwell-tauri-X.Y.Z.tgz` |
+| An npm package | the tarball attached to the release: `npm install https://github.com/thirtytwobits/clerkenwell/releases/download/vX.Y.Z/clerkenwell-client-X.Y.Z.tgz`; for the React binding, `clerkenwell-react-X.Y.Z.tgz` in the same install, for the Tauri transport, `clerkenwell-tauri-X.Y.Z.tgz`, and for the ProseMirror binding, `clerkenwell-prosemirror-X.Y.Z.tgz` |
 | The generator | `cargo install clerkenwell-codegen --git https://github.com/thirtytwobits/clerkenwell --tag vX.Y.Z --locked` |
 | Conformance | `clerkenwell-conformance` as a crate, with `tsx` and the client installed in the npm project it runs in |
 | A checkout instead of a release | a Cargo `[patch]` with a path, and `npm link` to a package built with `npm run build` |

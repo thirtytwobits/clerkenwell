@@ -1063,6 +1063,7 @@ class LoroFieldTextBinding implements TextBinding {
   }
 
   get composing(): boolean { return this.compositionDepth !== 0; }
+  get group(): string | null { return this.historyGroup; }
   read(): string { return this.text.toString(); }
   subscribe(listener: (change: TextBindingChange) => void): () => void {
     this.requireAvailable();
