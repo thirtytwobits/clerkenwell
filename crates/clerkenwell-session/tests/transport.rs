@@ -142,14 +142,16 @@ fn accepted_mutations_and_events_carry_the_application_payload_intact() {
 
 #[test]
 fn an_accepted_subscription_says_only_when_no_snapshot_follows() {
-    for up_to_date in [false, true] {
+    for (up_to_date, absent) in [(false, false), (true, false), (false, true)] {
         let accepted = ProjectionSubscribeAccepted {
             subscription_id: 3,
             revision: 9,
             up_to_date,
+            absent,
         };
         let encoded = serde_json::to_value(&accepted).expect("encode accepted");
         assert_eq!(encoded.get("up_to_date").is_some(), up_to_date);
+        assert_eq!(encoded.get("absent").is_some(), absent);
         assert_eq!(
             serde_json::from_value::<ProjectionSubscribeAccepted>(encoded)
                 .expect("decode accepted"),

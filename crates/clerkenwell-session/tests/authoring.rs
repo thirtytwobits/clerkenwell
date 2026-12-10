@@ -22,7 +22,7 @@ use clerkenwell_session::transport::{
     ProjectionTransportEvent,
 };
 use clerkenwell_session::{
-    announce_store_changes, deliver_announcement, deliver_change, serve, Announced,
+    announce_store_changes, deliver_announcement, deliver_change, resync_all, serve, Announced,
     AnnouncementFeed, AuthoringHeld, AuthoringStates, Held, ModificationCounter, Modified,
     NumberedSnapshot, ProjectionFailure, ProjectionHost, ProjectionRefusal, ProjectionRegistry,
     ProjectionRequest, ProjectionSubscription, ProjectionSubscriptions,
@@ -318,6 +318,20 @@ impl Library {
         id: &str,
         body: &str,
     ) -> ChangeEvent {
+        self.commit_as(store, plan, id, body, &client())
+            .expect("import");
+        self.last_change()
+    }
+
+    /// Commits a new body for `plan`'s document `id` in `store` as `actor`.
+    fn commit_as(
+        &self,
+        store: &str,
+        plan: &'static GeneratedCollaborationEntitySpec,
+        id: &str,
+        body: &str,
+        actor: &Principal,
+    ) -> StoreResult<()> {
         let service = self.store(store);
         let document = CollaborationDocumentId::new(plan.name, id);
         let state = service
@@ -329,7 +343,7 @@ impl Library {
             &state.update_base64,
         )
         .expect("a replica");
-        let block = service.allocate_peers(&client(), &document);
+        let block = service.allocate_peers(actor, &document);
         replica.set_peer(block.base).expect("an allocated peer");
         let mut edited = replica.materialized_document("writer").expect("a document");
         edited["body"] = json!(body);
@@ -347,14 +361,13 @@ impl Library {
                         .export_incremental_update_base64(&state.accepted_frontier_base64)
                         .expect("an update"),
                     fence: ImportFence::Frontier,
-                    actor: client(),
+                    actor: actor.clone(),
                     peer_nonces: vec![block.nonce],
                     intent: None,
                 },
                 accept,
             )
-            .expect("import");
-        self.last_change()
+            .map(|_| ())
     }
 
     fn last_change(&self) -> ChangeEvent {
@@ -940,6 +953,150 @@ fn a_document_no_store_keeps_is_not_found() {
         json!({ "draft_id": "draft-1", "session_id": "gone" }),
         None,
     )
+    .expect_err("a refusal");
+
+    assert_eq!(refused.0.code, ProjectionErrorCode::NotFound);
+}
+
+#[test]
+fn a_subscription_to_a_document_its_store_does_not_hold_takes_the_document_once_stored() {
+    let library = Library::new(&[]);
+    let connection = subscriptions_of_a_client();
+
+    let (accepted, events) = subscribe(
+        &library,
+        &connection,
+        "notes.authoringState",
+        note("note-1"),
+        None,
+    )
+    .expect("subscribe");
+
+    assert!(accepted.absent);
+    assert!(events.is_empty(), "{events:?}");
+
+    library.create(WORKSPACE, NOTE, "note-1");
+    let stored = block_on(deliver_change(
+        &library,
+        &connection,
+        &library.last_change(),
+    ));
+
+    assert_eq!(stored.len(), 1, "{stored:?}");
+    let ProjectionTransportEvent::Patch { from_revision, .. } = &stored[0] else {
+        panic!("a patch: {stored:?}");
+    };
+    assert_eq!(*from_revision, accepted.revision);
+    let state = authoring_patch(&stored[0])
+        .state
+        .expect("the document's state");
+    assert_eq!(body(&replica(NOTE, &state)), "First.");
+}
+
+#[test]
+fn a_client_holding_a_state_of_a_document_its_store_holds_no_longer_is_told_it_is_absent() {
+    let library = Library::new(&[]);
+    library.create(WORKSPACE, NOTE, "note-1");
+    let (_, first) = subscribe(
+        &library,
+        &subscriptions_of_a_client(),
+        "notes.authoringState",
+        note("note-1"),
+        None,
+    )
+    .expect("subscribe");
+    let (_, held) = snapshot_state(&first[0]);
+    library
+        .store(WORKSPACE)
+        .delete(&client(), &CollaborationDocumentId::new("Note", "note-1"))
+        .expect("delete");
+
+    let (accepted, events) = subscribe(
+        &library,
+        &subscriptions_of_a_client(),
+        "notes.authoringState",
+        note("note-1"),
+        Some(held),
+    )
+    .expect("subscribe again");
+
+    assert!(accepted.absent);
+    assert!(!accepted.up_to_date);
+    assert!(events.is_empty(), "{events:?}");
+}
+
+#[test]
+fn a_human_following_a_document_its_store_does_not_hold_is_present_on_it_once_stored() {
+    let library = Library::new(&[]);
+    let connection = subscriptions_of_a_client();
+    subscribe(
+        &library,
+        &connection,
+        "notes.authoringState",
+        note("note-1"),
+        None,
+    )
+    .expect("subscribe");
+    library.create(WORKSPACE, NOTE, "note-1");
+
+    let agent = Principal::new("agent", ActorKind::Agent);
+    let refused = library
+        .commit_as(WORKSPACE, NOTE, "note-1", "An agent's.", &agent)
+        .expect_err("a refusal");
+
+    assert_eq!(
+        refused.data.expect("the refusal's data")["code"],
+        "proposal_required"
+    );
+}
+
+#[test]
+fn a_connection_that_missed_a_deletion_is_sent_the_removal_when_it_resynchronises() {
+    let library = Library::new(&[]);
+    library.create(WORKSPACE, NOTE, "note-1");
+    let connection = subscriptions_of_a_client();
+    subscribe(
+        &library,
+        &connection,
+        "notes.authoringState",
+        note("note-1"),
+        None,
+    )
+    .expect("subscribe");
+    library
+        .store(WORKSPACE)
+        .delete(&client(), &CollaborationDocumentId::new("Note", "note-1"))
+        .expect("delete");
+
+    let events = block_on(resync_all(&library, &connection, "broadcastLag"));
+
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert_eq!(authoring_patch(&events[0]), AuthoringStatePatch::remove());
+    let again = block_on(resync_all(&library, &connection, "broadcastLag"));
+    assert!(again.is_empty(), "{again:?}");
+}
+
+#[test]
+fn a_resynchronisation_of_a_document_its_store_does_not_hold_is_not_found() {
+    let library = Library::new(&[]);
+    let connection = subscriptions_of_a_client();
+    let (accepted, _) = subscribe(
+        &library,
+        &connection,
+        "notes.authoringState",
+        note("note-1"),
+        None,
+    )
+    .expect("subscribe");
+
+    let refused = block_on(serve(
+        &library,
+        &connection,
+        ProjectionRequest::Resync(ProjectionResyncRequest {
+            subscription_id: accepted.subscription_id,
+            authoring_frontier: None,
+        }),
+    ))
     .expect_err("a refusal");
 
     assert_eq!(refused.0.code, ProjectionErrorCode::NotFound);

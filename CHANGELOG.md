@@ -19,6 +19,13 @@
 - `CommitPolicy` holds `proposals`, the proposal policy of each document its service creates.
   Code that builds a `CommitPolicy` sets the field: `ProposalPolicy::WhenHumanPresent` keeps the
   policy a document started with in earlier releases.
+- A subscription to the authoring state of a document its store does not hold is accepted:
+  `ProjectionSubscribeAccepted` holds `absent`, no snapshot follows, and the subscription sends
+  the document's state once the store holds the document. An earlier release refuses the
+  subscription as `not_found`. Code that builds a `ProjectionSubscribeAccepted` sets the field.
+  `watchProjection` and `subscribeProjection` give `null` for the document, as after a removal.
+- `resync_all` sends a subscription whose document its store holds no longer the document's
+  removal.
 
 ### Added
 
@@ -55,6 +62,12 @@
   state, journal, attribution and proposals of each document, and journals its own changes after
   them. The copy stages a journal's blocks before its envelope, and refuses a document the target
   already holds as a conflict.
+- `@clerkenwell/client`'s `openLiveDocument` keeps a collaborative document's session in an
+  authoring runtime in step with its store over a projection session: it gives the runtime each
+  authoring state its watch delivers, and sends what the session holds unsent as frontier-fenced
+  imports. `LiveDocument.session` is the session's handle, an `AuthoringSessionHandle`, and
+  `onAccepted` reports the change the store journalled for each import.
+  [`docs/architecture.md`](docs/architecture.md#typescript-packages) describes a live document.
 - `CollaborationService::revert` reverses a journalled change as a new change by the principal
   who asks. The reversal of an edit takes back what the edit changed and keeps what the document
   has taken since, judged by the field policies as an edit by that principal. The reversal of a

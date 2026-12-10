@@ -741,6 +741,9 @@
     "ProjectionSubscribeAccepted": {
       "additionalProperties": false,
       "properties": {
+        "absent": {
+          "type": "boolean"
+        },
         "revision": {
           "format": "uint64",
           "minimum": 0,

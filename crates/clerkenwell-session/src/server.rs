@@ -25,10 +25,10 @@ use serde_json::{json, Value};
 
 use clerkenwell_events::{ChangeEvent, ChangeKind, Principal};
 use clerkenwell_schema::AuthoringStatePatch;
-use clerkenwell_store::CollaborationHeld;
+use clerkenwell_store::{CollaborationHeld, DocumentPresence};
 
 use crate::announcements::{Announced, AnnouncementFeed};
-use crate::authoring::{AuthoringHeld, AuthoringStates, Held};
+use crate::authoring::{AuthoringHeld, AuthoringStates, FollowedDocument, Held};
 use crate::modifications::{ModificationCounter, Modified, NumberedSnapshot};
 use crate::registry::ProjectionRegistry;
 use crate::subscriptions::{ProjectionSubscription, ProjectionSubscriptions};
@@ -669,8 +669,10 @@ where
 }
 
 /// Sends every subscription on `connection` a snapshot, as after the
-/// connection missed updates, recording `reason` as why. A subscription whose
-/// snapshot cannot be built keeps the revision it holds.
+/// connection missed updates, recording `reason` as why. A subscription to
+/// the authoring state of a document its store holds no longer is sent the
+/// document's removal. A subscription whose snapshot cannot be built keeps the
+/// revision it holds.
 pub async fn resync_all<H, C>(host: &H, connection: &C, reason: &str) -> Vec<Event<H>>
 where
     H: ProjectionHost,
@@ -695,17 +697,22 @@ where
     let principal = principal_of(connection).await;
     let mut events = Vec::new();
     for (subscription_id, subscription, base) in subscriptions {
-        let Ok(read) = snapshot_for(
+        let read = snapshot_for(
             host,
             &principal,
             &subscription.projection,
             &subscription.params,
             None,
             base.as_deref(),
-        )
-        .await
-        else {
-            continue;
+        );
+        let read = match read.await {
+            Ok(Some(read)) => read,
+            Ok(None) => {
+                let removal = deliver_removal::<H, C>(connection, subscription_id, &subscription);
+                events.extend(removal.await);
+                continue;
+            }
+            Err(_) => continue,
         };
         let reason = reason.to_owned();
         let resynced = connection
@@ -759,60 +766,87 @@ where
             continue;
         }
         if change.kind == ChangeKind::Deleted {
-            if subscription.delivered.is_none() {
-                continue;
-            }
-            let Ok(patch) =
-                authoring_patch::<H>(&subscription.projection, AuthoringStatePatch::remove())
-            else {
-                continue;
-            };
-            events.extend(
-                connection
-                    .with_subscriptions(move |subscriptions| {
-                        let event = subscriptions.deliver_patch(subscription_id, 0, patch, None)?;
-                        subscriptions.resync_frontiers.remove(&subscription_id);
-                        Some(event)
-                    })
-                    .await,
-            );
+            let removal = deliver_removal::<H, C>(connection, subscription_id, &subscription);
+            events.extend(removal.await);
             continue;
         }
-        let held = subscription.delivered.as_ref().and_then(Held::authoring);
-        let Ok(state) = authoring.state(
+        let delivery = deliver_state::<H, C>(
+            authoring,
+            connection,
+            subscription_id,
+            &subscription,
             &document,
-            held.map(|h| CollaborationHeld::Frontier(&h.frontier)),
             &principal,
-        ) else {
-            continue;
-        };
-        let replacement_base =
-            (held.is_none() || state.replaces_held).then(|| state.accepted_frontier_base64.clone());
-        let delivered = Held::Authoring(AuthoringHeld::from(&state));
-        let Ok(patch) = authoring_patch::<H>(
-            &subscription.projection,
-            AuthoringStatePatch::replace(state),
-        ) else {
-            continue;
-        };
-        let from_revision = subscription.revision;
-        let delivery = connection
-            .with_subscriptions(move |subscriptions| {
-                let event = subscriptions.deliver_following(
-                    subscription_id,
-                    from_revision,
-                    patch,
-                    delivered,
-                )?;
-                if let Some(base) = replacement_base {
-                    subscriptions.resync_frontiers.insert(subscription_id, base);
-                }
-                Ok::<_, crate::subscriptions::FollowingDelivery>(event)
-            })
-            .await;
-        events.extend(delivery.ok());
+        );
+        events.extend(delivery.await);
     }
     events
+}
+
+/// The update that tells the client of the subscription `subscription_id` that
+/// the store holds the document the subscription follows no longer. `None`
+/// when the client holds nothing of the document.
+async fn deliver_removal<H, C>(
+    connection: &C,
+    subscription_id: u64,
+    subscription: &ProjectionSubscription<Held<H::Delivery>>,
+) -> Option<Event<H>>
+where
+    H: ProjectionHost,
+    C: ProjectionConnection<H::Patch, Held<H::Delivery>>,
+{
+    subscription.delivered.as_ref()?;
+    let patch = AuthoringStatePatch::remove();
+    let patch = authoring_patch::<H>(&subscription.projection, patch).ok()?;
+    connection
+        .with_subscriptions(move |subscriptions| {
+            let event = subscriptions.deliver_patch(subscription_id, 0, patch, None)?;
+            subscriptions.resync_frontiers.remove(&subscription_id);
+            Some(event)
+        })
+        .await
+}
+
+/// The update that brings the client of the subscription `subscription_id` the
+/// accepted state of `document`, the document the subscription follows: the
+/// operations the client lacks. `None` when the store holds no such document,
+/// and when the client holds the state already.
+async fn deliver_state<H, C>(
+    authoring: &AuthoringStates,
+    connection: &C,
+    subscription_id: u64,
+    subscription: &ProjectionSubscription<Held<H::Delivery>>,
+    document: &FollowedDocument,
+    principal: &Principal,
+) -> Option<Event<H>>
+where
+    H: ProjectionHost,
+    C: ProjectionConnection<H::Patch, Held<H::Delivery>>,
+{
+    let held = subscription.delivered.as_ref().and_then(Held::authoring);
+    let held_frontier = held.map(|h| CollaborationHeld::Frontier(&h.frontier));
+    let state = authoring.state(document, held_frontier, principal).ok()??;
+    let replacement_base =
+        (held.is_none() || state.replaces_held).then(|| state.accepted_frontier_base64.clone());
+    let delivered = Held::Authoring(AuthoringHeld::from(&state));
+    let patch = AuthoringStatePatch::replace(state);
+    let patch = authoring_patch::<H>(&subscription.projection, patch).ok()?;
+    let from_revision = subscription.revision;
+    let delivery = connection
+        .with_subscriptions(move |subscriptions| {
+            let event = subscriptions.deliver_following(
+                subscription_id,
+                from_revision,
+                patch,
+                delivered,
+            )?;
+            if let Some(base) = replacement_base {
+                subscriptions.resync_frontiers.insert(subscription_id, base);
+            }
+            Ok::<_, crate::subscriptions::FollowingDelivery>(event)
+        })
+        .await;
+    delivery.ok()
 }
 
 fn is_authoring<H: ProjectionHost>(host: &H, projection: &str) -> bool {
@@ -853,7 +887,8 @@ impl<S, D: Serialize> SubscriptionSnapshot<S, D> {
 }
 
 /// A subscription's snapshot for a client that holds `held`, served to
-/// `principal`, and what it leaves the client holding.
+/// `principal`, and what it leaves the client holding. `None` when the
+/// projection is the authoring state of a document its store does not hold.
 async fn snapshot_for<H: ProjectionHost>(
     host: &H,
     principal: &Principal,
@@ -861,7 +896,7 @@ async fn snapshot_for<H: ProjectionHost>(
     params: &Value,
     held: Option<&Held<H::Delivery>>,
     resync_frontier: Option<&str>,
-) -> Result<SubscriptionSnapshot<H::Snapshot, H::Delivery>, H::Failure> {
+) -> Result<Option<SubscriptionSnapshot<H::Snapshot, H::Delivery>>, H::Failure> {
     let authoring = host.authoring_states();
     if let Some(document) = authoring.and_then(|authoring| authoring.follow(projection, params)) {
         let document = document.map_err(H::Failure::refused)?;
@@ -878,6 +913,9 @@ async fn snapshot_for<H: ProjectionHost>(
                 principal,
             )
             .map_err(H::Failure::refused)?;
+        let Some(state) = state else {
+            return Ok(None);
+        };
         let starting = if state.replaces_held {
             None
         } else {
@@ -893,11 +931,11 @@ async fn snapshot_for<H: ProjectionHost>(
             snapshot: typed::<H, H::Snapshot>(json!({ "projection": projection, "value": state }))?,
             through: 0,
         };
-        return Ok(SubscriptionSnapshot {
+        return Ok(Some(SubscriptionSnapshot {
             snapshot,
             delivered: Some(delivered),
             resync_frontier: Some(base),
-        });
+        }));
     }
     let held = match held {
         Some(Held::Host(held)) => Some(held),
@@ -905,11 +943,11 @@ async fn snapshot_for<H: ProjectionHost>(
     };
     let snapshot = host.snapshot(projection, params, held).await?;
     let delivered = host.delivered(&snapshot.snapshot).map(Held::Host);
-    Ok(SubscriptionSnapshot {
+    Ok(Some(SubscriptionSnapshot {
         snapshot,
         delivered,
         resync_frontier: None,
-    })
+    }))
 }
 
 /// `patch` to `projection`, as the host's type for it.
@@ -981,14 +1019,22 @@ where
         None,
     )
     .await?;
-    let presence = host.authoring_states().and_then(|states| {
+    let followed = host.authoring_states().and_then(|states| {
         let document = states.follow(&request.projection, &params)?.ok()?;
+        Some((states, document))
+    });
+    let presence = followed.as_ref().and_then(|(states, document)| {
         states
             .stores()
             .store(&document.store)?
             .enter_document(&document.id, &principal)
     });
     let projection = request.projection;
+    let Some(read) = read else {
+        let (states, document) = followed.expect("only a followed document is absent");
+        return follow_absent::<H, C>(connection, states, &document, projection, params, presence)
+            .await;
+    };
     let (accepted, events) = connection
         .with_subscriptions(move |subscriptions| {
             let (accepted, events) = subscriptions.accept_subscription(
@@ -1011,6 +1057,50 @@ where
             (accepted, events)
         })
         .await;
+    Ok(ProjectionReply {
+        result: encode::<H, _>(&accepted)?,
+        events,
+        accepted: None,
+    })
+}
+
+/// Accepts a subscription to the authoring state of `document`, which its
+/// store does not hold. The subscription sends the document's state once the
+/// store holds it.
+async fn follow_absent<H, C>(
+    connection: &C,
+    states: &AuthoringStates,
+    document: &FollowedDocument,
+    projection: String,
+    params: Value,
+    presence: Option<DocumentPresence>,
+) -> Result<Reply<H>, H::Failure>
+where
+    H: ProjectionHost,
+    C: ProjectionConnection<H::Patch, Held<H::Delivery>>,
+{
+    let principal = principal_of(connection).await;
+    let (accepted, subscription) = connection
+        .with_subscriptions(move |subscriptions| {
+            let accepted = subscriptions.accept_absent(projection, params);
+            if let Some(presence) = presence {
+                subscriptions
+                    .presence
+                    .insert(accepted.subscription_id, presence);
+            }
+            let subscription = subscriptions.get(accepted.subscription_id).cloned();
+            (accepted, subscription)
+        })
+        .await;
+    // A document its store took between the question and the subscription
+    // was announced to no subscription: the reply carries its state.
+    let mut events = Vec::new();
+    if let Some(subscription) = subscription {
+        let id = accepted.subscription_id;
+        let delivery =
+            deliver_state::<H, C>(states, connection, id, &subscription, document, &principal);
+        events.extend(delivery.await);
+    }
     Ok(ProjectionReply {
         result: encode::<H, _>(&accepted)?,
         events,
@@ -1049,7 +1139,14 @@ where
         None,
         request.authoring_frontier.as_deref().or(base.as_deref()),
     )
-    .await?;
+    .await?
+    .ok_or_else(|| {
+        H::Failure::refused(ProjectionRefusal::new(
+            ProjectionErrorCode::NotFound,
+            format!("The store holds no document for subscription {subscription_id} to follow."),
+            Some(json!({ "subscription_id": subscription_id })),
+        ))
+    })?;
     let (accepted, event) = connection
         .with_subscriptions(move |subscriptions| {
             read.resync(subscriptions, subscription_id, "clientRequested")
