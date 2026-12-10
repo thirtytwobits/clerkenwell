@@ -8,6 +8,7 @@
 mod changes;
 mod policy;
 mod substrate;
+mod tree;
 pub use changes::document_changes;
 
 pub use policy::{conflicting_field_paths, creation_conflicting_field_paths, FieldDecision};

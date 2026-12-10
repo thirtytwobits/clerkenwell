@@ -369,7 +369,9 @@
             "structuredDocument",
             "derivedIdentity",
             "derivedRevision",
-            "keyedSequence"
+            "keyedSequence",
+            "tree",
+            "treeParent"
           ]
         },
         "container": { "type": "string", "minLength": 1 },

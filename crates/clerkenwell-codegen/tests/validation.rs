@@ -1502,6 +1502,125 @@ fn a_keyed_sequence_holds_closed_objects() {
     );
 }
 
+/// A tree keeps each item's members as a keyed sequence does, so its items
+/// are closed objects too, and its storage names the same containers.
+#[test]
+fn a_tree_holds_closed_objects_in_the_containers_a_keyed_sequence_names() {
+    let mut document = notebook_document();
+    set(
+        &mut document,
+        "/$defs/OutlineItem/additionalProperties",
+        json(r#"{ "type": "json" }"#),
+    );
+    assert_mentions(
+        &refusal(document),
+        &["collaboration.entities.Outline.fields.items is a tree, whose items must be closed objects"],
+    );
+    for setting in ["identityPath", "orderContainer", "itemContainerTemplate"] {
+        let mut document = notebook_document();
+        remove(
+            &mut document,
+            &format!("/collaboration/entities/Outline/fields/items/storage/{setting}"),
+        );
+        assert_mentions(
+            &refusal(document),
+            &[&format!(
+                "collaboration.entities.Outline.fields.items.storage.{setting} is required for tree"
+            )],
+        );
+    }
+}
+
+/// A tree's item names its parent in exactly one `treeParent` member: an
+/// optional string with the `identity` codec, which a root item leaves out.
+/// A `treeParent` is a member of a tree's item and of nothing else.
+#[test]
+fn a_tree_item_names_its_parent_in_one_optional_identity_member() {
+    const PARENT: &str = "/collaboration/entities/Outline/fields/items.*.parent_id";
+    let refused = |edit: &dyn Fn(&mut Json)| {
+        let mut document = notebook_document();
+        edit(&mut document);
+        refusal(document)
+    };
+
+    assert_mentions(
+        &refused(&|document| {
+            remove(document, PARENT);
+            remove(document, "/$defs/OutlineItem/properties/parent_id");
+        }),
+        &["collaboration.entities.Outline.fields.items is a tree, whose item names its parent in one treeParent member, but 0 are declared"],
+    );
+    assert_mentions(
+        &refused(&|document| {
+            let parent = document.pointer(PARENT).expect("the parent member").clone();
+            set(
+                document,
+                "/collaboration/entities/Outline/fields/items.*.other_id",
+                parent,
+            );
+            set(
+                document,
+                "/$defs/OutlineItem/properties/other_id",
+                json(r#"{ "type": "string" }"#),
+            );
+        }),
+        &["collaboration.entities.Outline.fields.items is a tree, whose item names its parent in one treeParent member, but 2 are declared"],
+    );
+    assert_mentions(
+        &refused(&|document| {
+            set(document, &format!("{PARENT}/value/codec"), json(r#""string""#));
+        }),
+        &["collaboration.entities.Outline.fields.items.*.parent_id is a treeParent, whose codec is identity"],
+    );
+    assert_mentions(
+        &refused(&|document| {
+            push(document, "/$defs/OutlineItem/required", json(r#""parent_id""#));
+            set(document, &format!("{PARENT}/required"), json("true"));
+        }),
+        &["collaboration.entities.Outline.fields.items.*.parent_id is a treeParent, which a root item leaves out"],
+    );
+    assert_mentions(
+        &refused(&|document| {
+            set(
+                document,
+                "/$defs/OutlineItem/properties/parent_id",
+                json(r#"{ "type": "integer" }"#),
+            );
+        }),
+        &["collaboration.entities.Outline.fields.items.*.parent_id is a treeParent, which holds the identity of an item: a string"],
+    );
+    for outside in ["title", "items"] {
+        let message = refused(&|document| {
+            set(
+                document,
+                &format!("/collaboration/entities/Outline/fields/{outside}/storage"),
+                json(r#"{ "kind": "treeParent" }"#),
+            );
+        });
+        assert_mentions(
+            &message,
+            &[&format!(
+                "collaboration.entities.Outline.fields.{outside} is a treeParent, which only a member of a tree's item is"
+            )],
+        );
+    }
+    assert_mentions(
+        &refused(&|document| {
+            set(
+                document,
+                "/collaboration/entities/Board/fields/columns.*.title/storage",
+                json(r#"{ "kind": "treeParent" }"#),
+            );
+            set(
+                document,
+                "/collaboration/entities/Board/fields/columns.*.title/value/codec",
+                json(r#""identity""#),
+            );
+        }),
+        &["collaboration.entities.Board.fields.columns.*.title is a treeParent, which only a member of a tree's item is"],
+    );
+}
+
 /// A union's validation keywords are checked against its member types: a
 /// bound needs a numeric member, `minLength` a string member, and `const` a
 /// value of one of its types.

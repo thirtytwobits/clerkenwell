@@ -7,12 +7,14 @@ use clerkenwell_doc::CollaborationReplica;
 use clerkenwell_notebook::{
     GeneratedCollaborationEntitySpec, GeneratedCollaborationFieldSpec,
     GeneratedCollaborationStorageKind, BOARD_COLLABORATION_SPEC, NOTE_COLLABORATION_SPEC,
+    OUTLINE_COLLABORATION_SPEC,
 };
 use loro::{ExportMode, LoroDoc};
 use serde_json::{json, Value};
 
 pub const NOTE: &GeneratedCollaborationEntitySpec = &NOTE_COLLABORATION_SPEC;
 pub const BOARD: &GeneratedCollaborationEntitySpec = &BOARD_COLLABORATION_SPEC;
+pub const OUTLINE: &GeneratedCollaborationEntitySpec = &OUTLINE_COLLABORATION_SPEC;
 
 /// The revision every materialisation in these tests is read at.
 pub const REVISION: &str = "replica:test";
@@ -122,13 +124,13 @@ pub fn export_all(doc: &LoroDoc) -> String {
 }
 
 /// Seeds `base`, lets each writer rewrite the whole document from it
-/// independently, and returns what a replica that received every rewrite holds
-/// in each import order.
-pub fn merge_rewrites(
+/// independently, and returns a replica that received every rewrite in order
+/// and a replica that received them in the reverse order.
+pub fn merged_replicas(
     plan: &'static GeneratedCollaborationEntitySpec,
     base: &Value,
     rewrites: &[Value],
-) -> (Value, Value) {
+) -> (CollaborationReplica, CollaborationReplica) {
     let seeded = seed(plan, base);
     let frontier = seeded.accepted_frontier_base64();
     let update = seeded.export_update_base64().expect("export seed");
@@ -149,9 +151,20 @@ pub fn merge_rewrites(
                 .adopt_versioned_update_base64(plan.schema_version, rewrite)
                 .expect("merge rewrite");
         }
-        read(&merged)
+        merged
     };
     (merge(&mut updates.iter()), merge(&mut updates.iter().rev()))
+}
+
+/// What a replica that seeded `base` holds once it has received every one of
+/// `rewrites`, each made from `base` independently, in each import order.
+pub fn merge_rewrites(
+    plan: &'static GeneratedCollaborationEntitySpec,
+    base: &Value,
+    rewrites: &[Value],
+) -> (Value, Value) {
+    let (forward, reverse) = merged_replicas(plan, base, rewrites);
+    (read(&forward), read(&reverse))
 }
 
 /// Merges two rewrites of `base` in both import orders, requires the orders to
@@ -277,4 +290,43 @@ pub fn board() -> Value {
             column("done", "Done", vec![card("plan", "Plan the release")]),
         ],
     })
+}
+
+/// An outline item beneath `parent`, or a root item.
+pub fn outline_item(item_id: &str, parent: Option<&str>) -> Value {
+    let mut item = json!({
+        "item_id": item_id,
+        "text": format!("Text of {item_id}"),
+        "done": false,
+    });
+    if let Some(parent) = parent {
+        item["parent_id"] = json!(parent);
+    }
+    item
+}
+
+/// An outline of `items`, each an identity and the identity of its parent.
+pub fn outline(items: &[(&str, Option<&str>)]) -> Value {
+    json!({
+        "title": "Plan",
+        "items": items
+            .iter()
+            .map(|(item_id, parent)| outline_item(item_id, *parent))
+            .collect::<Vec<_>>(),
+    })
+}
+
+/// Each item of an outline as its identity and the identity of its parent, in
+/// the order the outline lists them.
+pub fn outline_places(document: &Value) -> Vec<(String, Option<String>)> {
+    items(document, "/items")
+        .iter()
+        .map(|item| {
+            (
+                item["item_id"].as_str().expect("an identity").to_string(),
+                item.get("parent_id")
+                    .map(|parent| parent.as_str().expect("a parent identity").to_string()),
+            )
+        })
+        .collect()
 }

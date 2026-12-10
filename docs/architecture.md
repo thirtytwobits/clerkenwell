@@ -76,7 +76,10 @@ beneath a field it writes.
 A store publishes the document and its newest change event in one fenced write. Each event
 identifies the accepting principal, incarnation, generation and per-document sequence. The diff
 takes the accepted predecessor to the successor. Text offsets count Unicode scalar values.
-Keyed-sequence paths name item identities and positional list splices use indices.
+Keyed-sequence paths name item identities and positional list splices use indices. A tree's paths
+name item identities too, and the index of an item a diff inserts or moves counts among the items
+of its parent. A move beneath another parent is the edit of the item's parent member, then the
+item's move; the diff names no item beneath the moved item.
 
 A cursor names the store, entity, resource ID, incarnation and generation. A history page starts
 after its cursor. Pass the first page's `through` cursor on subsequent requests to read a fixed
@@ -86,8 +89,8 @@ starts the new one atomically. History survives checkpoint compaction and deleti
 Use `CollaborationService::initialise_history` to anchor an existing document at its accepted
 generation. The first subsequent write also anchors a legacy predecessor. Earlier cursors report
 `history_unavailable`. Blame returns the last record to change the requested path and leaves
-attribution unknown at the baseline. In a blame path, use an `item` segment for a keyed
-sequence and an `index` segment for a positional list.
+attribution unknown at the baseline. In a blame path, use an `item` segment for an item of a
+keyed sequence or a tree and an `index` segment for a positional list.
 
 A store keeps a change log across its documents: one entry for each change event a document's
 journal takes, numbered from 1 in the order the store accepted them. An entry names the document

@@ -2,8 +2,24 @@
 
 ## Unreleased
 
+### Breaking
+
+- `GeneratedCollaborationStorageKind` holds `Tree` and `TreeParent`, and `@clerkenwell/client`'s
+  `CollaborationStorageKind` holds `"tree"` and `"treeParent"`. Code that matches every storage
+  kind handles the two.
+
 ### Added
 
+- A collaborative field may be a tree: a keyed sequence whose items each name a parent in a
+  `treeParent` member. A writer moves an item by writing that member, and the items beneath the
+  item move with it. Concurrent moves converge on one tree in which no item is its own ancestor.
+  A document's history reports a move as the edit of the parent member, then the item's place
+  among the items of its parent, and the member's conflict policy judges the move.
+  [`docs/schema-types.md`](docs/schema-types.md) describes the tree.
+- `GeneratedCollaborationStorageKind::holds_keyed_items` tells a keyed sequence or a tree from
+  the other storage kinds.
+- `Conformance::tree_moves` requires Rust and TypeScript replicas to converge on one tree after
+  each language moves its items.
 - `clerkenwell-tauri`, a Tauri plugin that serves a `ProjectionServer`'s text-frame sessions to an
   application's webviews. `init` takes the server and the principal the application names for
   each webview. A webview's sessions end when the webview loads a page and when its window is

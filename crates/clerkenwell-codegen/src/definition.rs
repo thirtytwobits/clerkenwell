@@ -550,4 +550,16 @@ impl<'a> CollaborationField<'a> {
     pub fn is_derived(&self) -> bool {
         matches!(self.storage_kind(), "derivedIdentity" | "derivedRevision")
     }
+
+    /// Whether the field holds items under their identities: a keyed
+    /// sequence, or a tree.
+    pub fn holds_keyed_items(&self) -> bool {
+        matches!(self.storage_kind(), "keyedSequence" | "tree")
+    }
+
+    /// Whether the field is the member of a tree's item that names the
+    /// item's parent.
+    pub fn is_tree_parent(&self) -> bool {
+        self.storage_kind() == "treeParent"
+    }
 }

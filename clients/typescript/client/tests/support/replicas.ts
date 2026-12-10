@@ -14,12 +14,15 @@ import { peerBlock } from "./peers.js";
 import {
   BOARD_PLAN,
   NOTE_PLAN,
+  OUTLINE_PLAN,
   type BoardDocument,
-  type NoteDocument
+  type NoteDocument,
+  type OutlineDocument
 } from "./plans.js";
 
 export type NoteReplica = CollaborationReplica<NoteDocument>;
 export type BoardReplica = CollaborationReplica<BoardDocument>;
+export type OutlineReplica = CollaborationReplica<OutlineDocument>;
 
 /** A board's declared text fields. */
 export type BoardTextFieldPath = CollaborationPlanTextFieldPath<typeof BOARD_PLAN>;
@@ -48,6 +51,17 @@ export function boardReplica(document: BoardDocument): BoardReplica {
 
 export function boardReplicaFromUpdate(updateBase64: string): BoardReplica {
   return CollaborationReplica.from<BoardDocument>("Board", BOARD_PLAN, {
+    kind: "update",
+    updateBase64
+  }, peerBlock());
+}
+
+export function outlineReplica(document: OutlineDocument): OutlineReplica {
+  return CollaborationReplica.from("Outline", OUTLINE_PLAN, { kind: "document", document }, peerBlock());
+}
+
+export function outlineReplicaFromUpdate(updateBase64: string): OutlineReplica {
+  return CollaborationReplica.from<OutlineDocument>("Outline", OUTLINE_PLAN, {
     kind: "update",
     updateBase64
   }, peerBlock());

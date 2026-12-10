@@ -67,6 +67,102 @@ pub fn remove(document: &mut Value, pointer: &str) {
         .remove(key);
 }
 
+/// A tree an entity declares outside any keyed item.
+pub struct RootTree {
+    /// The JSON Pointer of the tree's items in a document.
+    pub items: String,
+    /// The JSON Pointer, within an item, of the item's identity.
+    pub identity: String,
+    /// The JSON Pointer, within an item, of the member that names the item's
+    /// parent.
+    pub parent: String,
+}
+
+impl RootTree {
+    /// The identity of each item `document` holds of the tree and of the
+    /// item's parent, in the order `document` lists them.
+    pub fn places(&self, document: &Value) -> Vec<(String, Option<String>)> {
+        let items = document
+            .pointer(&self.items)
+            .and_then(Value::as_array)
+            .unwrap_or_else(|| panic!("{} is an array", self.items));
+        items
+            .iter()
+            .map(|item| {
+                let member = |pointer: &str| {
+                    item.pointer(pointer)
+                        .and_then(Value::as_str)
+                        .map(str::to_owned)
+                };
+                (
+                    member(&self.identity).unwrap_or_else(|| panic!("{item} holds an identity")),
+                    member(&self.parent),
+                )
+            })
+            .collect()
+    }
+
+    /// `document` with the item `identity` names beneath the item `parent`
+    /// names.
+    pub fn beneath(&self, document: &Value, identity: &str, parent: &str) -> Value {
+        let index = self
+            .places(document)
+            .iter()
+            .position(|(held, _)| held == identity)
+            .unwrap_or_else(|| panic!("{} holds {identity}", self.items));
+        let mut moved = document.clone();
+        set(
+            &mut moved,
+            &format!("{}/{index}{}", self.items, self.parent),
+            parent.into(),
+        );
+        moved
+    }
+
+    /// `document` with one more root item: its first item under `identity`.
+    pub fn with_item(&self, document: &Value, identity: &str) -> Value {
+        let mut grown = document.clone();
+        let items = grown
+            .pointer_mut(&self.items)
+            .and_then(Value::as_array_mut)
+            .unwrap_or_else(|| panic!("{} is an array", self.items));
+        let mut item = items.first().expect("a first item").clone();
+        set(&mut item, &self.identity, identity.into());
+        items.push(item);
+        grown
+    }
+}
+
+/// The trees `plan` declares outside any keyed item.
+pub fn root_trees(plan: &GeneratedCollaborationEntitySpec) -> Vec<RootTree> {
+    plan.fields
+        .iter()
+        .filter(|field| {
+            field.storage_kind == GeneratedCollaborationStorageKind::Tree
+                && !field.path.contains('*')
+        })
+        .map(|tree| {
+            let prefix = format!("{}.*.", tree.path);
+            let parent = plan
+                .fields
+                .iter()
+                .find(|field| {
+                    field.storage_kind == GeneratedCollaborationStorageKind::TreeParent
+                        && field
+                            .path
+                            .strip_prefix(&prefix)
+                            .is_some_and(|member| !member.contains('*'))
+                })
+                .unwrap_or_else(|| panic!("{}.{} names a parent", plan.name, tree.path));
+            RootTree {
+                items: pointer(tree.path),
+                identity: pointer(tree.identity_path.expect("a tree's identity")),
+                parent: pointer(&parent.path[prefix.len()..]),
+            }
+        })
+        .collect()
+}
+
 /// What [`with_reserved_identities`] adds to an identity: each character a
 /// container's name gives a meaning or cannot hold.
 const RESERVED: &str = ".%/\u{0}{}";
@@ -82,7 +178,7 @@ pub fn with_reserved_identities(
     let sequences = plan
         .fields
         .iter()
-        .filter(|field| field.storage_kind == GeneratedCollaborationStorageKind::KeyedSequence);
+        .filter(|field| field.storage_kind.holds_keyed_items());
     for sequence in sequences {
         let identity = pointer(sequence.identity_path.expect("a keyed sequence's identity"));
         for sequence_pointer in pointers(document, sequence.path) {
@@ -167,7 +263,13 @@ fn held_node(
                 None
             }
             (Some(GeneratedCollaborationStorageKind::DerivedRevision), _) => None,
-            (Some(GeneratedCollaborationStorageKind::KeyedSequence), Value::Array(items)) => {
+            (
+                Some(
+                    GeneratedCollaborationStorageKind::KeyedSequence
+                    | GeneratedCollaborationStorageKind::Tree,
+                ),
+                Value::Array(items),
+            ) => {
                 let item_prefix = format!("{path}.*");
                 Some(Value::Array(
                     items
@@ -311,10 +413,7 @@ fn instances(
             let sequence = plan
                 .fields
                 .iter()
-                .find(|field| {
-                    field.path == sequence_path
-                        && field.storage_kind == GeneratedCollaborationStorageKind::KeyedSequence
-                })
+                .find(|field| field.path == sequence_path && field.storage_kind.holds_keyed_items())
                 .unwrap_or_else(|| panic!("{}.{sequence_path} is a keyed sequence", plan.name));
             let identity_path = sequence.identity_path.expect("a keyed sequence identity");
             let variable = sequence.identity_variable.unwrap_or(identity_path);

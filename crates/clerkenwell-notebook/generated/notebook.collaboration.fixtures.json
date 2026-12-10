@@ -325,6 +325,68 @@
           "schemaVersion": 4
         }
       ]
+    },
+    {
+      "entity": "Outline",
+      "schemaVersion": 1,
+      "wireDocument": {
+        "title": "title-value",
+        "items": [
+          {
+            "item_id": "outline-one",
+            "text": "items-text-one",
+            "done": true,
+            "note": "items-note-one"
+          },
+          {
+            "item_id": "outline-two",
+            "text": "items-text-two",
+            "done": true,
+            "note": "items-note-two"
+          }
+        ]
+      },
+      "operations": {
+        "scalar": {
+          "path": "title",
+          "value": "updated-value"
+        },
+        "reorder": [
+          {
+            "path": "items",
+            "order": [
+              1,
+              0
+            ]
+          }
+        ],
+        "delete": [
+          {
+            "path": "items",
+            "index": 0
+          }
+        ],
+        "optionalPresent": [
+          "items.*.note"
+        ],
+        "optionalAbsent": [
+          "items.*.note"
+        ]
+      },
+      "invalid": [
+        {
+          "kind": "missingIdentity",
+          "sequencePath": "items"
+        },
+        {
+          "kind": "duplicateIdentity",
+          "sequencePath": "items"
+        },
+        {
+          "kind": "unsupportedSchemaVersion",
+          "schemaVersion": 2
+        }
+      ]
     }
   ]
 }
