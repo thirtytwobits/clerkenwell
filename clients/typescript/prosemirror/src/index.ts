@@ -3,4 +3,4 @@
  *
  * ProseMirror binding for `@clerkenwell/client`'s text fields.
  */
-export { arrangeFields, redo, textFields, undo, type TextFieldsOptions } from "./plugin.js";
+export { arrangeFields, redo, textFields, undo, type TextFieldsOptions, type UndoOrder, type UndoStep } from "./plugin.js";

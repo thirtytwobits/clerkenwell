@@ -255,7 +255,7 @@ const IMPORT_PARAMS: &str = r##"{
     "intent":{"type":"string","description":"Why the writer made the change."}
   }
 }"##;
-const IMPORT_RESULT: &str = r#"{
+const IMPORT_RESULT: &str = r##"{
   "type":"object","additionalProperties":false,
   "description":"What an import left accepted.",
   "required":["operation_id","duplicate","collaboration_schema_version","etag","accepted_frontier_base64","missing_update_base64"],
@@ -266,9 +266,10 @@ const IMPORT_RESULT: &str = r#"{
                                     "description":"The layout version the accepted document's operations are written in."},
     "etag":{"type":"string","description":"The accepted state's etag."},
     "accepted_frontier_base64":{"type":"string","description":"The frontier of the accepted state."},
-    "missing_update_base64":{"type":"string","description":"The accepted operations the writer lacks: those beyond its base frontier and the update it sent."}
+    "missing_update_base64":{"type":"string","description":"The accepted operations the writer lacks: those beyond its base frontier and the update it sent."},
+    "change":{"$ref":"#/$defs/ChangeCursor","description":"The change the store journalled for the import. Absent when the import changed nothing, and when the store no longer retains the operation of a duplicate."}
   }
-}"#;
+}"##;
 
 /// `template` with the parameters that address an `entity` document, whose
 /// id is `id`, declared and required before its own.

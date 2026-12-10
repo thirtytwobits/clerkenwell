@@ -1183,6 +1183,130 @@
       ],
       "type": "object"
     },
+    "Reversal": {
+      "oneOf": [
+        {
+          "properties": {
+            "by": {
+              "$ref": "#/$defs/ChangeCursor"
+            },
+            "change": {
+              "$ref": "#/$defs/ChangeCursor"
+            },
+            "outcome": {
+              "const": "reversed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "outcome",
+            "change",
+            "by"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "change": {
+              "$ref": "#/$defs/ChangeCursor"
+            },
+            "outcome": {
+              "const": "unchanged",
+              "type": "string"
+            }
+          },
+          "required": [
+            "outcome",
+            "change"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "change": {
+              "$ref": "#/$defs/ChangeCursor"
+            },
+            "code": {
+              "type": "string"
+            },
+            "details": true,
+            "message": {
+              "type": "string"
+            },
+            "outcome": {
+              "const": "refused",
+              "type": "string"
+            }
+          },
+          "required": [
+            "outcome",
+            "change",
+            "code",
+            "message"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Reversals": {
+      "properties": {
+        "reversals": {
+          "items": {
+            "$ref": "#/$defs/Reversal"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "reversals"
+      ],
+      "type": "object"
+    },
+    "RevertRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "changes": {
+          "items": {
+            "$ref": "#/$defs/RevertTarget"
+          },
+          "type": "array"
+        },
+        "intent": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "operation_id": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "changes",
+        "operation_id"
+      ],
+      "type": "object"
+    },
+    "RevertTarget": {
+      "additionalProperties": false,
+      "properties": {
+        "change": {
+          "$ref": "#/$defs/ChangeCursor"
+        },
+        "store": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "type": "object"
+        }
+      },
+      "required": [
+        "change"
+      ],
+      "type": "object"
+    },
     "WatchAccepted": {
       "properties": {
         "cursor": {
@@ -1377,6 +1501,14 @@
       },
       "result": {
         "$ref": "#/$defs/Proposal"
+      }
+    },
+    "document.revert": {
+      "params": {
+        "$ref": "#/$defs/RevertRequest"
+      },
+      "result": {
+        "$ref": "#/$defs/Reversals"
       }
     },
     "document.unwatch": {

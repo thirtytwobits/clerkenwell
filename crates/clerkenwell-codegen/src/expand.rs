@@ -25,13 +25,31 @@ pub const AUTHORING_PEER_BLOCK: &str = "AuthoringPeerBlock";
 /// How the store accepts an import of a document.
 pub const COLLABORATION_EXCHANGE_MODE: &str = "CollaborationExchangeMode";
 
+/// A change a store journalled, as an import's result and a reversal name it.
+pub const CHANGE_CURSOR: &str = "ChangeCursor";
+
 /// The declarations whose types Clerkenwell owns.
-pub(crate) const SHARED: [&str; 4] = [
+pub(crate) const SHARED: [&str; 5] = [
     AUTHORING_STATE,
     AUTHORING_STATE_PATCH,
     AUTHORING_PEER_BLOCK,
     COLLABORATION_EXCHANGE_MODE,
+    CHANGE_CURSOR,
 ];
+
+const CHANGE_CURSOR_SCHEMA: &str = r##"{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["store", "entity", "resource_id", "incarnation", "generation"],
+  "description": "A change a store journalled: a position in one incarnation of a document.",
+  "properties": {
+    "store": { "type": "string" },
+    "entity": { "type": "string" },
+    "resource_id": { "type": "string" },
+    "incarnation": { "type": "string" },
+    "generation": { "type": "integer", "minimum": 0 }
+  }
+}"##;
 
 const AUTHORING_STATE_SCHEMA: &str = r##"{
   "type": "object",
@@ -135,6 +153,7 @@ pub(crate) fn expand(mut document: Object) -> Result<(Object, Vec<GeneratedImpor
         COLLABORATION_EXCHANGE_MODE,
         parse(COLLABORATION_EXCHANGE_MODE_SCHEMA),
     );
+    defs.insert(CHANGE_CURSOR, parse(CHANGE_CURSOR_SCHEMA));
 
     let entities = section(&document, "entities");
     let mut projections = section(&document, "projections");

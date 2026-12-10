@@ -7,11 +7,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { redo, undo } from "@clerkenwell/prosemirror";
+import { arrangeFields, redo, textFields, undo, type UndoOrder, type UndoStep } from "@clerkenwell/prosemirror";
 
 import { ManualTimers } from "../../client/tests/support/manual-timers.js";
 import { insert } from "../../client/tests/support/text.js";
-import { docOf, editorOf, exchange, fieldNode, heading, writers } from "./support/editor.js";
+import { docOf, Editor, editorOf, exchange, fieldKey, fieldNode, heading, writers } from "./support/editor.js";
 
 /**
  * An editor of one note's body and summary, and another writer of the same
@@ -235,4 +235,129 @@ test("the browser's undo and redo input run the editor's steps", () => {
 
   agree("Hello!");
   assert.equal(prevented, 2);
+});
+
+// The body's step is the newest when the application takes the body out of
+// the document, which leaves the step no field to undo an edit in. Undo must
+// reach past it to the summary's step.
+test("undo passes a step whose fields the document no longer shows", () => {
+  const { editor, fields, back } = note("Body", "Summary");
+  editor.select("summary", 7);
+  editor.type("!");
+  editor.select("body", 4);
+  editor.type("?");
+  editor.dispatch(arrangeFields(editor.state.tr.delete(editor.position("body", 0) - 2, editor.state.doc.content.size)));
+
+  assert.equal(back(), true);
+
+  assert.equal(fields.summary.read(), "Summary");
+  assert.equal(fields.body.read(), "Body?");
+  assert.equal(back(), false);
+});
+
+/**
+ * An application's order of changes: the editor's steps and `other`, a change
+ * of the application's own. It counts each time it is asked to undo and to
+ * redo, and does neither.
+ */
+function applicationOrder() {
+  const changes: (UndoStep | "other")[] = [];
+  const asked = { undo: 0, redo: 0 };
+  const order: UndoOrder = {
+    record: (step) => { changes.push(step); },
+    newest: (step) => changes.at(-1) === step,
+    canUndo: () => changes.length > 0,
+    canRedo: () => false,
+    undo: () => { asked.undo++; return changes.length > 0; },
+    redo: () => { asked.redo++; return false; }
+  };
+  const steps = (): UndoStep[] => changes.filter((change): change is UndoStep => change !== "other");
+  return { order, changes, asked, steps };
+}
+
+/** An editor of one note's body and summary whose undo steps `order` keeps. */
+function ordered(order: UndoOrder, body = "Hello", summary = "Summary") {
+  const { local } = writers(body, summary);
+  const fields = { body: local.bindText("body"), summary: local.bindText("summary") };
+  const editor = new Editor(docOf(fieldNode("summary", ""), fieldNode("body", "")), [
+    textFields({ field: fieldKey, binding: (key) => fields[key as "body" | "summary"], order })
+  ]);
+  return { editor, fields };
+}
+
+// Typing that goes on from the caret is one step, and a paste is another, so
+// the order must be given two steps. Each step is then undone and redone
+// through the order's own hold of it, newest first, with no command of the
+// editor's.
+test("an application's order is given each step the editor records, and reverts each", () => {
+  const { order, steps } = applicationOrder();
+  const { editor, fields } = ordered(order);
+  editor.select("body", 5);
+  editor.type(", dear");
+  editor.paste(" reader");
+  assert.equal(steps().length, 2);
+  const [typed, pasted] = steps() as [UndoStep, UndoStep];
+
+  assert.equal(pasted.undo(), true);
+  assert.equal(fields.body.read(), "Hello, dear");
+  assert.equal(editor.shown("body"), "Hello, dear");
+  assert.equal(typed.undo(), true);
+  assert.equal(fields.body.read(), "Hello");
+  assert.deepEqual(editor.selection("body"), { anchor: 5, head: 5 });
+
+  assert.equal(typed.redo(), true);
+  assert.equal(pasted.redo(), true);
+  assert.equal(fields.body.read(), "Hello, dear reader");
+  assert.equal(editor.shown("body"), "Hello, dear reader");
+});
+
+// The application records a change of its own between two keystrokes at one
+// caret. The second keystroke must be a step of its own, which undoes without
+// the first.
+test("typing joins a step only while the step is the order's newest change", () => {
+  const { order, changes, steps } = applicationOrder();
+  const { editor, fields } = ordered(order);
+  editor.select("body", 5);
+  editor.type("!");
+  changes.push("other");
+  editor.type("?");
+
+  assert.equal(steps().length, 2);
+  assert.equal(steps()[1]!.undo(), true);
+  assert.equal(fields.body.read(), "Hello!");
+});
+
+// The summary's step is undone once the application has taken the summary out
+// of the document, so the step has no field to undo an edit in.
+test("a step whose fields the document no longer shows has no edit to undo", () => {
+  const { order, steps } = applicationOrder();
+  const { editor, fields } = ordered(order);
+  editor.select("summary", 7);
+  editor.type("!");
+  editor.dispatch(arrangeFields(editor.state.tr.delete(0, editor.position("body", 0) - 2)));
+
+  assert.equal(steps()[0]!.undo(), false);
+
+  assert.equal(fields.summary.read(), "Summary!");
+});
+
+// With an application's order the commands and the browser's undo and redo
+// input must ask the order, which here undoes nothing: the editor's text
+// stays, and the order counts each request.
+test("the commands and the browser's undo input ask an application's order", () => {
+  const { order, asked } = applicationOrder();
+  const { editor, fields } = ordered(order);
+  assert.equal(undo(editor.state), false);
+  editor.select("body", 5);
+  editor.type("!");
+
+  assert.equal(undo(editor.state), true);
+  assert.equal(redo(editor.state), false);
+  assert.equal(undo(editor.state, editor.dispatch), true);
+  assert.equal(redo(editor.state, editor.dispatch), false);
+  editor.event("beforeinput", { inputType: "historyUndo", preventDefault: () => {} });
+  editor.event("beforeinput", { inputType: "historyRedo", preventDefault: () => {} });
+
+  assert.deepEqual(asked, { undo: 2, redo: 2 });
+  assert.equal(fields.body.read(), "Hello!");
 });

@@ -6,8 +6,8 @@
 
 pub use clerkenwell_schema::{
     ActorKind, AuthoringPeerBlock, AuthoringState, AuthoringStatePatch, AuthoringStatePatchKind,
-    CollaborationExchangeMode, DeclaredMemberError, DeclaredMembers, GeneratedAuthoringPolicyKind,
-    GeneratedCollaborationConflict, GeneratedCollaborationEntitySpec,
+    ChangeCursor, CollaborationExchangeMode, DeclaredMemberError, DeclaredMembers,
+    GeneratedAuthoringPolicyKind, GeneratedCollaborationConflict, GeneratedCollaborationEntitySpec,
     GeneratedCollaborationFieldSpec, GeneratedCollaborationStorageKind,
     GeneratedCollaborationValueCodec, GeneratedCommandSpec, GeneratedEntityAuthoringSpec,
     GeneratedMaterializationPlan, GeneratedMutationSpec, GeneratedProjectionSpec,
@@ -213,6 +213,9 @@ pub struct ReplicaUpdateResult {
     pub accepted_frontier_base64: String,
     /// The accepted operations the writer lacks: those beyond its base frontier and the update it sent.
     pub missing_update_base64: String,
+    /// The change the store journalled for the import. Absent when the import changed nothing, and when the store no longer retains the operation of a duplicate.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub change: Option<ChangeCursor>,
 }
 
 impl ReplicaUpdateResult {
@@ -230,6 +233,7 @@ impl ReplicaUpdateResult {
             etag: acknowledgement.etag,
             accepted_frontier_base64: acknowledgement.accepted_frontier_base64,
             missing_update_base64: acknowledgement.missing_update_base64,
+            change: acknowledgement.change,
         }
     }
 }
@@ -482,7 +486,7 @@ pub const NOTE_CREATE_MUTATION_RESULT_SCHEMA: &str = r#"{"description":"The note
 /// The JSON Schema of the `note.importUpdate` mutation's parameters.
 pub const NOTE_IMPORT_UPDATE_MUTATION_PARAMS_SCHEMA: &str = r##"{"type":"object","additionalProperties":false,"description":"An import of the operations a replica wrote.","required":["note_id","operation_id","collaboration_schema_version","exchange_mode","fence","update_base64","peer_nonces"],"properties":{"note_id":{"type":"string","description":"The id of the Note."},"operation_id":{"type":"string","minLength":1,"description":"The id the writer gives the import."},"collaboration_schema_version":{"type":"integer","minimum":1,"maximum":4294967295,"description":"The layout version the update's operations are written in."},"fence":{"$ref":"#/$defs/CollaborationImportFence","description":"What the import is judged against when it commits."},"exchange_mode":{"$ref":"#/$defs/CollaborationExchangeMode","description":"Whether the import creates the document or edits it."},"base_frontier_base64":{"type":"string","description":"The frontier the update's operations follow. Required for incremental imports under either fence."},"update_base64":{"type":"string","minLength":1,"description":"The operations to import."},"peer_nonces":{"type":"array","description":"The nonce of every peer block the update's operations are written under.","items":{"type":"string"}},"intent":{"type":"string","description":"Why the writer made the change."}},"$defs":{"CollaborationImportFence":{"type":"object","description":"What an import is judged against when it commits.","oneOf":[{"type":"object","additionalProperties":false,"properties":{"kind":{"const":"frontier"}},"description":"Operations after the base frontier merge under each field's conflict policy.","required":["kind"]},{"type":"object","additionalProperties":false,"required":["kind","expected_etag"],"description":"The accepted document must still be the one read at the expected etag.","properties":{"kind":{"const":"etag"},"expected_etag":{"type":"string","minLength":1,"description":"The etag the writer read the document at."}}}]},"CollaborationExchangeMode":{"type":"string","enum":["incremental","bootstrap"],"description":"Whether an import creates a document (bootstrap) or edits one (incremental)."}}}"##;
 /// The JSON Schema of the `note.importUpdate` mutation's result.
-pub const NOTE_IMPORT_UPDATE_MUTATION_RESULT_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"description":"What an import left accepted.","required":["note_id","operation_id","duplicate","collaboration_schema_version","etag","accepted_frontier_base64","missing_update_base64"],"properties":{"note_id":{"type":"string","description":"The id of the Note."},"operation_id":{"type":"string","minLength":1,"description":"The id of the import."},"duplicate":{"type":"boolean","description":"Whether the store had already accepted the import."},"collaboration_schema_version":{"type":"integer","minimum":1,"maximum":4294967295,"description":"The layout version the accepted document's operations are written in."},"etag":{"type":"string","description":"The accepted state's etag."},"accepted_frontier_base64":{"type":"string","description":"The frontier of the accepted state."},"missing_update_base64":{"type":"string","description":"The accepted operations the writer lacks: those beyond its base frontier and the update it sent."}}}"#;
+pub const NOTE_IMPORT_UPDATE_MUTATION_RESULT_SCHEMA: &str = r##"{"type":"object","additionalProperties":false,"description":"What an import left accepted.","required":["note_id","operation_id","duplicate","collaboration_schema_version","etag","accepted_frontier_base64","missing_update_base64"],"properties":{"note_id":{"type":"string","description":"The id of the Note."},"operation_id":{"type":"string","minLength":1,"description":"The id of the import."},"duplicate":{"type":"boolean","description":"Whether the store had already accepted the import."},"collaboration_schema_version":{"type":"integer","minimum":1,"maximum":4294967295,"description":"The layout version the accepted document's operations are written in."},"etag":{"type":"string","description":"The accepted state's etag."},"accepted_frontier_base64":{"type":"string","description":"The frontier of the accepted state."},"missing_update_base64":{"type":"string","description":"The accepted operations the writer lacks: those beyond its base frontier and the update it sent."},"change":{"$ref":"#/$defs/ChangeCursor","description":"The change the store journalled for the import. Absent when the import changed nothing, and when the store no longer retains the operation of a duplicate."}},"$defs":{"ChangeCursor":{"type":"object","additionalProperties":false,"required":["store","entity","resource_id","incarnation","generation"],"description":"A change a store journalled: a position in one incarnation of a document.","properties":{"store":{"type":"string"},"entity":{"type":"string"},"resource_id":{"type":"string"},"incarnation":{"type":"string"},"generation":{"type":"integer","minimum":0}}}}}"##;
 /// The JSON Schema of the `note.delete` command's parameters.
 pub const NOTE_DELETE_COMMAND_PARAMS_SCHEMA: &str = r#"{"description":"A note to delete.","type":"object","additionalProperties":false,"required":["note_id"],"properties":{"note_id":{"description":"The id of the note to delete.","type":"string"}}}"#;
 /// The JSON Schema of the `note.delete` command's result.

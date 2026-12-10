@@ -53,11 +53,51 @@ impl HistoryNode {
     }
 }
 
+/// The checkpoint a deletion removed, with the principal each of its peers
+/// is bound to. A reversal of the deletion restores the document from it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Removed {
+    pub schema_version: u32,
+    pub checkpoint_update_base64: String,
+    pub checkpoint_sha256: String,
+    pub checkpoint_bytes: usize,
+    pub peers: BTreeMap<u64, Principal>,
+}
+
+impl Removed {
+    /// The checkpoint, checked against the checksum kept with it.
+    pub(crate) fn checkpoint_update(
+        &self,
+        document: &CollaborationDocumentId,
+    ) -> StoreResult<Vec<u8>> {
+        envelope::checked_checkpoint(
+            document,
+            &self.checkpoint_update_base64,
+            &self.checkpoint_sha256,
+            self.checkpoint_bytes,
+        )
+    }
+
+    /// What a deletion of the document `envelope` holds removes.
+    pub(crate) fn of(envelope: &DurableCollaborationEnvelope) -> Self {
+        Self {
+            schema_version: envelope.schema_version,
+            checkpoint_update_base64: envelope.checkpoint_update_base64.clone(),
+            checkpoint_sha256: envelope.checkpoint_sha256.clone(),
+            checkpoint_bytes: envelope.checkpoint_bytes,
+            peers: envelope.peers.clone(),
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Tombstone {
     deleted_history: HistoryNode,
     envelope_version: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    removed: Option<Removed>,
 }
 
 fn encoding(error: serde_json::Error) -> StoreError {
@@ -174,9 +214,21 @@ impl CollaborationService {
         source: &str,
         bytes: &[u8],
     ) -> StoreResult<Option<HistoryNode>> {
+        Ok(self.deleted(source, bytes)?.map(|(head, _)| head))
+    }
+
+    /// The head of the journal the tombstone `bytes` holds, with what its
+    /// deletion removed when the tombstone keeps it. `None` when `bytes` is
+    /// no tombstone.
+    pub(super) fn deleted(
+        &self,
+        source: &str,
+        bytes: &[u8],
+    ) -> StoreResult<Option<(HistoryNode, Option<Removed>)>> {
         let Ok(tombstone) = serde_json::from_slice::<Tombstone>(bytes) else {
             return Ok(None);
         };
+        let removed = tombstone.removed;
         let node = tombstone.deleted_history;
         let doc =
             CollaborationDocumentId::new(&node.event.data.entity, &node.event.data.resource_id);
@@ -187,7 +239,7 @@ impl CollaborationService {
             return Err(corrupt_state(&doc, "invalid collaboration tombstone"));
         }
         self.validate_node(&doc, &node)?;
-        Ok(Some(node))
+        Ok(Some((node, removed)))
     }
 
     /// Inspection and recovery keep damaged tombstones available as stored evidence.
@@ -617,6 +669,28 @@ impl CollaborationService {
         }
     }
 
+    /// The change `envelope`'s journal holds for the operation
+    /// `operation_id`, while the envelope retains the operation.
+    pub(crate) fn change_of_operation(
+        &self,
+        doc: &CollaborationDocumentId,
+        envelope: &DurableCollaborationEnvelope,
+        operation_id: &str,
+    ) -> StoreResult<Option<ChangeCursor>> {
+        let retained = envelope
+            .retained_operations
+            .iter()
+            .any(|operation| operation.operation_id == operation_id);
+        let mut node = envelope.history.clone().filter(|_| retained);
+        while let Some(held) = node.filter(|n| n.event.data.incarnation == envelope.incarnation) {
+            if held.event.data.operation_id.as_deref() == Some(operation_id) {
+                return Ok(held.event.cursor());
+            }
+            node = self.previous(doc, &held)?;
+        }
+        Ok(None)
+    }
+
     /// The journalled change `at` is the cursor of.
     pub fn change(&self, at: &ChangeCursor) -> StoreResult<ChangeEvent> {
         if at.store != self.source.as_ref() {
@@ -822,11 +896,13 @@ impl CollaborationService {
         doc: &CollaborationDocumentId,
         version: &str,
         node: HistoryNode,
+        removed: Option<Removed>,
         journalled: &[JournalPosition],
     ) -> StoreResult<bool> {
         let bytes = serde_json::to_vec(&Tombstone {
             deleted_history: node.clone(),
             envelope_version: ENVELOPE_VERSION,
+            removed,
         })
         .map_err(encoding)?;
         if self

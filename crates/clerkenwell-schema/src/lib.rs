@@ -23,7 +23,7 @@ pub use authoring::{
     AuthoringPeerBlock, AuthoringState, AuthoringStatePatch, AuthoringStatePatchKind,
     CollaborationExchangeMode,
 };
-pub use clerkenwell_events::ActorKind;
+pub use clerkenwell_events::{ActorKind, ChangeCursor};
 pub use constraints::{SchemaConstraint, SchemaConstraintValue};
 pub use import::{CollaborationImportAcknowledgement, CollaborationImportUpdate};
 pub use members::{DeclaredMemberError, DeclaredMembers, OtherMembers};

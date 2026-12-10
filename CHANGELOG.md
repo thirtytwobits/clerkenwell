@@ -8,6 +8,14 @@
   `CollaborationStorageKind` holds `"tree"` and `"treeParent"`. Code that matches every storage
   kind handles the two.
 - `TextBinding` holds `group`. Code that implements the interface provides it.
+- `CollaborationService::delete` returns a `CollaborationDeletion`, which holds the version the
+  deletion removed and the change the store journalled for it.
+- `CollaborationImportResult` and `CollaborationImportAcknowledgement` hold `change`. Code that
+  builds either by hand sets the field, and generated bindings are regenerated. A generated
+  import mutation's result holds `change`, and a definition declares no `$defs.ChangeCursor`.
+- A deletion's tombstone keeps the checkpoint the deletion removed and the principal each of its
+  peers is bound to. An earlier release refuses such a tombstone as corrupt: run one release
+  against a root.
 
 ### Added
 
@@ -44,6 +52,28 @@
   state, journal, attribution and proposals of each document, and journals its own changes after
   them. The copy stages a journal's blocks before its envelope, and refuses a document the target
   already holds as a conflict.
+- `CollaborationService::revert` reverses a journalled change as a new change by the principal
+  who asks. The reversal of an edit takes back what the edit changed and keeps what the document
+  has taken since, judged by the field policies as an edit by that principal. The reversal of a
+  creation deletes the document, and the reversal of a deletion restores it. A deletion an
+  earlier release wrote is refused with `collaboration_change_irreversible`.
+  [`docs/architecture.md`](docs/architecture.md#reversal) describes reversal.
+- `CollaborationReplica::prepare_reversal` gives the reversal of the change between two versions
+  as operations that extend the replica's accepted state, and the members whose conflict policy
+  refuses it.
+- The result of an import, a creation, an edit and a deletion names the change the store
+  journalled for it: `CollaborationImportResult::change`, `CollaborationDeletion::change`, and
+  `change` in the results of `clerkenwell.document.create` and `clerkenwell.document.edit`.
+- `clerkenwell_session::reversals` reverses the changes of one request, which may be of several
+  documents in several stores, newest first, and reports what became of each. The Clapham
+  operation `clerkenwell.document.revert` and the session request `document.revert` make the
+  request. A session host grants the request through `ProjectionHost::reversal_store` and
+  validates through `validate_reversal`.
+- `ProjectionClient.documentRevert` makes the session's `document.revert` request.
+- `@clerkenwell/prosemirror` gives each undo step its editor records to the `UndoOrder` in
+  `TextFieldsOptions.order`, and keeps the steps in an order of its own when none is given. An
+  `UndoStep` undoes and redoes its edits. `undo`, `redo` and the browser's undo and redo input
+  ask the order.
 
 ## 0.27.0
 

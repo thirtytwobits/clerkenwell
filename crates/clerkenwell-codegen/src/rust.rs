@@ -218,12 +218,13 @@ pub(crate) fn variant_enum_owner(definition_name: &str, tag: &str) -> String {
 }
 
 /// The `clerkenwell_schema` items the model re-exports.
-const SCHEMA_REEXPORTS: [&str; 29] = [
+const SCHEMA_REEXPORTS: [&str; 30] = [
     "ActorKind",
     "AuthoringPeerBlock",
     "AuthoringState",
     "AuthoringStatePatch",
     "AuthoringStatePatchKind",
+    "ChangeCursor",
     "CollaborationExchangeMode",
     "DeclaredMemberError",
     "DeclaredMembers",
@@ -516,6 +517,7 @@ fn import_acknowledgement(import: &GeneratedImport) -> String {
             etag: acknowledgement.etag,
             accepted_frontier_base64: acknowledgement.accepted_frontier_base64,
             missing_update_base64: acknowledgement.missing_update_base64,
+            change: acknowledgement.change,
         }}
     }}
 }}"

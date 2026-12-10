@@ -407,6 +407,28 @@ impl ProjectionHost for Tasks {
         })
     }
 
+    fn reversal_store(
+        &self,
+        principal: &Principal,
+        target: &clerkenwell_session::reversals::RevertTarget,
+    ) -> Option<CollaborationService> {
+        (target.change.entity == TASK.name
+            && target.store.is_empty()
+            && may_read_task(&principal.id, &target.change.resource_id)
+            && principal.id != "reader")
+            .then(|| self.service.clone())
+    }
+
+    fn validate_reversal(
+        &self,
+        _target: &clerkenwell_session::reversals::RevertTarget,
+        candidate: &CollaborationCandidate<'_>,
+    ) -> Result<(), ProjectionRefusal> {
+        validate(candidate).map_err(|e| {
+            ProjectionRefusal::new(ProjectionErrorCode::ValidationFailed, e.message, e.data)
+        })
+    }
+
     fn authoring_states(&self) -> Option<&AuthoringStates> {
         Some(&self.authoring)
     }

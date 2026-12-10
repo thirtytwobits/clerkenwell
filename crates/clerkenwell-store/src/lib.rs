@@ -45,11 +45,15 @@ pub use proposals::{
     DocumentPresence, Proposal, ProposalDraft, ProposalPolicy, ProposalStatus, ProposalWatch,
 };
 mod residency;
+mod revert;
+pub use revert::CollaborationRevert;
 mod version;
 
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use clerkenwell_doc::{CollaborationReplica, CollaborationReplicaError};
-use clerkenwell_events::{ActorKind, ChangeData, ChangeEvent, ChangeFeed, ChangeKind, Principal};
+use clerkenwell_events::{
+    ActorKind, ChangeCursor, ChangeData, ChangeEvent, ChangeFeed, ChangeKind, Principal,
+};
 use clerkenwell_schema::{
     AuthoringPeerBlock, AuthoringState, CollaborationExchangeMode,
     CollaborationImportAcknowledgement, CollaborationImportUpdate,
@@ -234,6 +238,19 @@ struct CollaborationCommit {
     /// read them.
     frontier_before: Option<String>,
     frontier_after: Option<String>,
+    /// The deletion the commit reverses, when it restores the document the
+    /// deletion removed.
+    restores: Option<Restoration>,
+}
+
+/// The deletion a commit reverses.
+#[derive(Debug, Clone)]
+struct Restoration {
+    /// The stored version of the tombstone the deletion wrote.
+    over: String,
+    /// The principal each peer of the history the deletion removed is bound
+    /// to.
+    peers: BTreeMap<u64, Principal>,
 }
 
 /// Why an import was not committed: the store refused or failed it, or the
@@ -324,6 +341,24 @@ pub struct CollaborationCandidate<'a> {
     /// The document as the store holds it. A creation and a migration have
     /// none: the store holds no document the plan reads.
     pub accepted: Option<&'a Value>,
+}
+
+/// What a deletion removed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CollaborationDeletion {
+    /// The version of the checkpoint removed. `None` when what was stored
+    /// was not an envelope the store reads.
+    pub version: Option<CollaborationVersion>,
+    /// The change the store journalled for the deletion. `None` when the
+    /// document had no journal the deletion could close.
+    pub change: Option<ChangeCursor>,
+}
+
+/// Who deletes a document, and as what operation.
+struct Deletion<'a> {
+    actor: &'a Principal,
+    operation_id: Option<String>,
+    intent: Option<String>,
 }
 
 /// A principal's creation of a document.
@@ -421,6 +456,10 @@ pub struct CollaborationImportResult {
     pub etag: String,
     pub materialized: Value,
     pub generation: u64,
+    /// The change the store journalled for the import. `None` when the
+    /// import changed nothing, and when it is a duplicate of an operation
+    /// the document no longer retains.
+    pub change: Option<ChangeCursor>,
     pub peer_id: String,
     pub oplog_version: String,
     pub state_frontiers: String,
@@ -437,6 +476,7 @@ impl From<CollaborationImportResult> for CollaborationImportAcknowledgement {
             etag: imported.etag,
             accepted_frontier_base64: imported.accepted_frontier_base64,
             missing_update_base64: imported.missing_update_base64,
+            change: imported.change,
         }
     }
 }
@@ -1414,7 +1454,14 @@ impl CollaborationService {
             prior = Some(terminal);
         } else if current.is_none() {
             let source = self.storage.source(&document);
-            if let Some(stored) = self.storage.read(&source)? {
+            let stored = self.storage.read(&source)?;
+            // A restoration is committed over the tombstone it was read from.
+            if let Some(restoration) = &commit.restores {
+                if stored.as_ref().map(|stored| &stored.version) != Some(&restoration.over) {
+                    return Ok(CollaborationCommitOutcome::Stale);
+                }
+            }
+            if let Some(stored) = stored {
                 let Some(tail) = self.deleted_head(&source, &stored.bytes)? else {
                     return Ok(CollaborationCommitOutcome::Stale);
                 };
@@ -1516,7 +1563,16 @@ impl CollaborationService {
             commit.intent.clone(),
             &commit.imported_update,
         ));
-        let mut peers = current.map_or_else(BTreeMap::new, |state| state.peers.clone());
+        let restored = || {
+            commit
+                .restores
+                .as_ref()
+                .map(|restoration| restoration.peers.clone())
+        };
+        let mut peers = current.map_or_else(
+            || restored().unwrap_or_default(),
+            |state| state.peers.clone(),
+        );
         for peer in &commit.peers {
             peers.entry(*peer).or_insert_with(|| commit.actor.clone());
         }
@@ -2231,7 +2287,7 @@ impl CollaborationService {
                         .fetch_add(1, Ordering::Relaxed);
                     let authoring = Self::replica(plan, &request.document, resident)?;
                     let materialized = Self::materialized(plan, &request.document, resident)?;
-                    return Ok(import_result(
+                    return Ok(self.import_result(
                         request,
                         resident,
                         &authoring,
@@ -2276,30 +2332,7 @@ impl CollaborationService {
                 self.require_allocated_peers(request, &new_peers)?;
             }
             if read.is_none() {
-                let decision = authoring
-                    .assess_creation(request.actor.kind)
-                    .map_err(|error| replica_error(&request.document, error))?;
-                if accepter.is_none() && !decision.requires_proposal.is_empty() {
-                    return Err(proposals::fields_require_review(decision.requires_proposal).into());
-                }
-                let conflicts = decision.conflicts;
-                if !conflicts.is_empty() {
-                    return Err(StoreError::conflict(format!(
-                        "The {} created by {} conflicts with the policy of: {}.",
-                        request.document.entity,
-                        request.actor.id,
-                        conflicts.join(", ")
-                    ))
-                    .with_data(serde_json::json!({
-                        "code": "conflict",
-                        "conflict_kind": "collaboration_policy",
-                        "entity": request.document.entity,
-                        "resource_id": request.document.resource_id,
-                        "conflict_paths": conflicts,
-                        "draft_retained": true,
-                    }))
-                    .into());
-                }
+                require_creatable(&authoring, request, accepter.is_some())?;
             }
             let current_update = current.checkpoint_update(&request.document)?;
             let current_etag = collaboration_etag(&current_update);
@@ -2440,6 +2473,7 @@ impl CollaborationService {
                     accepted_update: accepted_update.clone(),
                     frontier_before: Some(before_import.clone()),
                     frontier_after: Some(authoring.accepted_frontier_base64()),
+                    restores: None,
                 },
                 plan,
                 &materialized,
@@ -2480,7 +2514,7 @@ impl CollaborationService {
             {
                 held.offer(authoring.clone(), materialized.clone());
             }
-            return Ok(import_result(
+            return Ok(self.import_result(
                 request,
                 &accepted,
                 &authoring,
@@ -2488,19 +2522,25 @@ impl CollaborationService {
                 duplicate,
             )?);
         }
+        Err(self.contended(&request.document).into())
+    }
+
+    /// The refusal of a commit to `document` that other writers outpaced at
+    /// every attempt the commit policy allows.
+    fn contended(&self, document: &CollaborationDocumentId) -> StoreError {
         self.counters
             .commit_contention
             .fetch_add(1, Ordering::Relaxed);
-        Err(StoreError::conflict(format!(
+        StoreError::conflict(format!(
             "Collaboration document {}/{} changed repeatedly while committing; the draft was retained.",
-            request.document.entity, request.document.resource_id
+            document.entity, document.resource_id
         ))
         .with_data(serde_json::json!({
             "code": "collaboration_commit_contended",
-            "entity": request.document.entity,
-            "resource_id": request.document.resource_id,
+            "entity": document.entity,
+            "resource_id": document.resource_id,
             "draft_retained": true,
-        })).into())
+        }))
     }
 
     /// Sleeps a random fraction of the bound before commit `attempt`, which
@@ -2515,46 +2555,71 @@ impl CollaborationService {
     }
 
     /// Removes `document`'s envelope, whatever it holds, as `actor` asked,
-    /// and returns the version it removed: `None` when nothing was stored or
-    /// what was stored was not an envelope the store reads.
+    /// and returns what it removed: `None` when the store held no envelope
+    /// of the document. A deletion of a document the store reads keeps the
+    /// document's accepted state for [`revert`](Self::revert) to restore.
     pub fn delete(
         &self,
         actor: &Principal,
         document: &CollaborationDocumentId,
-    ) -> StoreResult<Option<CollaborationVersion>> {
+    ) -> StoreResult<Option<CollaborationDeletion>> {
         let source = self.storage.source(document);
         while let Some(stored) = self.storage.read(&source)? {
             if self.has_valid_tombstone(&source, &stored.bytes) {
                 return Ok(None);
             }
-            let (prior, adopted, removed) = self.deletion_predecessor(document, &stored.bytes);
-            if let Some(prior) = prior {
-                let node = self.append_node(
-                    document,
-                    Some(&prior),
-                    self.terminal(document, &prior, actor)?,
-                )?;
-                let journalled: Vec<JournalPosition> = adopted
-                    .then(|| JournalPosition::of(&prior.event))
-                    .into_iter()
-                    .chain([JournalPosition::of(&node.event)])
-                    .collect();
-                if self.write_tombstone(document, &stored.version, node, &journalled)? {
-                    return Ok(removed);
-                }
-            } else if self.remove(document, &stored.version)? {
-                let deleted = self.event(ChangeKind::Deleted, document, "", actor, None);
-                self.publish_change(&deleted);
-                return Ok(removed);
+            let deletion = Deletion {
+                actor,
+                operation_id: None,
+                intent: None,
+            };
+            if let Some(deleted) = self.delete_stored(document, &stored, deletion)? {
+                return Ok(Some(deleted));
             }
+        }
+        Ok(None)
+    }
+
+    /// Removes the envelope of `document` read as `stored`, and returns what
+    /// it removed: `None` when the stored version has moved since.
+    fn delete_stored(
+        &self,
+        document: &CollaborationDocumentId,
+        stored: &StoredEnvelope,
+        deletion: Deletion<'_>,
+    ) -> StoreResult<Option<CollaborationDeletion>> {
+        let (prior, adopted, removed) = self.deletion_predecessor(document, &stored.bytes);
+        let (version, removed) = removed.unzip();
+        if let Some(prior) = prior {
+            let mut terminal = self.terminal(document, &prior, deletion.actor)?;
+            terminal.data.operation_id = deletion.operation_id;
+            terminal.intent = deletion.intent;
+            let node = self.append_node(document, Some(&prior), terminal)?;
+            let journalled: Vec<JournalPosition> = adopted
+                .then(|| JournalPosition::of(&prior.event))
+                .into_iter()
+                .chain([JournalPosition::of(&node.event)])
+                .collect();
+            let change = node.event.cursor();
+            if self.write_tombstone(document, &stored.version, node, removed, &journalled)? {
+                return Ok(Some(CollaborationDeletion { version, change }));
+            }
+        } else if self.remove(document, &stored.version)? {
+            let deleted = self.event(ChangeKind::Deleted, document, "", deletion.actor, None);
+            self.publish_change(&deleted);
+            return Ok(Some(CollaborationDeletion {
+                version,
+                change: None,
+            }));
         }
         Ok(None)
     }
 
     /// The journal head that can accept a terminal event, whether the
     /// deletion gives a document that had no journal that head as its
-    /// baseline, and the version of the checkpoint being removed. Recovery
-    /// can read the head and the version independently.
+    /// baseline, and the version of the checkpoint being removed with what
+    /// the deletion keeps of it. Recovery can read the head and the version
+    /// independently.
     fn deletion_predecessor(
         &self,
         document: &CollaborationDocumentId,
@@ -2562,7 +2627,7 @@ impl CollaborationService {
     ) -> (
         Option<history::HistoryNode>,
         bool,
-        Option<CollaborationVersion>,
+        Option<(CollaborationVersion, history::Removed)>,
     ) {
         #[derive(Deserialize)]
         struct Journal {
@@ -2582,10 +2647,13 @@ impl CollaborationService {
                 }
                 let adopted = envelope.history.is_none();
                 let removed = validate_checkpoint(document, &envelope).ok().map(|peers| {
-                    CollaborationVersion {
-                        incarnation: envelope.incarnation.clone(),
-                        peers,
-                    }
+                    (
+                        CollaborationVersion {
+                            incarnation: envelope.incarnation.clone(),
+                            peers,
+                        },
+                        history::Removed::of(&envelope),
+                    )
                 });
                 let head = match envelope.history.take() {
                     Some(node) => Some(node),
@@ -3171,6 +3239,7 @@ impl CollaborationService {
                     accepted_update: accepted_update.clone(),
                     frontier_before: None,
                     frontier_after: Some(migrated.accepted_frontier_base64()),
+                    restores: None,
                 },
                 plan,
                 &materialized,
@@ -3219,6 +3288,7 @@ impl CollaborationService {
                     accepted_update: accepted_update.clone(),
                     frontier_before: None,
                     frontier_after: None,
+                    restores: None,
                 },
                 plan,
                 materialized,
@@ -3321,39 +3391,84 @@ fn operation_id_collision(document: &CollaborationDocumentId, operation_id: &str
     }))
 }
 
-/// What an import of `request` reports once `accepted` holds its operation:
-/// `authoring` and `materialized` are `accepted`'s replica and document.
-fn import_result(
-    request: &CollaborationImportRequest,
-    accepted: &Resident,
+/// Refuses the document `authoring` holds as one `request`'s actor creates,
+/// where a field's policy refuses it. `reviewed` says the creation accepts a
+/// proposal.
+fn require_creatable(
     authoring: &CollaborationReplica,
-    materialized: Value,
-    duplicate: bool,
-) -> StoreResult<CollaborationImportResult> {
-    let accepted_update = accepted.envelope.checkpoint_update(&request.document)?;
-    let missing_update_base64 = authoring
-        .missing_update_base64(
-            (request.exchange_mode == CollaborationExchangeMode::Incremental)
-                .then_some(request.base_frontier_base64.as_str()),
-            &request.update_base64,
-        )
+    request: &CollaborationImportRequest,
+    reviewed: bool,
+) -> StoreResult<()> {
+    let decision = authoring
+        .assess_creation(request.actor.kind)
         .map_err(|error| replica_error(&request.document, error))?;
-    let debug = authoring.debug();
-    Ok(CollaborationImportResult {
-        operation_id: request.operation_id.clone(),
-        duplicate,
-        schema_version: accepted.envelope.schema_version,
-        version: accepted.accepted.clone(),
-        accepted_frontier_base64: authoring.accepted_frontier_base64(),
-        missing_update_base64,
-        etag: collaboration_etag(&accepted_update),
-        materialized,
-        generation: accepted.envelope.generation,
-        peer_id: debug.peer_id,
-        oplog_version: debug.oplog_version,
-        state_frontiers: debug.state_frontiers,
-        update_bytes: accepted_update.len(),
-    })
+    if !reviewed && !decision.requires_proposal.is_empty() {
+        return Err(proposals::fields_require_review(decision.requires_proposal));
+    }
+    let conflicts = decision.conflicts;
+    if conflicts.is_empty() {
+        return Ok(());
+    }
+    Err(StoreError::conflict(format!(
+        "The {} created by {} conflicts with the policy of: {}.",
+        request.document.entity,
+        request.actor.id,
+        conflicts.join(", ")
+    ))
+    .with_data(serde_json::json!({
+        "code": "conflict",
+        "conflict_kind": "collaboration_policy",
+        "entity": request.document.entity,
+        "resource_id": request.document.resource_id,
+        "conflict_paths": conflicts,
+        "draft_retained": true,
+    })))
+}
+
+impl CollaborationService {
+    /// What an import of `request` reports once `accepted` holds its
+    /// operation: `authoring` and `materialized` are `accepted`'s replica and
+    /// document.
+    fn import_result(
+        &self,
+        request: &CollaborationImportRequest,
+        accepted: &Resident,
+        authoring: &CollaborationReplica,
+        materialized: Value,
+        duplicate: bool,
+    ) -> StoreResult<CollaborationImportResult> {
+        let change = if duplicate {
+            self.change_of_operation(&request.document, &accepted.envelope, &request.operation_id)?
+        } else {
+            let head = accepted.envelope.history.as_ref();
+            head.and_then(|node| node.event.cursor())
+        };
+        let accepted_update = accepted.envelope.checkpoint_update(&request.document)?;
+        let missing_update_base64 = authoring
+            .missing_update_base64(
+                (request.exchange_mode == CollaborationExchangeMode::Incremental)
+                    .then_some(request.base_frontier_base64.as_str()),
+                &request.update_base64,
+            )
+            .map_err(|error| replica_error(&request.document, error))?;
+        let debug = authoring.debug();
+        Ok(CollaborationImportResult {
+            operation_id: request.operation_id.clone(),
+            duplicate,
+            schema_version: accepted.envelope.schema_version,
+            version: accepted.accepted.clone(),
+            accepted_frontier_base64: authoring.accepted_frontier_base64(),
+            missing_update_base64,
+            etag: collaboration_etag(&accepted_update),
+            materialized,
+            generation: accepted.envelope.generation,
+            change,
+            peer_id: debug.peer_id,
+            oplog_version: debug.oplog_version,
+            state_frontiers: debug.state_frontiers,
+            update_bytes: accepted_update.len(),
+        })
+    }
 }
 
 /// The refusal of a read or edit of `document`, which is not stored.

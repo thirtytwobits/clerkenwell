@@ -7,6 +7,7 @@
 
 mod changes;
 mod policy;
+mod reversal;
 mod substrate;
 mod tree;
 pub use changes::document_changes;
@@ -89,6 +90,18 @@ pub struct CollaborationReplica {
     /// The document the next edit is written against, or `None` when an
     /// imported update has changed the document since it was read.
     baseline: Option<Value>,
+}
+
+/// The reversal of an edit, prepared against the document a replica holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreparedReversal {
+    /// The field paths whose conflict policy refuses the reversal, each as
+    /// an import's refusal names it.
+    pub conflicts: Vec<String>,
+    /// The reversal's operations, as an incremental update from the
+    /// replica's accepted frontier. `None` when a policy refuses the
+    /// reversal, and when the reversal changes nothing.
+    pub update_base64: Option<String>,
 }
 
 impl CollaborationReplica {
@@ -484,6 +497,57 @@ impl CollaborationReplica {
                 .export(ExportMode::updates(&version))
                 .map_err(encode_error)?,
         ))
+    }
+
+    /// Prepare the reversal, by a writer of `kind`, of every change between
+    /// two frontiers of the document's history, in the document as the
+    /// replica holds it: the document changes from how it stood at
+    /// `after_base64` to how it stood at `before_base64`. A member the changes
+    /// left alone keeps the value the replica holds. A member changed since
+    /// `after_base64` is judged by its conflict policy for `kind`: an
+    /// `explicit` member refuses the reversal, a `lastWriterWins` member takes
+    /// the value it held at `before_base64`, and a `merge` member merges the
+    /// reversal with the changes made since.
+    ///
+    /// The reversal's operations are written at the replica's accepted
+    /// frontier under `peer`, which no other replica writes under.
+    /// Preparation is read-only.
+    pub fn prepare_reversal(
+        &self,
+        before_base64: &str,
+        after_base64: &str,
+        kind: ActorKind,
+        peer: u64,
+    ) -> Result<PreparedReversal, CollaborationReplicaError> {
+        let at = |frontier: &str| {
+            substrate::materialize_document(
+                self.plan,
+                &self.fork_at_frontier(frontier, None)?,
+                REPLICA_REVISION,
+            )
+        };
+        let (earlier, later) = (at(before_base64)?, at(after_base64)?);
+        let present = substrate::materialize_document(self.plan, &self.doc, REPLICA_REVISION)?;
+        let judged = policy::judged_field_paths(self.plan, Some(&later), &earlier, &present, kind);
+        if !judged.conflicts.is_empty() {
+            return Ok(PreparedReversal {
+                conflicts: judged.conflicts,
+                update_base64: None,
+            });
+        }
+        let reversed = reversal::merged(self.plan, &later, &earlier, &present)?;
+        let accepted = self.accepted_frontier_base64();
+        let mut branch = self.branch(&accepted, peer)?;
+        branch.replace_document(&reversed)?;
+        let update_base64 = if branch.accepted_frontier_base64() == accepted {
+            None
+        } else {
+            Some(branch.export_incremental_update_base64(&accepted)?)
+        };
+        Ok(PreparedReversal {
+            conflicts: Vec::new(),
+            update_base64,
+        })
     }
 
     /// Prepare an insertion before captured text without replacing any captured

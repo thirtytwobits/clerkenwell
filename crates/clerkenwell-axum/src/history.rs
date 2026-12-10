@@ -4,6 +4,7 @@ use clerkenwell_session::history::{
     self, WatchAccepted, WatchRequest, WatchSubscription, WatchUpdate,
 };
 use clerkenwell_session::proposals::{self as p, ProposalAccess, ProposalUpdate};
+use clerkenwell_session::reversals as r;
 use clerkenwell_store::{CollaborationDocumentId, DocumentPresence, StoreError};
 use futures_util::future::{AbortHandle, Abortable};
 use futures_util::stream::{self, BoxStream, SelectAll};
@@ -28,6 +29,7 @@ impl Watches {
                 | p::ACCEPT
                 | p::REJECT
                 | p::WITHDRAW
+                | r::REVERT
         )
     }
 
@@ -54,6 +56,7 @@ impl Watches {
                     Ok(serde_json::json!(s))
                 }),
             p::WATCH => self.proposal_watch(host.as_ref(), principal, params).await,
+            r::REVERT => revert_request(host.clone(), principal.clone(), params).await,
             method => proposal_request(host.clone(), principal.clone(), method, params).await,
         };
         Some(result)
@@ -222,6 +225,43 @@ fn routed<A: ProjectionHost>(
 
 fn store_error(e: StoreError) -> ErrorObject {
     RpcFailure::refused(e.into()).error_object()
+}
+
+/// Reverses the changes the request names as `actor`, each in the store
+/// the host routes it to.
+async fn revert_request<A: ProjectionHost + Send + 'static>(
+    host: Arc<A>,
+    actor: Principal,
+    params: Value,
+) -> Result<Value, ErrorObject> {
+    tokio::task::spawn_blocking(move || {
+        let request: r::RevertRequest = serde_json::from_value(params).map_err(invalid)?;
+        let reversals = r::revert(
+            &request,
+            &actor,
+            |target| {
+                host.reversal_store(&actor, target).ok_or_else(|| {
+                    ProjectionRefusal::new(
+                        ProjectionErrorCode::NotFound,
+                        "The document is unavailable.",
+                        None,
+                    )
+                })
+            },
+            |target, candidate| host.validate_reversal(target, candidate),
+            |refusal: ProjectionRefusal| {
+                (
+                    refusal.code.as_str().to_owned(),
+                    refusal.message,
+                    refusal.details,
+                )
+            },
+        )
+        .map_err(|refusal| RpcFailure::refused(refusal).error_object())?;
+        Ok(serde_json::json!(reversals))
+    })
+    .await
+    .map_err(|e| ErrorObject::framing(-32603, e.to_string()))?
 }
 
 async fn proposal_request<A: ProjectionHost + Send + 'static>(

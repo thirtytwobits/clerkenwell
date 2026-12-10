@@ -68,6 +68,26 @@ impl CollaborationOperation {
     }
 }
 
+/// The checkpoint of `document` kept as `update_base64`, which holds `bytes`
+/// bytes whose SHA-256 is `sha256`.
+pub(crate) fn checked_checkpoint(
+    document: &CollaborationDocumentId,
+    update_base64: &str,
+    sha256: &str,
+    bytes: usize,
+) -> StoreResult<Vec<u8>> {
+    let update = BASE64.decode(update_base64.as_bytes()).map_err(|error| {
+        corrupt_state(document, format!("checkpoint is not valid base64: {error}"))
+    })?;
+    if update.len() != bytes || sha256_hex(&update) != sha256 {
+        return Err(corrupt_state(
+            document,
+            "checkpoint failed checksum validation",
+        ));
+    }
+    Ok(update)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DurableCollaborationEnvelope {
@@ -98,18 +118,12 @@ pub struct DurableCollaborationEnvelope {
 
 impl DurableCollaborationEnvelope {
     pub fn checkpoint_update(&self, document: &CollaborationDocumentId) -> StoreResult<Vec<u8>> {
-        let update = BASE64
-            .decode(self.checkpoint_update_base64.as_bytes())
-            .map_err(|error| {
-                corrupt_state(document, format!("checkpoint is not valid base64: {error}"))
-            })?;
-        if update.len() != self.checkpoint_bytes || sha256_hex(&update) != self.checkpoint_sha256 {
-            return Err(corrupt_state(
-                document,
-                "checkpoint failed checksum validation",
-            ));
-        }
-        Ok(update)
+        checked_checkpoint(
+            document,
+            &self.checkpoint_update_base64,
+            &self.checkpoint_sha256,
+            self.checkpoint_bytes,
+        )
     }
 
     /// The etag of the accepted state this envelope holds, as imports and

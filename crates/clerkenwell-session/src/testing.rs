@@ -100,6 +100,12 @@ pub fn wire_protocol() -> Value {
         schema::<p::ProposalTarget>(&mut generator),
         schema::<p::ProposalSnapshot>(&mut generator),
     );
+    use crate::reversals as r;
+    method(
+        r::REVERT,
+        schema::<r::RevertRequest>(&mut generator),
+        schema::<r::Reversals>(&mut generator),
+    );
     let mut notifications = Map::new();
     notifications.insert(
         p::UPDATE.into(),
