@@ -7,6 +7,7 @@
 - `GeneratedCollaborationStorageKind` holds `Tree` and `TreeParent`, and `@clerkenwell/client`'s
   `CollaborationStorageKind` holds `"tree"` and `"treeParent"`. Code that matches every storage
   kind handles the two.
+- `TextBinding` holds `group`. Code that implements the interface provides it.
 
 ### Added
 
@@ -27,6 +28,16 @@
   `clerkenwell-tauri:default`.
 - `@clerkenwell/tauri`, whose `tauriFrameTransport` is a `FrameTransport` over the plugin's
   commands. It takes the application's `@tauri-apps/api/core` module.
+- `@clerkenwell/prosemirror`, whose `textFields` plugin shows text fields in a ProseMirror
+  document. The application names the nodes that show a field, and each line of a field's text
+  is a textblock in its node. The plugin sends the editor's edits to each field's `TextBinding`,
+  makes the changes a binding reports and leaves the selection on its text, and holds the
+  bindings' imports while the editor composes. One document shows any number of fields: an edit
+  that reaches into several changes each and is one undo step. `undo` and `redo` revert the
+  editor's steps through the bindings, and `arrangeFields` marks a transaction that adds, removes
+  or moves field nodes. ProseMirror is a peer dependency.
+- `TextBinding.group` names the undo group the binding's next edit joins by naming it, and is
+  `null` once the group has ended.
 
 ## 0.27.0
 

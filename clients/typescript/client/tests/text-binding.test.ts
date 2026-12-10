@@ -117,6 +117,53 @@ test("undo is local, field scoped and ignores another field's history", () => {
   assert.equal(second.read(), "other " + secondText);
 });
 
+// A consumer that orders undo steps across several fields has to know
+// whether its next edit joins the group of its last one. Each case below
+// names a group, lets something else happen, and reads the group back.
+test("a binding names the group its next edit joins until the group ends", () => {
+  const ends: Record<string, (a: NoteReplica, b: NoteReplica, field: TextBinding) => void> = {
+    "a remote change to the text": (a, b) => {
+      insert(b.bindText("body"), 0, "remote ");
+      a.importUpdateBase64(b.exportUpdateBase64());
+    },
+    "an edit of another field of the replica": (a) => insert(a.bindText("summary"), 0, "other "),
+    "a document written to the replica": (a) => a.replaceDocument({ ...a.currentDocument(), title: "Renamed" }),
+    "an undo": (_a, _b, field) => { field.undo({ anchor: 0, head: 0 }); },
+    "a composition": (_a, _b, field) => field.beginComposition()()
+  };
+  for (const [name, end] of Object.entries(ends)) {
+    const { a, b } = replicas();
+    const field = a.bindText("body");
+    assert.equal(field.group, null, name);
+    insert(field, 0, "x", "first");
+    assert.equal(field.group, "first", name);
+    insert(field, 1, "y", "first");
+    assert.equal(field.group, "first", name);
+
+    end(a, b, field);
+
+    assert.equal(field.group, null, name);
+    insert(field, 0, "z", "second");
+    assert.equal(field.group, "second", name);
+  }
+});
+
+// A remote change that leaves the text alone leaves its group open: the two
+// edits around the import are one undo step.
+test("a remote change to another field leaves a text's group open", () => {
+  const { a, b } = replicas();
+  const field = a.bindText("body");
+  insert(field, 0, "x", "typing");
+  insert(b.bindText("summary"), 0, "remote ");
+
+  a.importUpdateBase64(b.exportUpdateBase64());
+
+  assert.equal(field.group, "typing");
+  insert(field, 1, "y", "typing");
+  field.undo({ anchor: 2, head: 2 });
+  assert.equal(field.read(), initialText);
+});
+
 test("undo and redo report a history origin and restore the selection", () => {
   const { a } = replicas();
   const field = a.bindText("body");

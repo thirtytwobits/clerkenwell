@@ -6,9 +6,10 @@
  * into an empty project, imports every entry point under plain Node, and
  * typechecks two consumers under NodeNext resolution, checking every
  * declaration file they load: a Node command-line tool using the client, and a
- * web application using every entry point. It also starts a replica in
- * Chromium under Vite's dev server and production build. The tarballs stay in the
- * directory the first argument names; otherwise they are removed.
+ * web application using every entry point. It also starts a replica, and
+ * types in an editor of text fields, in Chromium under Vite's dev server and
+ * production build. The tarballs stay in the directory the first argument
+ * names; otherwise they are removed.
  */
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -21,12 +22,18 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const bin = (name) => path.join(root, "node_modules", ".bin", name);
 const manifest = (directory) => JSON.parse(readFileSync(path.join(root, directory, "package.json"), "utf8"));
 
-const PACKAGES = ["clients/typescript/client", "clients/typescript/react", "clients/typescript/tauri"];
+const PACKAGES = [
+  "clients/typescript/client",
+  "clients/typescript/react",
+  "clients/typescript/tauri",
+  "clients/typescript/prosemirror"
+];
 const ENTRY_POINTS = [
   "@clerkenwell/client",
   "@clerkenwell/client/replica",
   "@clerkenwell/react",
-  "@clerkenwell/tauri"
+  "@clerkenwell/tauri",
+  "@clerkenwell/prosemirror"
 ];
 
 function run(command, args, cwd) {
@@ -54,9 +61,11 @@ try {
   }
 
   // The consumer installs what the packages declare, plus the versions this
-  // workspace develops against for React and the Node and React types.
+  // workspace develops against for React, ProseMirror and the Node and React
+  // types.
   const workspace = manifest(".").devDependencies;
   const react = manifest("clients/typescript/react").devDependencies;
+  const prosemirror = manifest("clients/typescript/prosemirror").devDependencies;
   const consumer = path.join(work, "consumer");
   mkdirSync(consumer);
   writeFileSync(
@@ -74,7 +83,8 @@ try {
       `react@${react.react}`,
       `react-dom@${react["react-dom"]}`,
       `@types/react@${react["@types/react"]}`,
-      `@types/node@${workspace["@types/node"]}`
+      `@types/node@${workspace["@types/node"]}`,
+      ...Object.entries(prosemirror).map(([name, version]) => `${name}@${version}`)
     ],
     consumer
   );
@@ -121,7 +131,9 @@ try {
     run(bin("tsc"), ["-p", `tsconfig.${name}.json`], consumer);
   }
   await checkViteConsumer(consumer);
-  console.log("The packages install and typecheck, and the replica runs under Vite development and production.");
+  console.log(
+    "The packages install and typecheck, and the replica and the editor run under Vite development and production."
+  );
 } finally {
   rmSync(work, { recursive: true, force: true });
 }

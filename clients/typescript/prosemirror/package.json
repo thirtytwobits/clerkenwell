@@ -1,0 +1,44 @@
+{
+  "name": "@clerkenwell/prosemirror",
+  "version": "0.27.0",
+  "description": "ProseMirror binding for @clerkenwell/client: a plugin that shows text fields in an editor's document and sends the editor's edits to their text bindings.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "exports": {
+    ".": {
+      "@clerkenwell/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "src"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "prepack": "npm run build",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "node --conditions=@clerkenwell/source --import tsx --test \"tests/**/*.test.ts\""
+  },
+  "dependencies": {
+    "@clerkenwell/client": "0.27.0"
+  },
+  "peerDependencies": {
+    "prosemirror-model": "^1.25.13",
+    "prosemirror-state": "^1.4.4",
+    "prosemirror-transform": "^1.12.8",
+    "prosemirror-view": "^1.44.3"
+  },
+  "devDependencies": {
+    "prosemirror-commands": "^1.7.2",
+    "prosemirror-keymap": "^1.2.3",
+    "prosemirror-model": "^1.25.13",
+    "prosemirror-state": "^1.4.4",
+    "prosemirror-transform": "^1.12.8",
+    "prosemirror-view": "^1.44.3"
+  }
+}

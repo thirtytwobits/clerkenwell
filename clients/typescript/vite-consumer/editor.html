@@ -1,0 +1,119 @@
+<!doctype html>
+<title>Editor consumer</title>
+<style>
+  .ProseMirror {
+    white-space: pre-wrap;
+  }
+</style>
+<div id="page"></div>
+<script type="module">
+  import { CollaborationReplica } from "@clerkenwell/client/replica";
+  import { redo, textFields, undo } from "@clerkenwell/prosemirror";
+  import { baseKeymap } from "prosemirror-commands";
+  import { keymap } from "prosemirror-keymap";
+  import { Schema } from "prosemirror-model";
+  import { EditorState, TextSelection } from "prosemirror-state";
+  import { EditorView } from "prosemirror-view";
+  import { COLLABORATION_PLANS } from "./plans.ts";
+
+  // One editor shows the bodies of two notes. Each note has the replica the
+  // editor edits and another writer's replica.
+  const schema = new Schema({
+    nodes: {
+      doc: { content: "field*" },
+      field: {
+        content: "paragraph+",
+        attrs: { key: {} },
+        toDOM: (node) => ["section", { "data-field": node.attrs.key }, 0]
+      },
+      paragraph: { content: "text*", toDOM: () => ["p", 0] },
+      text: {}
+    }
+  });
+  const bodies = { one: "Hello world", two: "Second note" };
+  const notes = Object.fromEntries(Object.entries(bodies).map(([key, body]) => {
+    const seed = CollaborationReplica.from(
+      "Note",
+      COLLABORATION_PLANS.Note,
+      { kind: "document", document: { note_id: key, title: "Note", body, status: "draft", etag: "" } },
+      { nonce: "block", base: "8", index_bits: 6 }
+    );
+    const local = seed.fork();
+    const remote = seed.fork();
+    return [key, { local, remote, field: local.bindText("body"), theirs: remote.bindText("body") }];
+  }));
+  const view = new EditorView(document.querySelector("#page"), {
+    // The plugin's first transaction arrives while the view is constructed.
+    dispatchTransaction(tr) {
+      this.updateState(this.state.apply(tr));
+    },
+    state: EditorState.create({
+      doc: schema.node("doc", null, Object.keys(bodies).map(
+        (key) => schema.node("field", { key }, [schema.node("paragraph")])
+      )),
+      plugins: [
+        textFields({
+          field: (node) => (node.type === schema.nodes.field ? node.attrs.key : null),
+          binding: (key) => notes[key].field
+        }),
+        keymap({ "Mod-z": undo, "Shift-Mod-z": redo }),
+        keymap(baseKeymap)
+      ]
+    })
+  });
+
+  function fieldNode(key) {
+    let found = null;
+    view.state.doc.forEach((node, at) => {
+      if (node.attrs.key === key) found = { node, at };
+    });
+    return found;
+  }
+
+  function position(key, offset) {
+    const { node, at } = fieldNode(key);
+    let remaining = offset;
+    let start = at + 1;
+    for (let index = 0; index < node.childCount; index++) {
+      const line = node.child(index);
+      if (remaining <= line.content.size) return start + 1 + remaining;
+      remaining -= line.content.size + 1;
+      start += line.nodeSize;
+    }
+    throw new Error(`${key} shows no offset ${offset}.`);
+  }
+
+  window.editor = {
+    /** What the editor shows of a note's body, and what the body's field holds. */
+    read(key) {
+      const lines = [];
+      fieldNode(key).node.forEach((line) => lines.push(line.textContent));
+      return { shown: lines.join("\n"), held: notes[key].field.read() };
+    },
+    /** Puts the caret at an offset of one body, or selects from there to an offset of another. */
+    select(key, anchor, headKey = key, head = anchor) {
+      view.dispatch(view.state.tr.setSelection(
+        TextSelection.create(view.state.doc, position(key, anchor), position(headKey, head))
+      ));
+      view.focus();
+    },
+    /** The other writer inserts text, and the editor's replica takes it. */
+    arrive(key, at, text) {
+      const { local, remote, theirs } = notes[key];
+      theirs.edit({
+        baseRevision: theirs.revision,
+        changes: [{ from: at, to: at, insert: text }],
+        selectionBefore: { anchor: at, head: at },
+        selectionAfter: { anchor: at + text.length, head: at + text.length },
+        group: "theirs"
+      });
+      local.importUpdateBase64(remote.exportUpdateBase64());
+    },
+    /** A paste of plain text at the selection. */
+    paste(text) {
+      const clipboardData = new DataTransfer();
+      clipboardData.setData("text/plain", text);
+      view.dom.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+    }
+  };
+</script>

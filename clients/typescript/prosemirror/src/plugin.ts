@@ -1,0 +1,708 @@
+/**
+ * Copyright (c) 2026 Scott A Dixon
+ *
+ * Text fields in a ProseMirror document. The application names the nodes that
+ * show a text field. The plugin sends each edit of such a node to the field's
+ * `TextBinding`, makes each change a binding reports in the node, and keeps
+ * the order of the editor's undo steps across its fields.
+ */
+import {
+  PLATFORM_TIMERS,
+  type TextBinding,
+  type TextBindingChange,
+  type TextEdit,
+  type TextSelection as FieldSelection,
+  type Timers
+} from "@clerkenwell/client";
+import type { Node } from "prosemirror-model";
+import {
+  type Command,
+  type EditorState,
+  Plugin,
+  PluginKey,
+  type Selection,
+  TextSelection,
+  type Transaction
+} from "prosemirror-state";
+import { Mapping, ReplaceStep, Transform } from "prosemirror-transform";
+import type { EditorView } from "prosemirror-view";
+
+import { change, difference, offsetAt, positionAt, requireLines, shownText } from "./field.js";
+
+export interface TextFieldsOptions {
+  /**
+   * The key of the text field `node` shows, or `null` for a node that shows
+   * none. A node that shows a text field holds one textblock for each line of
+   * the field's text, and holds no node that shows another field.
+   */
+  readonly field: (node: Node) => string | null;
+  /**
+   * The binding of the text field `key` names. The plugin asks once for each
+   * field the document comes to show.
+   */
+  readonly binding: (key: string) => TextBinding;
+  /** The timers the plugin waits for a composition's text by; the platform's when absent. */
+  readonly timers?: Timers;
+}
+
+/** A node that shows a text field, and the position of the node in its document. */
+interface Shown {
+  readonly key: string;
+  readonly at: number;
+  readonly node: Node;
+}
+
+interface FieldEdit {
+  readonly key: string;
+  readonly change: TextEdit;
+  /** Whether the change adds or removes a line. */
+  readonly lines: boolean;
+  readonly before: FieldSelection;
+  readonly after: FieldSelection;
+}
+
+/** The edits one change to the document makes to its fields. */
+interface Entry {
+  readonly edits: readonly FieldEdit[];
+  /** The fields that held the ends of the selection before the change. */
+  readonly anchor: string | null;
+  readonly head: string | null;
+  /** The user-interface event ProseMirror names for the change. */
+  readonly event: string | undefined;
+}
+
+/**
+ * A change that left the document without the field nodes it held, from the
+ * document before the change to the document as it stands.
+ */
+interface Broken {
+  readonly base: Node;
+  readonly fields: readonly Shown[];
+  /** The part of `base` the change replaced. */
+  readonly from: number;
+  readonly to: number;
+  /** From positions in `base` to positions in the document as it stands. */
+  readonly mapping: Mapping;
+  readonly selection: Selection;
+  readonly event: string | undefined;
+}
+
+interface Handle {
+  owner: Owner | null;
+  /** The entries the owner has sent to their bindings. */
+  readonly sent: WeakSet<Entry>;
+}
+
+interface Value {
+  readonly handle: Handle;
+  readonly fields: readonly Shown[];
+  /** Replaced whenever the application arranges the document's fields. */
+  readonly arrangement: object;
+  readonly entries: readonly Entry[];
+  readonly broken: Broken | null;
+}
+
+/** What a transaction of the plugin's own, or one the application marks, does. */
+type Meta = "arrange" | "show" | "repair";
+
+const KEY = new PluginKey<Value>("clerkenwell-text-fields");
+
+/** Names the undo groups of one plugin apart from every other writer's. */
+const GROUP = "clerkenwell-prosemirror:";
+
+function shownFields(doc: Node, keyOf: TextFieldsOptions["field"]): Shown[] {
+  const fields: Shown[] = [];
+  doc.descendants((node, at) => {
+    if (!node.isBlock) return false;
+    const key = keyOf(node);
+    if (key === null) return true;
+    requireLines(node.type);
+    fields.push({ key, at, node });
+    return false;
+  });
+  return fields;
+}
+
+function distinct(fields: Shown[]): Shown[] {
+  const keys = new Set<string>();
+  for (const { key } of fields) {
+    if (keys.has(key)) throw new Error(`The document shows the text field ${key} twice.`);
+    keys.add(key);
+  }
+  return fields;
+}
+
+function sameKeys(left: readonly Shown[], right: readonly Shown[]): boolean {
+  return left.length === right.length && left.every((field, index) => field.key === right[index]!.key);
+}
+
+/** The key of the field whose node holds `position`. */
+function holder(fields: readonly Shown[], position: number): string | null {
+  const field = fields.find(({ at, node }) => at < position && position < at + node.nodeSize);
+  return field?.key ?? null;
+}
+
+/** A selection of the document as a selection of the text of `field`. */
+function within(field: Shown, selection: { anchor: number; head: number }): FieldSelection {
+  return {
+    anchor: offsetAt(field.node, selection.anchor - field.at - 1, -1),
+    head: offsetAt(field.node, selection.head - field.at - 1, -1)
+  };
+}
+
+/**
+ * The edit of one field that takes the node `was` to the node `is`, where the
+ * change to the document lies between `from` and `to` in the document of `was`.
+ */
+function fieldEdit(
+  was: Shown,
+  is: Shown,
+  from: number,
+  to: number,
+  before: { anchor: number; head: number },
+  after: { anchor: number; head: number }
+): FieldEdit | null {
+  if (was.node === is.node) return null;
+  const text = shownText(was.node);
+  const next = shownText(is.node);
+  const edit = difference(
+    text,
+    next,
+    offsetAt(was.node, from - was.at - 1, -1),
+    text.length - offsetAt(was.node, to - was.at - 1, 1)
+  );
+  if (edit === null) return null;
+  return {
+    key: was.key,
+    change: edit,
+    lines: edit.insert.includes("\n") || text.slice(edit.from, edit.to).includes("\n"),
+    before: within(was, before),
+    after: within(is, after)
+  };
+}
+
+/**
+ * The edits of a transaction, step by step, so text between two steps stays
+ * as it is. `null` where a step leaves the document without the fields of
+ * `base`.
+ */
+function stepwise(
+  tr: Transaction,
+  base: readonly Shown[],
+  shown: (doc: Node) => Shown[],
+  before: Selection,
+  after: Selection
+): FieldEdit[] | null {
+  const edits: FieldEdit[] = [];
+  let fields = base;
+  let selection = { anchor: before.anchor, head: before.head };
+  for (let index = 0; index < tr.steps.length; index++) {
+    const last = index + 1 === tr.steps.length;
+    const map = tr.mapping.maps[index]!;
+    const next = shown(last ? tr.doc : tr.docs[index + 1]!);
+    if (!sameKeys(next, base)) return null;
+    const moved = last
+      ? { anchor: after.anchor, head: after.head }
+      : { anchor: map.map(selection.anchor), head: map.map(selection.head) };
+    let from = Infinity;
+    let to = -Infinity;
+    map.forEach((start, end) => {
+      from = Math.min(from, start);
+      to = Math.max(to, end);
+    });
+    if (from <= to) {
+      fields.forEach((was, place) => {
+        const edit = fieldEdit(was, next[place]!, from, to, selection, moved);
+        if (edit) edits.push(edit);
+      });
+    }
+    fields = next;
+    selection = moved;
+  }
+  return edits;
+}
+
+/** The edits that take the fields of a broken document's base to `fields`. */
+function whole(broken: Broken, fields: readonly Shown[], after: Selection): FieldEdit[] {
+  const edits: FieldEdit[] = [];
+  if (broken.from > broken.to) return edits;
+  broken.fields.forEach((was, place) => {
+    const edit = fieldEdit(was, fields[place]!, broken.from, broken.to, broken.selection, after);
+    if (edit) edits.push(edit);
+  });
+  return edits;
+}
+
+function applied(
+  tr: Transaction,
+  value: Value,
+  before: EditorState,
+  after: EditorState,
+  shown: (doc: Node) => Shown[]
+): Value {
+  const unsent = value.entries.filter((entry) => !value.handle.sent.has(entry));
+  const entries = unsent.length === value.entries.length ? value.entries : unsent;
+  if (!tr.docChanged) return entries === value.entries ? value : { ...value, entries };
+  const fields = shown(tr.doc);
+  const meta = tr.getMeta(KEY) as Meta | undefined;
+  if (meta === "arrange") {
+    return { ...value, fields: distinct(fields), arrangement: {}, entries, broken: null };
+  }
+  if (meta === "show") return { ...value, fields, entries, broken: null };
+
+  const start: Broken = value.broken ?? {
+    base: tr.before,
+    fields: value.fields,
+    from: Infinity,
+    to: -Infinity,
+    mapping: new Mapping(),
+    selection: before.selection,
+    event: tr.getMeta("uiEvent") as string | undefined
+  };
+  const mapping = new Mapping([...start.mapping.maps]);
+  let { from, to } = start;
+  for (const map of tr.mapping.maps) {
+    const back = mapping.invert();
+    map.forEach((oldStart, oldEnd) => {
+      from = Math.min(from, back.map(oldStart, -1));
+      to = Math.max(to, back.map(oldEnd, 1));
+    });
+    mapping.appendMap(map);
+  }
+  const broken: Broken = { ...start, from, to, mapping };
+  if (!sameKeys(fields, start.fields)) {
+    if (meta === "repair") throw new Error("The document's field nodes could not be returned to their places.");
+    return { ...value, fields, entries, broken };
+  }
+  const edits = (value.broken === null ? stepwise(tr, start.fields, shown, before.selection, after.selection) : null)
+    ?? whole(broken, fields, after.selection);
+  if (edits.length === 0) return { ...value, fields, entries, broken: null };
+  const entry: Entry = {
+    edits,
+    anchor: holder(start.fields, start.selection.anchor),
+    head: holder(start.fields, start.selection.head),
+    event: start.event
+  };
+  return { ...value, fields, entries: [...entries, entry], broken: null };
+}
+
+/**
+ * The transaction that returns a broken document's field nodes to their
+ * places. Each field keeps the text it held outside the part the change
+ * replaced, and the first field the change reached takes the text the change
+ * put in that part. Everything else the part held returns. The caret follows
+ * the text the first field took; a change that leaves every field's text as
+ * it was leaves the selection as it was.
+ */
+function repaired(state: EditorState, broken: Broken): Transaction {
+  const { base, fields, from, to, mapping } = broken;
+  const inserted = state.doc.textBetween(mapping.map(from, -1), mapping.map(to, 1), "\n", () => "");
+  const touched = fields.filter((field) => field.at < to && field.at + field.node.nodeSize > from);
+  const target = new Transform(base);
+  let caret: number | null = null;
+  for (let index = touched.length - 1; index >= 0; index--) {
+    const field = touched[index]!;
+    const text = shownText(field.node);
+    const head = index === 0 ? offsetAt(field.node, from - field.at - 1, -1) : 0;
+    const tail = index === touched.length - 1 ? text.length - offsetAt(field.node, to - field.at - 1, 1) : 0;
+    const next = text.slice(0, head) + (index === 0 ? inserted : "") + text.slice(text.length - tail);
+    const edit = difference(text, next, head, tail);
+    if (edit) change(target, field.at, [edit]);
+    if (index === 0 && target.docChanged) {
+      caret = field.at + 1 + positionAt(target.doc.nodeAt(field.at)!, head + inserted.length);
+    }
+  }
+  const tr = state.tr.setMeta(KEY, "repair" satisfies Meta);
+  const start = state.doc.content.findDiffStart(target.doc.content);
+  if (start !== null) {
+    let { a, b } = state.doc.content.findDiffEnd(target.doc.content)!;
+    const overlap = start - Math.min(a, b);
+    if (overlap > 0) {
+      a += overlap;
+      b += overlap;
+    }
+    tr.step(new ReplaceStep(start, a, target.doc.slice(start, b)));
+  }
+  tr.setSelection(
+    caret === null ? broken.selection.map(tr.doc, new Mapping()) : TextSelection.near(tr.doc.resolve(caret))
+  );
+  return tr;
+}
+
+/**
+ * Leaves a text selection on the text it was on: text a change puts at a
+ * caret follows the caret, and text a change puts at either end of a selected
+ * range stays outside the range.
+ */
+function keepSelection(tr: Transaction, selection: Selection): void {
+  if (!(selection instanceof TextSelection)) return;
+  const { from, to } = selection;
+  const start = tr.mapping.map(from, from === to ? -1 : 1);
+  const end = Math.max(start, tr.mapping.map(to, -1));
+  const forward = selection.anchor <= selection.head;
+  tr.setSelection(
+    TextSelection.between(tr.doc.resolve(forward ? start : end), tr.doc.resolve(forward ? end : start))
+  );
+}
+
+/** One undo step: an undo group of each binding it names. */
+interface Step {
+  readonly group: string;
+  readonly keys: readonly string[];
+  readonly anchor: string | null;
+  readonly head: string | null;
+}
+
+/** The typing that the next edit may join. */
+interface Run {
+  readonly step: Step;
+  readonly key: string;
+  readonly kind: "insert" | "delete" | "composition";
+  /** Where the next edit of the run begins. */
+  readonly caret: number;
+}
+
+interface Attached {
+  readonly binding: TextBinding;
+  readonly stop: () => void;
+  /** Ends the composition the binding is held in. */
+  release: (() => void) | null;
+}
+
+/** The plugin's side of one editor view: its bindings and its undo steps. */
+class Owner {
+  private readonly attached = new Map<string, Attached>();
+  private readonly done: Step[] = [];
+  private readonly undone: Step[] = [];
+  private run: Run | null = null;
+  private arrangement: object | null = null;
+  private groups = 0;
+  /** The field whose binding is taking an edit of the editor's. */
+  private sending: string | null = null;
+  /** The transaction that takes what bindings report while it is set. */
+  private collecting: Transaction | null = null;
+  private composing = false;
+  private readonly timers: Timers;
+  /** The scheduled end of the hold a composition puts on the bindings. */
+  private release: unknown;
+
+  constructor(
+    private readonly view: EditorView,
+    private readonly options: TextFieldsOptions,
+    private readonly handle: Handle
+  ) {
+    this.timers = options.timers ?? PLATFORM_TIMERS;
+    this.arrange(this.value());
+  }
+
+  update(): void {
+    const value = this.value();
+    for (const entry of value.entries) {
+      if (this.handle.sent.has(entry)) continue;
+      this.handle.sent.add(entry);
+      this.send(entry);
+    }
+    if (value.arrangement !== this.arrangement) this.arrange(value);
+  }
+
+  destroy(): void {
+    this.timers.cancel(this.release);
+    for (const key of [...this.attached.keys()]) this.detach(key);
+    this.handle.owner = null;
+  }
+
+  /** Whether the editor has a step to undo, or to redo. */
+  reverts(redo: boolean): boolean {
+    return (redo ? this.undone : this.done).length > 0;
+  }
+
+  /** Undoes, or redoes, the newest step that still has something to revert. */
+  revert(dispatch: (tr: Transaction) => void, redo: boolean): boolean {
+    const from = redo ? this.undone : this.done;
+    this.run = null;
+    for (let step = from.pop(); step !== undefined; step = from.pop()) {
+      const tr = this.view.state.tr;
+      const selections = new Map<string, FieldSelection>();
+      this.collecting = tr;
+      try {
+        for (const key of redo ? step.keys : [...step.keys].reverse()) {
+          const attached = this.attached.get(key);
+          const field = this.shown(tr, key);
+          if (!attached || !field) continue;
+          const selection = within(field, tr.selection);
+          const restored = redo ? attached.binding.redo(selection) : attached.binding.undo(selection);
+          if (restored) selections.set(key, restored);
+        }
+      } finally {
+        this.collecting = null;
+      }
+      if (selections.size === 0) continue;
+      (redo ? this.done : this.undone).push(step);
+      const first = selections.keys().next().value!;
+      const anchor = step.anchor !== null && selections.has(step.anchor) ? step.anchor : first;
+      const head = step.head !== null && selections.has(step.head) ? step.head : first;
+      tr.setSelection(TextSelection.between(
+        tr.doc.resolve(this.position(tr, anchor, selections.get(anchor)!.anchor)),
+        tr.doc.resolve(this.position(tr, head, selections.get(head)!.head))
+      ));
+      dispatch(tr.setMeta(KEY, "show" satisfies Meta).setMeta("addToHistory", false).scrollIntoView());
+      return true;
+    }
+    return false;
+  }
+
+  /** Holds every binding's imports until the composition ends. */
+  compositionStarted(): void {
+    this.timers.cancel(this.release);
+    if (this.composing) return;
+    this.composing = true;
+    this.run = null;
+    for (const attached of this.attached.values()) attached.release = attached.binding.beginComposition();
+  }
+
+  /**
+   * Lets the bindings import once the view has read the composed text, which
+   * it does after the event that ends the composition.
+   */
+  compositionEnded(): void {
+    this.timers.cancel(this.release);
+    this.release = this.timers.schedule(() => {
+      this.composing = false;
+      this.run = null;
+      for (const attached of this.attached.values()) {
+        attached.release?.();
+        attached.release = null;
+      }
+    }, 0);
+  }
+
+  private value(): Value {
+    return KEY.getState(this.view.state)!;
+  }
+
+  /** The node that shows `key` in the document of `tr`, which changes field nodes' content alone. */
+  private shown(tr: Transaction, key: string): Shown | null {
+    const field = this.value().fields.find((candidate) => candidate.key === key);
+    if (!field) return null;
+    const at = tr.mapping.map(field.at);
+    return { key, at, node: tr.doc.nodeAt(at)! };
+  }
+
+  private position(tr: Transaction, key: string, offset: number): number {
+    const field = this.shown(tr, key)!;
+    return field.at + 1 + positionAt(field.node, offset);
+  }
+
+  /** Attaches the fields the document shows, and brings each field node to its field's text. */
+  private arrange(value: Value): void {
+    this.arrangement = value.arrangement;
+    const keys = new Set(value.fields.map((field) => field.key));
+    for (const key of [...this.attached.keys()]) {
+      if (!keys.has(key)) this.detach(key);
+    }
+    for (const { key } of value.fields) {
+      if (!this.attached.has(key)) this.attach(key);
+    }
+    const tr = this.view.state.tr;
+    for (let index = value.fields.length - 1; index >= 0; index--) {
+      const field = value.fields[index]!;
+      const shown = shownText(field.node);
+      const edit = difference(shown, this.attached.get(field.key)!.binding.read(), shown.length, shown.length);
+      if (edit) change(tr, field.at, [edit]);
+    }
+    this.show(tr);
+  }
+
+  private attach(key: string): void {
+    const binding = this.options.binding(key);
+    const stop = binding.subscribe((reported) => this.changed(key, reported));
+    this.attached.set(key, { binding, stop, release: this.composing ? binding.beginComposition() : null });
+  }
+
+  private detach(key: string): void {
+    const attached = this.attached.get(key)!;
+    attached.stop();
+    attached.release?.();
+    this.attached.delete(key);
+    if (this.run?.key === key) this.run = null;
+  }
+
+  /** Makes a change a binding reports in the binding's field node. */
+  private changed(key: string, reported: TextBindingChange): void {
+    if (this.sending === key && reported.origin === "local") return;
+    if (reported.changes.length === 0) return;
+    if (this.run?.key === key) this.run = null;
+    const tr = this.collecting ?? this.view.state.tr;
+    const field = this.shown(tr, key);
+    if (!field) return;
+    change(tr, field.at, reported.changes);
+    if (tr !== this.collecting) this.show(tr);
+  }
+
+  private show(tr: Transaction): void {
+    if (!tr.docChanged) return;
+    keepSelection(tr, this.view.state.selection);
+    this.view.dispatch(tr.setMeta(KEY, "show" satisfies Meta).setMeta("addToHistory", false));
+  }
+
+  /**
+   * Sends an entry's edits to their bindings as one undo step. Typing that
+   * goes on from the caret of the last edit joins that edit's step while the
+   * binding still holds the step's group; so does every edit of one
+   * composition.
+   */
+  private send(entry: Entry): void {
+    const only = entry.edits.length === 1 ? entry.edits[0]! : null;
+    const kind = only === null ? null
+      : this.composing ? "composition"
+      : entry.event !== undefined || only.lines ? null
+      : only.change.from === only.change.to ? "insert"
+      : only.change.insert === "" ? "delete"
+      : null;
+    const run = this.run;
+    const joins = run !== null && only !== null && kind !== null
+      && run.key === only.key && run.kind === kind
+      && this.attached.get(only.key)?.binding.group === run.step.group
+      && (kind === "composition" || only.change.from === run.caret || (kind === "delete" && only.change.to === run.caret));
+    let step: Step;
+    if (joins) {
+      step = run.step;
+    } else {
+      step = {
+        group: `${GROUP}${this.groups++}`,
+        keys: [...new Set(entry.edits.map((edit) => edit.key))],
+        anchor: entry.anchor,
+        head: entry.head
+      };
+      this.done.push(step);
+    }
+    this.undone.length = 0;
+    this.run = null;
+    for (const edit of entry.edits) {
+      const attached = this.attached.get(edit.key);
+      if (!attached) continue;
+      this.sending = edit.key;
+      try {
+        attached.binding.edit({
+          baseRevision: attached.binding.revision,
+          changes: [edit.change],
+          selectionBefore: edit.before,
+          selectionAfter: edit.after,
+          group: step.group
+        });
+      } finally {
+        this.sending = null;
+      }
+    }
+    if (only !== null && kind !== null) {
+      const caret = kind === "delete" ? only.change.from : only.change.from + only.change.insert.length;
+      this.run = { step, key: only.key, kind, caret };
+    }
+  }
+}
+
+function reverting(redo: boolean): Command {
+  return (state, dispatch) => {
+    const owner = KEY.getState(state)?.handle.owner;
+    if (!owner) return false;
+    return dispatch ? owner.revert(dispatch, redo) : owner.reverts(redo);
+  };
+}
+
+/**
+ * Undoes the editor's newest undo step: the local writer's last group of
+ * edits, in every text field the step changed. Another writer's changes stay.
+ *
+ * An editor of text fields binds its undo and redo keys to `undo` and `redo`.
+ * The fields take an undo of `prosemirror-history` as a new edit.
+ */
+export const undo: Command = reverting(false);
+
+/** Redoes the step the editor last undid. */
+export const redo: Command = reverting(true);
+
+/**
+ * Marks `tr` as the application's arrangement of the document's field nodes.
+ * Such a transaction adds, removes and moves field nodes. The plugin sends no
+ * change of the transaction to a text field, binds each field the document
+ * comes to show, and brings every field node to the text its field holds.
+ *
+ * A transaction without the mark changes the text of the fields the document
+ * shows and leaves each field node in its place.
+ */
+export function arrangeFields(tr: Transaction): Transaction {
+  return tr.setMeta(KEY, "arrange" satisfies Meta);
+}
+
+/**
+ * A plugin that shows text fields in an editor's document. One plugin serves
+ * one editor view.
+ *
+ * A node the application names shows a text field: each line of the field's
+ * text is a textblock in the node. The plugin sends the editor's edits of the
+ * node to the field's binding, and makes the changes the binding reports in
+ * the node, leaving the selection on the text it was on. One document shows
+ * any number of fields, of one replica or of several. The field takes the
+ * text of its lines: a mark, and an inline node other than text, reach no
+ * field.
+ *
+ * An edit that reaches into several field nodes changes each field: each
+ * keeps the text the edit left it, and the first takes the text the edit
+ * inserted. The field nodes stay in their places, as does everything between
+ * them.
+ *
+ * Consecutive typing is one undo step, and so is one composition, one paste
+ * and one edit of several fields. While the editor composes text, the
+ * bindings of its fields hold their imports.
+ *
+ * The plugin dispatches a transaction while the editor view is constructed,
+ * which brings each field node to its field's text. A `dispatchTransaction`
+ * prop reaches the view as its `this` for that transaction.
+ */
+export function textFields(options: TextFieldsOptions): Plugin {
+  const handle: Handle = { owner: null, sent: new WeakSet() };
+  const shown = (doc: Node): Shown[] => shownFields(doc, options.field);
+  return new Plugin<Value>({
+    key: KEY,
+    state: {
+      init: (_config, state) => ({
+        handle,
+        fields: distinct(shown(state.doc)),
+        arrangement: {},
+        entries: [],
+        broken: null
+      }),
+      apply: (tr, value, before, after) => applied(tr, value, before, after, shown)
+    },
+    appendTransaction: (_transactions, _before, state) => {
+      const broken = KEY.getState(state)?.broken;
+      return broken ? repaired(state, broken) : null;
+    },
+    view: (view) => {
+      if (handle.owner) throw new Error("A text fields plugin serves one editor view.");
+      const owner = new Owner(view, options, handle);
+      handle.owner = owner;
+      return { update: () => owner.update(), destroy: () => owner.destroy() };
+    },
+    props: {
+      handleDOMEvents: {
+        compositionstart: () => {
+          handle.owner?.compositionStarted();
+          return false;
+        },
+        compositionend: () => {
+          handle.owner?.compositionEnded();
+          return false;
+        },
+        beforeinput: (view, event) => {
+          const command = event.inputType === "historyUndo" ? undo
+            : event.inputType === "historyRedo" ? redo
+            : null;
+          if (!command || !view.editable) return false;
+          event.preventDefault();
+          return command(view.state, view.dispatch);
+        }
+      }
+    }
+  });
+}
