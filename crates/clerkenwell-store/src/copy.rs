@@ -1,5 +1,6 @@
 //! A copy of a store kept in another storage: every envelope the store holds,
-//! with the journal blocks each envelope's journal continues in.
+//! with the journal blocks each envelope's journal continues in. A copy is
+//! of the store under its own name or under another.
 use super::*;
 use clerkenwell_events::StoreCursor;
 use std::collections::HashSet;
@@ -11,6 +12,13 @@ const PAGE: NonZeroUsize = NonZeroUsize::new(256).unwrap();
 fn moved(document: &CollaborationDocumentId) -> StoreError {
     StoreError::conflict(format!(
         "Another writer changed {}/{} in the target while the copy wrote it.",
+        document.entity, document.resource_id
+    ))
+}
+
+fn held(document: &CollaborationDocumentId) -> StoreError {
+    StoreError::conflict(format!(
+        "The target already holds {}/{}.",
         document.entity, document.resource_id
     ))
 }
@@ -95,6 +103,46 @@ impl CollaborationService {
             }
             reached = last.cursor.clone();
         }
+    }
+
+    /// Copies every document this store holds into `target` as a store named
+    /// `name` holds it: each event of the document's journal names `name`
+    /// as its source, and is otherwise the event this store holds. A service
+    /// opened on `target` under `name` serves the accepted state, the
+    /// journal, the attribution and the proposals of each document this
+    /// store holds, and journals its own changes after them.
+    ///
+    /// For each document, the copy stages the journal's blocks, oldest first,
+    /// and then keeps the envelope, so `target` at no point holds an envelope
+    /// whose journal it lacks. Each envelope the copy keeps logs, in
+    /// `target`'s change log, every event of its journal. A document `target`
+    /// already holds is refused, and `target` keeps what it held for that
+    /// document. An envelope of this store that does not name its document
+    /// is refused.
+    pub fn copy_as(&self, target: &dyn CollaborationStoragePort, name: &str) -> StoreResult<()> {
+        for plan in self.plans {
+            for source in self.storage.sources(plan.name)? {
+                let Some(kept) = self.storage.read(&source)? else {
+                    continue;
+                };
+                let (document, head) = identified(self.storage.as_ref(), &source, &kept.bytes)?;
+                let (bytes, events) = match head {
+                    Some(head) => {
+                        let (head, journal) = self.journal_as(&document, &head, name)?;
+                        for (digest, block) in &journal.blocks {
+                            target.stage_history(&document, *digest, block)?;
+                        }
+                        let bytes = history::with_head(&document, &source, &kept.bytes, head)?;
+                        (bytes, journal.events)
+                    }
+                    None => (kept.bytes, Vec::new()),
+                };
+                target
+                    .compare_and_swap(&document, None, &bytes, &events)?
+                    .ok_or_else(|| held(&document))?;
+            }
+        }
+        Ok(())
     }
 
     /// Copies every document this store holds, and removes from `target`

@@ -1308,8 +1308,7 @@ impl CollaborationService {
         journalled: &[JournalPosition],
     ) -> StoreResult<Option<Arc<Resident>>> {
         let peers = self.validate_envelope(document, envelope)?;
-        let bytes = serde_json::to_vec_pretty(envelope)
-            .map_err(|error| StoreError::internal(error.to_string()))?;
+        let bytes = encode_envelope(envelope)?;
         let Some(version) = self
             .storage
             .compare_and_swap(document, expected, &bytes, journalled)?
@@ -3526,6 +3525,11 @@ fn decode_envelope(bytes: &[u8]) -> Result<DurableCollaborationEnvelope, Envelop
         return Err(EnvelopeFault::UnsupportedFormat(declared));
     }
     serde_json::from_slice(bytes).map_err(EnvelopeFault::InvalidJson)
+}
+
+/// The bytes `envelope` is stored as.
+fn encode_envelope(envelope: &DurableCollaborationEnvelope) -> StoreResult<Vec<u8>> {
+    serde_json::to_vec_pretty(envelope).map_err(|error| StoreError::internal(error.to_string()))
 }
 
 /// `bytes` as the envelope kept at `source`, which `document` names when it

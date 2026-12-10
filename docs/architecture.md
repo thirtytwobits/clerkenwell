@@ -110,6 +110,12 @@ target holds no envelope whose journal it lacks. A copy without a cursor copies 
 service opened on the target under the store's name serves what the store serves. A copy refuses
 an envelope of the store that does not name its document.
 
+`CollaborationService::copy_as` copies a store into another storage port as a store of another
+name. Each change of a document's journal names that store as its source and is otherwise the
+change the first store holds, and a service opened on the target under the name serves each
+document the first store holds. The copy stages a journal's blocks and then keeps the envelope,
+and refuses a document the target already holds.
+
 `CollaborationService::digest` reports one value for a store's state, and the position in the
 change log that state is at. The digest is a SHA-256 over each document's entity, resource id and
 the SHA-256 of its envelope, in order, so two stores report the same digest exactly when they hold
