@@ -1,5 +1,6 @@
 //! Authoring states and ordinary projections backed by collaborative stores.
 
+use std::collections::BTreeMap;
 use std::future::Future;
 use std::num::NonZeroU32;
 use std::pin::pin;
@@ -16,21 +17,23 @@ use clerkenwell_schema::{
     GeneratedCollaborationValueCodec, GeneratedMaterializationPlan, GeneratedMutationSpec,
     GeneratedProjectionSpec,
 };
+use clerkenwell_session::reversals::{self, Reversal, Reversals, RevertRequest, RevertTarget};
 use clerkenwell_session::transport::{
     ProjectionErrorCode, ProjectionErrorEnvelope, ProjectionMutationRequest,
     ProjectionResyncRequest, ProjectionSubscribeAccepted, ProjectionSubscribeRequest,
     ProjectionTransportEvent,
 };
 use clerkenwell_session::{
-    announce_store_changes, deliver_announcement, deliver_change, resync_all, serve, Announced,
-    AnnouncementFeed, AuthoringHeld, AuthoringStates, Held, ModificationCounter, Modified,
-    NumberedSnapshot, ProjectionFailure, ProjectionHost, ProjectionRefusal, ProjectionRegistry,
-    ProjectionRequest, ProjectionSubscription, ProjectionSubscriptions,
+    deliver_announcement, deliver_change, resync_all, serve, Announced, AnnouncementFeed,
+    AuthoringHeld, AuthoringStates, Held, ModificationCounter, Modified, NumberedSnapshot,
+    ProjectionFailure, ProjectionHost, ProjectionRefusal, ProjectionRegistry, ProjectionRequest,
+    ProjectionSubscription, ProjectionSubscriptions,
 };
 use clerkenwell_store::testing::MemoryStorage;
 use clerkenwell_store::{
     CollaborationCandidate, CollaborationDocumentId, CollaborationImportRequest,
-    CollaborationService, CollaborationStores, CommitPolicy, ImportFence, PeerKey, StoreResult,
+    CollaborationService, CollaborationStores, CommitPolicy, ImportFence, PeerKey, StoreError,
+    StoreResult,
 };
 use serde_json::{json, Value};
 
@@ -248,7 +251,7 @@ impl Library {
         let heard = changes.clone();
         stores
             .changes()
-            .listen(move |change| heard.lock().unwrap().push(change.clone()));
+            .listen(move |change| heard.lock().unwrap().extend_from_slice(change));
         for name in std::iter::once(WORKSPACE.to_owned())
             .chain(sessions.iter().map(|session| format!("session/{session}")))
         {
@@ -256,15 +259,16 @@ impl Library {
                 .register(&name, MemoryStorage::default())
                 .expect("register");
         }
-        let modifications = Arc::default();
-        let announcements = Arc::default();
-        announce_store_changes(
-            stores.changes(),
-            &["Note"],
-            Arc::clone(&modifications),
-            Arc::clone(&announcements),
-            |event| Some(event.data.resource_id.clone()),
-        );
+        let modifications: Arc<ModificationCounter> = Arc::default();
+        let announcements: Arc<AnnouncementFeed<String>> = Arc::default();
+        // Each change to a note is announced, numbered, as a host's server announces it.
+        let (numbering, announcing) = (Arc::clone(&modifications), Arc::clone(&announcements));
+        stores.changes().listen(move |change| {
+            for event in change.iter().filter(|event| event.data.entity == "Note") {
+                let resource_id = event.data.resource_id.clone();
+                announcing.announce(&["Note"], numbering.take(), resource_id);
+            }
+        });
         Self {
             modifications,
             announcements,
@@ -1326,4 +1330,152 @@ fn a_store_announcement_patches_the_subscription_for_its_resource() {
         ),
         "{patches:?}"
     );
+}
+
+/// Reverses `changes` as the client, each in the store that journalled it,
+/// judging the document each reversal leaves by `validate`. A refusal is
+/// reported with its store error's code, message and details.
+fn revert(
+    library: &Library,
+    changes: &[ChangeEvent],
+    validate: impl Fn(&RevertTarget, &CollaborationCandidate<'_>) -> StoreResult<()>,
+) -> Reversals {
+    let request = RevertRequest {
+        changes: changes
+            .iter()
+            .map(|event| RevertTarget {
+                change: event.cursor().expect("a journalled change"),
+                store: BTreeMap::new(),
+            })
+            .collect(),
+        operation_id: "undo".to_owned(),
+        intent: None,
+    };
+    reversals::revert(
+        &request,
+        &client(),
+        |target| Ok(library.store(&target.change.store)),
+        validate,
+        |error: StoreError| {
+            let code = error
+                .data
+                .as_ref()
+                .and_then(|data| data["code"].as_str())
+                .unwrap_or("refused")
+                .to_owned();
+            (code, error.message, error.data)
+        },
+    )
+    .expect("the reversals")
+}
+
+/// A validator that refuses the document a reversal of a change to
+/// `resource_id` would leave, and accepts every other.
+fn refusing(
+    resource_id: &'static str,
+) -> impl Fn(&RevertTarget, &CollaborationCandidate<'_>) -> StoreResult<()> {
+    move |target, _| {
+        if target.change.resource_id != resource_id {
+            return Ok(());
+        }
+        Err(StoreError::invalid_request("The document is refused.")
+            .with_data(json!({ "code": "validation_failed" })))
+    }
+}
+
+/// The number of events in each change the stores announce from now.
+fn sizes_of_changes(library: &Library) -> Arc<Mutex<Vec<usize>>> {
+    let sizes: Arc<Mutex<Vec<usize>>> = Arc::default();
+    let heard = Arc::clone(&sizes);
+    library
+        .authoring
+        .stores()
+        .changes()
+        .listen(move |change| heard.lock().unwrap().push(change.len()));
+    sizes
+}
+
+/// The code of `reversal`, when it is a refusal.
+fn refusal_code(reversal: &Reversal) -> Option<&str> {
+    match reversal {
+        Reversal::Refused { code, .. } => Some(code),
+        _ => None,
+    }
+}
+
+// The changes of one store that a request names are reversed as one change
+// of the store: each is reported reversed, and the stores announce one
+// change holding the events of both reversals.
+#[test]
+fn the_changes_of_one_store_a_request_names_are_reversed_as_one_change() {
+    let library = Library::new(&[]);
+    library.create(WORKSPACE, &NOTE_PLAN, "note-1");
+    library.create(WORKSPACE, &NOTE_PLAN, "note-2");
+    let first = library.commit(WORKSPACE, &NOTE_PLAN, "note-1", "First edited.");
+    let second = library.commit(WORKSPACE, &NOTE_PLAN, "note-2", "Second edited.");
+    let sizes = sizes_of_changes(&library);
+
+    let reversals = revert(&library, &[first, second], |_, _| Ok(()));
+
+    assert!(
+        reversals
+            .reversals
+            .iter()
+            .all(|reversal| matches!(reversal, Reversal::Reversed { .. })),
+        "{reversals:?}"
+    );
+    assert_eq!(library.note_body("note-1"), json!("First."));
+    assert_eq!(library.note_body("note-2"), json!("First."));
+    assert_eq!(*sizes.lock().unwrap(), [2]);
+}
+
+// When the reversal of one change of a store is refused, no change of that
+// store is reversed: the refused change carries its refusal, and every other
+// change of the store is withheld.
+#[test]
+fn a_refused_reversal_withholds_the_reversals_of_its_stores_other_changes() {
+    let library = Library::new(&[]);
+    library.create(WORKSPACE, &NOTE_PLAN, "note-1");
+    library.create(WORKSPACE, &NOTE_PLAN, "note-2");
+    let first = library.commit(WORKSPACE, &NOTE_PLAN, "note-1", "First edited.");
+    let second = library.commit(WORKSPACE, &NOTE_PLAN, "note-2", "Second edited.");
+    let sizes = sizes_of_changes(&library);
+
+    let reversals = revert(&library, &[first, second], refusing("note-2"));
+
+    let codes: Vec<_> = reversals.reversals.iter().map(refusal_code).collect();
+    assert_eq!(
+        codes,
+        [
+            Some("collaboration_reversal_withheld"),
+            Some("validation_failed")
+        ]
+    );
+    assert_eq!(library.note_body("note-1"), json!("First edited."));
+    assert_eq!(library.note_body("note-2"), json!("Second edited."));
+    assert!(sizes.lock().unwrap().is_empty());
+}
+
+// A refused reversal in one store leaves the reversals of another store's
+// changes made. A note is kept in the workspace store and a draft in a
+// session's store.
+#[test]
+fn a_refused_reversal_in_one_store_leaves_another_stores_reversals_made() {
+    let library = Library::new(&["a"]);
+    library.create(WORKSPACE, &NOTE_PLAN, "note-1");
+    library.create("session/a", &DRAFT_PLAN, "draft-1");
+    let note = library.commit(WORKSPACE, &NOTE_PLAN, "note-1", "Note edited.");
+    let draft = library.commit("session/a", &DRAFT_PLAN, "draft-1", "Draft edited.");
+
+    let reversals = revert(&library, &[note, draft], refusing("draft-1"));
+
+    assert!(
+        matches!(reversals.reversals[0], Reversal::Reversed { .. }),
+        "{reversals:?}"
+    );
+    assert_eq!(
+        refusal_code(&reversals.reversals[1]),
+        Some("validation_failed")
+    );
+    assert_eq!(library.note_body("note-1"), json!("First."));
 }

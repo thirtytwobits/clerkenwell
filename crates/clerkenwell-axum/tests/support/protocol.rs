@@ -18,7 +18,7 @@ use clerkenwell_session::{
 use serde_json::{json, Value};
 use tokio::sync::Semaphore;
 
-use super::{connect_as, disconnect, listen, read_text, send_text, Endpoint, Socket};
+use super::{connect_as, disconnect, listen, read_message, send_text, Endpoint, Socket};
 
 /// The schema of every parameter, result and snapshot here.
 const OBJECT_SCHEMA: &str = r#"{"type":"object"}"#;
@@ -305,6 +305,43 @@ async fn request(socket: &mut Socket, id: u64, method: &str, params: Value) {
     .await;
 }
 
+/// The frames of `message`, in order: the frames of a batch, or the message
+/// itself.
+fn frames(message: String) -> Vec<String> {
+    match serde_json::from_str(&message).expect("a JSON message") {
+        Value::Array(frames) => {
+            assert!(frames.len() > 1, "a batch of one frame: {message}");
+            frames.iter().map(Value::to_string).collect()
+        }
+        _ => vec![message],
+    }
+}
+
+/// The next frame `socket` receives, taking the frames of a batch in turn.
+async fn read_text(socket: &mut Socket) -> Option<String> {
+    if let Some(frame) = socket.pending.pop_front() {
+        return Some(frame);
+    }
+    let mut frames = frames(read_message(socket).await?).into_iter();
+    let frame = frames.next();
+    socket.pending.extend(frames);
+    frame
+}
+
+/// The frames of the next message `socket` receives, in order. The test has
+/// taken every frame of the messages before it.
+async fn next_message(socket: &mut Socket) -> Vec<Value> {
+    assert!(socket.pending.is_empty(), "frames of an earlier message");
+    let message = tokio::time::timeout(Duration::from_secs(5), read_message(socket))
+        .await
+        .expect("a message in time")
+        .expect("an open connection");
+    frames(message)
+        .iter()
+        .map(|frame| serde_json::from_str(frame).expect("a JSON frame"))
+        .collect()
+}
+
 pub(super) async fn next(socket: &mut Socket) -> Value {
     let text = tokio::time::timeout(Duration::from_secs(5), read_text(socket))
         .await
@@ -467,6 +504,71 @@ async fn a_mutation_on_one_connection_patches_a_subscription_on_another() {
     assert_eq!(patch["subscription_id"], accepted["subscription_id"]);
     assert_eq!(patch["from_revision"], accepted["revision"]);
     assert_eq!(patch["patch"], json!({ "value": 1 }));
+}
+
+// The updates one change brings a connection arrive in one message, in the
+// order of its subscriptions. The reading connection subscribes twice to the
+// counter another connection increments.
+#[tokio::test]
+async fn the_updates_a_change_brings_a_connection_arrive_in_one_message() {
+    let (url, _) = start(8).await;
+    let mut reader = connect(&url).await;
+    let mut writer = connect(&url).await;
+    let mut subscriptions = Vec::new();
+    for id in 1..=2 {
+        let accepted = subscribe(
+            &mut reader,
+            id,
+            "counters.value",
+            json!({ "counter_id": "a" }),
+        )
+        .await;
+        next(&mut reader).await;
+        subscriptions.push(accepted["subscription_id"].clone());
+    }
+
+    increment(&mut writer, 1, "a").await;
+
+    let message = next_message(&mut reader).await;
+    let patched: Vec<_> = message
+        .iter()
+        .map(|frame| update(frame)["subscription_id"].clone())
+        .collect();
+    assert_eq!(patched, subscriptions);
+}
+
+// A request's response and the updates it brings its own connection arrive
+// in one message, the response first.
+#[tokio::test]
+async fn a_response_and_the_updates_its_request_brings_arrive_in_one_message() {
+    let (url, _) = start(8).await;
+    let mut socket = connect(&url).await;
+    let accepted = subscribe(
+        &mut socket,
+        1,
+        "counters.value",
+        json!({ "counter_id": "a" }),
+    )
+    .await;
+    next(&mut socket).await;
+
+    request(
+        &mut socket,
+        2,
+        "projection.mutate",
+        json!({ "mutation": "counter.increment", "params": { "counter_id": "a" } }),
+    )
+    .await;
+
+    let message = next_message(&mut socket).await;
+    let [response, patch] = message.as_slice() else {
+        panic!("a response and a patch in one message: {message:?}")
+    };
+    assert_eq!(response["id"], json!(2), "{response}");
+    assert_eq!(
+        update(patch)["subscription_id"],
+        accepted["subscription_id"]
+    );
 }
 
 #[tokio::test]

@@ -71,6 +71,7 @@ fn clerkenwell_session::ProjectionHost::command(&self, principal: &Principal, co
 fn clerkenwell_session::ProjectionHost::command_patch(&self, command: &str, result: &Self::CommandResult, subscription: &ProjectionSubscription<Held<Self::Delivery>>) -> impl Future<Output = Option<Self::Patch>> + Send
 fn clerkenwell_session::ProjectionHost::delivered(&self, snapshot: &Self::Snapshot) -> Option<Self::Delivery>
 fn clerkenwell_session::ProjectionHost::delivered_by_patch(&self, patch: &Self::Patch) -> Option<Self::Delivery>
+fn clerkenwell_session::ProjectionHost::describe_stored(&self, event: &ChangeEvent) -> Option<(&'static [&'static str], Self::Announcement)> { .. }
 fn clerkenwell_session::ProjectionHost::history_store(&self, _principal: &Principal, _request: &crate::history::WatchRequest) -> Option<clerkenwell_store::CollaborationService> { .. }
 fn clerkenwell_session::ProjectionHost::modifications(&self) -> &ModificationCounter
 fn clerkenwell_session::ProjectionHost::mutate(&self, principal: &Principal, mutation: &str, params: Value) -> impl Future<Output = Result<Modified<Self::MutationResult>, Self::Failure>> + Send
@@ -172,7 +173,6 @@ field clerkenwell_session::RanCommand::command: String
 field clerkenwell_session::RanCommand::modification: Option<u64>
 field clerkenwell_session::RanCommand::operation_id: Option<String>
 field clerkenwell_session::RanCommand::result: C
-fn clerkenwell_session::announce_store_changes<N: Send + Sync + 'static>(changes: &ChangeFeed, entities: &'static [&'static str], modifications: Arc<ModificationCounter>, announcements: Arc<AnnouncementFeed<N>>, describe: impl Fn(&ChangeEvent) -> Option<N> + Send + Sync + 'static)
 fn clerkenwell_session::command_reply<H: ProjectionHost>(ran: &RanCommand<H::CommandResult>, revision: u64) -> Result<Value, H::Failure>
 fn clerkenwell_session::decode_request<F: ProjectionFailure>(method: &str, params: Option<Value>) -> Option<Result<ProjectionRequest, F>>
 async fn clerkenwell_session::deliver_announcement<H, C>(host: &H, connection: &C, announced: &Announced<H::Announcement>) -> Vec<Event<H>> where H: ProjectionHost, C: ProjectionConnection<H::Patch, Held<H::Delivery>>,
@@ -294,6 +294,7 @@ fn clerkenwell_session::server::ProjectionHost::command(&self, principal: &Princ
 fn clerkenwell_session::server::ProjectionHost::command_patch(&self, command: &str, result: &Self::CommandResult, subscription: &ProjectionSubscription<Held<Self::Delivery>>) -> impl Future<Output = Option<Self::Patch>> + Send
 fn clerkenwell_session::server::ProjectionHost::delivered(&self, snapshot: &Self::Snapshot) -> Option<Self::Delivery>
 fn clerkenwell_session::server::ProjectionHost::delivered_by_patch(&self, patch: &Self::Patch) -> Option<Self::Delivery>
+fn clerkenwell_session::server::ProjectionHost::describe_stored(&self, event: &ChangeEvent) -> Option<(&'static [&'static str], Self::Announcement)> { .. }
 fn clerkenwell_session::server::ProjectionHost::history_store(&self, _principal: &Principal, _request: &crate::history::WatchRequest) -> Option<clerkenwell_store::CollaborationService> { .. }
 fn clerkenwell_session::server::ProjectionHost::modifications(&self) -> &ModificationCounter
 fn clerkenwell_session::server::ProjectionHost::mutate(&self, principal: &Principal, mutation: &str, params: Value) -> impl Future<Output = Result<Modified<Self::MutationResult>, Self::Failure>> + Send

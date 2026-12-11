@@ -16,7 +16,7 @@ use clerkenwell_events::{
 use clerkenwell_store::testing::MemoryStorage;
 use clerkenwell_store::{
     CollaborationAuditQuery, CollaborationAuditRecord, CollaborationDocumentEdit,
-    CollaborationDocumentId, CollaborationService, CollaborationStoragePort, JournalPosition,
+    CollaborationDocumentId, CollaborationService, CollaborationStoragePort, EnvelopeWrite,
     LoggedChange, ProposalDraft, ProposalStatus, StoreError, StoreErrorKind, StoreResult,
     StoredEnvelope,
 };
@@ -257,8 +257,8 @@ fn a_copy_from_a_cursor_that_is_no_position_in_the_log_is_refused() {
 type BeforeNextWrite = Arc<Mutex<Option<Box<dyn FnOnce() + Send>>>>;
 
 /// A port over a [`MemoryStorage`] that fails every write once it has made
-/// as many as it was allowed: a swap, a removal, or the staging of a journal
-/// block. Before its next write it runs, once, what it was given to run.
+/// as many as it was allowed: a write of envelopes or the staging of a
+/// journal block. Before its next write it runs, once, what it was given to run.
 #[derive(Clone, Default)]
 struct Stopping {
     kept: MemoryStorage,
@@ -317,25 +317,12 @@ impl CollaborationStoragePort for Stopping {
         self.kept.stamp(source)
     }
 
-    fn compare_and_swap(
+    fn compare_and_write(
         &self,
-        document: &CollaborationDocumentId,
-        expected: Option<&str>,
-        bytes: &[u8],
-        changes: &[JournalPosition],
-    ) -> StoreResult<Option<String>> {
+        writes: &[EnvelopeWrite<'_>],
+    ) -> StoreResult<Option<Vec<Option<String>>>> {
         self.write()?;
-        self.kept
-            .compare_and_swap(document, expected, bytes, changes)
-    }
-
-    fn compare_and_remove(
-        &self,
-        document: &CollaborationDocumentId,
-        expected: &str,
-    ) -> StoreResult<bool> {
-        self.write()?;
-        self.kept.compare_and_remove(document, expected)
+        self.kept.compare_and_write(writes)
     }
 
     fn change_log(&self, after: u64, limit: usize) -> StoreResult<Vec<LoggedChange>> {

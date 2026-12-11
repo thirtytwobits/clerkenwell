@@ -4,6 +4,21 @@
 
 ### Breaking
 
+- `CollaborationStoragePort::compare_and_write` writes several envelopes all or none, and an
+  adapter implements it in place of `compare_and_swap` and `compare_and_remove`, which the trait
+  provides through it.
+- A file-backed store's change log holds a line for each write of several envelopes. An earlier
+  release refuses a change log that holds one.
+- `ChangeFeed::listen` and `ChangeFeed::announce` take the events of one change together: a
+  listener hears each change once, with the events of every document it changed.
+- `announce_store_changes` is removed. A host describes each of its stores' changes in
+  `ProjectionHost::describe_stored`, and the server announces the descriptions with the change.
+- The server sends the frames of one request or one publication to a connection as one message, a
+  JSON-RPC batch when there are several. A client takes a batch's frames in order, together, as
+  `@clerkenwell/client` does.
+- `document.revert` reverses the changes of one store as one change of the store. When the
+  reversal of one is refused, each other change of the store is refused as
+  `collaboration_reversal_withheld`.
 - `GeneratedCollaborationStorageKind` holds `Tree` and `TreeParent`, and `@clerkenwell/client`'s
   `CollaborationStorageKind` holds `"tree"` and `"treeParent"`. Code that matches every storage
   kind handles the two.
@@ -28,6 +43,10 @@
   removal.
 
 ### Added
+
+- `CollaborationService::together` commits what a closure commits as one change of the store: one
+  write of every document the closure changes, kept all or none, whose events the store announces
+  together.
 
 - A collaborative field may be a tree: a keyed sequence whose items each name a parent in a
   `treeParent` member. A writer moves an item by writing that member, and the items beneath the

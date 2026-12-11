@@ -913,13 +913,15 @@ impl CollaborationService {
             return Ok(false);
         }
         self.residency.forget(&self.storage.source(doc));
-        self.publish_change(&node.event);
+        self.publish_change(std::slice::from_ref(&node.event));
         Ok(true)
     }
 
-    pub(crate) fn publish_change(&self, event: &ChangeEvent) {
+    /// Announces `change`, the events of one change, once the store holds
+    /// it.
+    pub(crate) fn publish_change(&self, change: &[ChangeEvent]) {
         self.journal_wake.send_replace(());
-        self.changes.announce(event);
+        self.changes.announce(change);
     }
 }
 

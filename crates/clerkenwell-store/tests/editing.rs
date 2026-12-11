@@ -18,7 +18,7 @@ use clerkenwell_store::{
     CollaborationAuditEvent, CollaborationAuditQuery, CollaborationAuditRecord,
     CollaborationCandidate, CollaborationDocumentEdit, CollaborationDocumentId,
     CollaborationDocumentRead, CollaborationImportResult, CollaborationService,
-    CollaborationStoragePort, CollaborationTextEdit, JournalPosition, LoggedChange, StoreError,
+    CollaborationStoragePort, CollaborationTextEdit, EnvelopeWrite, LoggedChange, StoreError,
     StoreErrorKind, StoreResult, StoredEnvelope,
 };
 use serde_json::{json, Value};
@@ -45,7 +45,7 @@ fn seeded() -> (CollaborationService, Arc<Mutex<Vec<ChangeEvent>>>) {
     let log = heard.clone();
     service
         .changes()
-        .listen(move |change| log.lock().unwrap().push(change.clone()));
+        .listen(move |change| log.lock().unwrap().extend_from_slice(change));
     (service, heard)
 }
 
@@ -533,8 +533,8 @@ fn a_retried_text_edit_is_a_duplicate_after_a_later_edit_of_an_explicit_field() 
 /// Work a test runs in the middle of a commit.
 type Interposed = Box<dyn FnOnce() + Send>;
 
-/// A port that runs its interposed work the first time it is asked to swap
-/// an envelope, before it swaps, as a writer whose commit lands between
+/// A port that runs its interposed work the first time it is asked to keep
+/// an envelope, before it writes, as a writer whose commit lands between
 /// another's read and its swap.
 #[derive(Clone, Default)]
 struct Overlapping {
@@ -568,27 +568,17 @@ impl CollaborationStoragePort for Overlapping {
         self.storage.stamp(source)
     }
 
-    fn compare_and_swap(
+    fn compare_and_write(
         &self,
-        document: &CollaborationDocumentId,
-        expected: Option<&str>,
-        bytes: &[u8],
-        changes: &[JournalPosition],
-    ) -> StoreResult<Option<String>> {
-        let interposed = self.interposed.lock().unwrap().take();
-        if let Some(interposed) = interposed {
-            interposed();
+        writes: &[EnvelopeWrite<'_>],
+    ) -> StoreResult<Option<Vec<Option<String>>>> {
+        if writes.iter().any(|write| write.bytes().is_some()) {
+            let interposed = self.interposed.lock().unwrap().take();
+            if let Some(interposed) = interposed {
+                interposed();
+            }
         }
-        self.storage
-            .compare_and_swap(document, expected, bytes, changes)
-    }
-
-    fn compare_and_remove(
-        &self,
-        document: &CollaborationDocumentId,
-        expected: &str,
-    ) -> StoreResult<bool> {
-        self.storage.compare_and_remove(document, expected)
+        self.storage.compare_and_write(writes)
     }
 
     fn change_log(&self, after: u64, limit: usize) -> StoreResult<Vec<LoggedChange>> {
@@ -662,7 +652,7 @@ fn overlapped(
     let log = heard.clone();
     service
         .changes()
-        .listen(move |change| log.lock().unwrap().push(change.clone()));
+        .listen(move |change| log.lock().unwrap().extend_from_slice(change));
     let (inner, overlapping, inner_seed) = (service.clone(), call.clone(), seed.clone());
     *port.interposed.lock().unwrap() = Some(Box::new(move || {
         overlapping(&inner, &inner_seed).expect("the overlapping call");

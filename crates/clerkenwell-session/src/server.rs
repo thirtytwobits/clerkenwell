@@ -216,8 +216,21 @@ pub trait ProjectionHost: Sync {
         ))
     }
 
-    /// The feed for changes published by the host or its stores.
+    /// The feed for changes the host announces.
     fn announcements(&self) -> Option<&AnnouncementFeed<Self::Announcement>> {
+        None
+    }
+
+    /// The entities `event`, a change of one of the stores of
+    /// [`Self::authoring_states`], touches and the host's account of it, or
+    /// `None` when the host announces no such change. The server announces
+    /// each, numbered from [`Self::modifications`] on the committing thread,
+    /// together with the authoring states of the change it belongs to.
+    fn describe_stored(
+        &self,
+        event: &ChangeEvent,
+    ) -> Option<(&'static [&'static str], Self::Announcement)> {
+        let _ = event;
         None
     }
 
@@ -226,7 +239,7 @@ pub trait ProjectionHost: Sync {
     ///
     /// The snapshot covers every modification through the number it reports.
     /// Read [`Self::modifications`] under the same lock as the data for an
-    /// exact boundary. Store-backed projections using [`crate::announce_store_changes`]
+    /// exact boundary. Store-backed projections whose host describes its stores' changes
     /// read the number before the data and refresh the value on later announcements.
     fn snapshot(
         &self,

@@ -1,9 +1,9 @@
 //! A principal's reversal of journalled changes, as one authorised request.
 //!
 //! One request names the changes of a group, which may be of several
-//! documents in several stores. The changes are reversed newest first, each
-//! by a reversal of its own: a change whose reversal is refused leaves the
-//! others reversed, and the result reports what became of each.
+//! documents in several stores. The changes of one store are reversed newest
+//! first, as one change of that store: every one of them or none. The result
+//! reports what became of each.
 
 use std::collections::BTreeMap;
 
@@ -84,6 +84,11 @@ pub struct Reversals {
 /// judges the document a reversal would leave. `refused` gives the code,
 /// message and details a refusal is reported with.
 ///
+/// The changes of one store are reversed as one change of the store. When
+/// the reversal of one of them is refused, none of them is reversed: each
+/// other change of the store is refused as
+/// `collaboration_reversal_withheld`, naming the refused change.
+///
 /// The reversal of the change at `position` in the request is the operation
 /// `{operation_id}/{position}` of the change's document. A request with a
 /// blank operation id is refused whole.
@@ -101,36 +106,104 @@ pub fn revert<E: From<StoreError>>(
         .with_data(json!({ "code": "invalid_collaboration_operation_id" }))
         .into());
     }
-    let mut reversals: Vec<Reversal> = request
-        .changes
-        .iter()
-        .enumerate()
-        .rev()
-        .map(|(position, target)| {
-            let change = target.change.clone();
-            let reversed = store(target).and_then(|service| {
-                service.revert(
-                    CollaborationRevert {
-                        change: change.clone(),
-                        operation_id: format!("{}/{position}", request.operation_id),
-                        actor: actor.clone(),
-                        intent: request.intent.clone(),
-                    },
-                    |candidate| validate(target, candidate),
-                )
-            });
-            match reversed.map_err(&refused) {
-                Ok(Some(by)) => Reversal::Reversed { change, by },
-                Ok(None) => Reversal::Unchanged { change },
-                Err((code, message, details)) => Reversal::Refused {
-                    change,
-                    code,
-                    message,
-                    details,
-                },
+    let refusal = |change: &ChangeCursor, error: E| {
+        let (code, message, details) = refused(error);
+        Reversal::Refused {
+            change: change.clone(),
+            code,
+            message,
+            details,
+        }
+    };
+    let mut reversals: Vec<Option<Reversal>> = vec![None; request.changes.len()];
+    // Each store, and the position of each of its changes in the request, newest first.
+    let mut stores: Vec<(CollaborationService, Vec<usize>)> = Vec::new();
+    for (position, target) in request.changes.iter().enumerate().rev() {
+        match store(target) {
+            Ok(service) => match stores.iter_mut().find(|(_, positions)| {
+                request.changes[positions[0]].change.store == target.change.store
+            }) {
+                Some((_, positions)) => positions.push(position),
+                None => stores.push((service, vec![position])),
+            },
+            Err(error) => reversals[position] = Some(refusal(&target.change, error)),
+        }
+    }
+    for (service, positions) in stores {
+        let reversed = service.together(|within| {
+            positions
+                .iter()
+                .map(|&position| {
+                    let target = &request.changes[position];
+                    within
+                        .revert(
+                            CollaborationRevert {
+                                change: target.change.clone(),
+                                operation_id: format!("{}/{position}", request.operation_id),
+                                actor: actor.clone(),
+                                intent: request.intent.clone(),
+                            },
+                            |candidate| validate(target, candidate),
+                        )
+                        .map(|by| (position, by))
+                        .map_err(|error| Stopped::At(position, error))
+                })
+                .collect::<Result<Vec<_>, _>>()
+        });
+        match reversed {
+            Ok(reversed) => {
+                for (position, by) in reversed {
+                    let change = request.changes[position].change.clone();
+                    reversals[position] = Some(match by {
+                        Some(by) => Reversal::Reversed { change, by },
+                        None => Reversal::Unchanged { change },
+                    });
+                }
             }
-        })
-        .collect();
-    reversals.reverse();
-    Ok(Reversals { reversals })
+            Err(Stopped::At(stopped, error)) => {
+                let stopping = &request.changes[stopped].change;
+                for &position in positions.iter().filter(|&&position| position != stopped) {
+                    reversals[position] =
+                        Some(withheld(&request.changes[position].change, stopping));
+                }
+                reversals[stopped] = Some(refusal(stopping, error));
+            }
+            Err(Stopped::Store(error)) => {
+                for &position in &positions {
+                    let change = &request.changes[position].change;
+                    reversals[position] = Some(refusal(change, E::from(error.clone())));
+                }
+            }
+        }
+    }
+    Ok(Reversals {
+        reversals: reversals.into_iter().flatten().collect(),
+    })
+}
+
+/// Why the reversals of one store's changes stopped: the reversal of the
+/// change at a position was refused, or the store could not write them.
+enum Stopped<E> {
+    At(usize, E),
+    Store(StoreError),
+}
+
+impl<E> From<StoreError> for Stopped<E> {
+    fn from(error: StoreError) -> Self {
+        Self::Store(error)
+    }
+}
+
+/// The refusal of `change`, whose reversal was withheld because the reversal
+/// of `stopping`, another change of its store, was refused.
+fn withheld(change: &ChangeCursor, stopping: &ChangeCursor) -> Reversal {
+    Reversal::Refused {
+        change: change.clone(),
+        code: "collaboration_reversal_withheld".to_owned(),
+        message: format!(
+            "The change to {} \"{}\" was not reversed: the reversal of the change to {} \"{}\" was refused.",
+            change.entity, change.resource_id, stopping.entity, stopping.resource_id
+        ),
+        details: Some(json!({ "refused": stopping })),
+    }
 }

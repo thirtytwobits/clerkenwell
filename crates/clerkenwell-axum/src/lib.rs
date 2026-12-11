@@ -240,8 +240,12 @@ enum Publication<M, C, N> {
     },
     /// A change the application announced.
     Announced(Arc<Announced<N>>),
-    /// A change one of the application's stores made.
-    Stored(Box<ChangeEvent>),
+    /// A change one of the application's stores made, as the events of the
+    /// documents it changed, and the application's announcements of it.
+    Stored {
+        change: Arc<[ChangeEvent]>,
+        announced: Vec<Arc<Announced<N>>>,
+    },
     /// The server is shutting down: every connection closes once it takes
     /// this, after every command its server ran.
     Closing,
@@ -417,14 +421,32 @@ where
                 publications.send(Publication::Announced(Arc::clone(announced)), |_| {});
             });
         }
+        let application = Arc::new(application);
         if let Some(authoring) = application.authoring_states() {
             let publications = Arc::clone(&publications);
+            // The listener holds the application weakly: the application holds the feed.
+            let host = Arc::downgrade(&application);
             authoring.stores().changes().listen(move |change| {
-                publications.send(Publication::Stored(Box::new(change.clone())), |_| {});
+                let Some(host) = host.upgrade() else {
+                    return;
+                };
+                let announced = change
+                    .iter()
+                    .filter_map(|event| host.describe_stored(event))
+                    .map(|(touches, announcement)| {
+                        Arc::new(Announced {
+                            touches,
+                            modification: host.modifications().take(),
+                            announcement,
+                        })
+                    })
+                    .collect();
+                let change = Arc::from(change);
+                publications.send(Publication::Stored { change, announced }, |_| {});
             });
         }
         Arc::new(Self {
-            application: Arc::new(application),
+            application,
             publications,
             commands: Arc::new(Semaphore::new(command_limit.get())),
             connections: AtomicU64::new(NO_CONNECTION + 1),
@@ -738,8 +760,8 @@ where
                     Err(RecvError::Closed) => break,
                 },
             };
-            for frame in frames {
-                if outgoing.send(frame).await.is_err() {
+            if let Some(message) = message(frames) {
+                if outgoing.send(message).await.is_err() {
                     break 'serving;
                 }
             }
@@ -830,8 +852,20 @@ where
             Publication::Announced(announced) => {
                 deliver_announcement(self.application.as_ref(), subscriptions, announced).await
             }
-            Publication::Stored(change) => {
-                deliver_change(self.application.as_ref(), subscriptions, change).await
+            Publication::Stored { change, announced } => {
+                let mut events = Vec::new();
+                for announced in announced {
+                    events.extend(
+                        deliver_announcement(self.application.as_ref(), subscriptions, announced)
+                            .await,
+                    );
+                }
+                for event in change.iter() {
+                    events.extend(
+                        deliver_change(self.application.as_ref(), subscriptions, event).await,
+                    );
+                }
+                events
             }
             Publication::Ran {
                 origin: from,
@@ -1070,6 +1104,17 @@ fn refusal(
     ))
 }
 
+/// The frames a connection sends for one request or one publication, as one
+/// message: the frame alone, or a JSON array of the frames in order, which
+/// the client takes together. `None` when there are no frames.
+fn message(frames: Vec<String>) -> Option<String> {
+    match frames.len() {
+        0 => None,
+        1 => frames.into_iter().next(),
+        _ => Some(format!("[{}]", frames.join(","))),
+    }
+}
+
 /// The response frame that answers the request `id`.
 fn frame<R: Serialize>(id: Value, outcome: Result<R, ErrorObject>) -> String {
     let outcome = match outcome {
@@ -1128,11 +1173,17 @@ pub mod testing {
             .collect();
         let mut definitions = generator.take_definitions(true);
         definitions.values_mut().for_each(strip_annotations);
+        // A message the server sends is a response, a notification, or a batch of them.
+        let sent = json!({ "oneOf": [response, notification] });
+        let message = json!({
+            "oneOf": [sent, { "type": "array", "minItems": 2, "items": sent }],
+        });
         json!({
             "$schema": "https://json-schema.org/draft/2020-12/schema",
             "request": request,
             "response": response,
             "notification": notification,
+            "message": message,
             "error_codes": {
                 "parse_error": PARSE_ERROR,
                 "invalid_request": INVALID_REQUEST,

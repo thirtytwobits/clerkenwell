@@ -237,11 +237,12 @@ pub enum ChangeOperation {
     },
 }
 
-type Listener = Arc<dyn Fn(&ChangeEvent) + Send + Sync>;
+type Listener = Arc<dyn Fn(&[ChangeEvent]) + Send + Sync>;
 
-/// The in-process feed a store announces its changes on. Every listener hears
-/// every announcement. Commits that race may be announced out of generation
-/// order, so a listener orders one document's events by generation.
+/// The in-process feed a store announces its changes on: each change as the
+/// events of the documents it changed, together. Every listener hears every
+/// announcement. Commits that race may be announced out of generation order,
+/// so a listener orders one document's events by generation.
 #[derive(Default)]
 pub struct ChangeFeed {
     listeners: RwLock<Vec<Listener>>,
@@ -251,7 +252,7 @@ impl ChangeFeed {
     /// Adds `listener`, which hears every change announced from now on. A
     /// listener runs on the committing thread, so it hands work off rather
     /// than doing it.
-    pub fn listen(&self, listener: impl Fn(&ChangeEvent) + Send + Sync + 'static) {
+    pub fn listen(&self, listener: impl Fn(&[ChangeEvent]) + Send + Sync + 'static) {
         self.listeners
             .write()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -267,15 +268,15 @@ impl ChangeFeed {
             .is_empty()
     }
 
-    /// Tells every listener about `event`.
-    pub fn announce(&self, event: &ChangeEvent) {
+    /// Tells every listener about `change`, the events of one change.
+    pub fn announce(&self, change: &[ChangeEvent]) {
         let listeners = self
             .listeners
             .read()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .clone();
         for listener in listeners {
-            listener(event);
+            listener(change);
         }
     }
 }

@@ -257,7 +257,13 @@ export class RpcSocket {
   }
 
   private receive(raw: string): void {
-    const frame = JSON.parse(raw) as Response & Partial<RpcNotification>;
+    type Frame = Response & Partial<RpcNotification>;
+    const message = JSON.parse(raw) as Frame | Frame[];
+    // A batch holds the frames of one request or one change, taken together in order.
+    for (const frame of Array.isArray(message) ? message : [message]) this.receiveFrame(frame);
+  }
+
+  private receiveFrame(frame: Response & Partial<RpcNotification>): void {
     if (typeof frame.method === "string") {
       const notification = frame as RpcNotification;
       this.notificationListeners.forEach((listener) => listener(notification));

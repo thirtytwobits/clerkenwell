@@ -28,13 +28,12 @@ use std::time::Duration;
 
 use clerkenwell_axum::RpcFailure;
 use clerkenwell_doc::CollaborationReplica;
-use clerkenwell_events::Principal;
+use clerkenwell_events::{ChangeEvent, Principal};
 use clerkenwell_schema::CollaborationExchangeMode;
 use clerkenwell_session::transport::ProjectionErrorCode;
 use clerkenwell_session::{
-    announce_store_changes, AnnouncementFeed, AuthoringStates, Held, ModificationCounter, Modified,
-    NumberedSnapshot, ProjectionFailure, ProjectionHost, ProjectionRefusal, ProjectionRegistry,
-    ProjectionSubscription,
+    AuthoringStates, Held, ModificationCounter, Modified, NumberedSnapshot, ProjectionFailure,
+    ProjectionHost, ProjectionRefusal, ProjectionRegistry, ProjectionSubscription,
 };
 use clerkenwell_store::testing::MemoryStorage;
 use clerkenwell_store::{
@@ -124,7 +123,6 @@ pub struct Tasks {
     authoring: AuthoringStates,
     modifications: Arc<ModificationCounter>,
     /// Each change to a task, as the store announced it.
-    announcements: Arc<AnnouncementFeed<()>>,
     created: AtomicU64,
     /// The name of the list of tasks, which no document holds.
     name: Mutex<String>,
@@ -170,21 +168,12 @@ impl Tasks {
             .register(TASKS_STORE, storage)
             .expect("a new set holds no other store");
         let modifications = Arc::new(ModificationCounter::default());
-        let announcements = Arc::new(AnnouncementFeed::default());
-        announce_store_changes(
-            stores.changes(),
-            &[model::TASK_ENTITY],
-            modifications.clone(),
-            announcements.clone(),
-            |_| Some(()),
-        );
         Self {
             service,
             authoring: AuthoringStates::new(stores, GENERATED_COLLABORATION_SPECS, |_, _| {
                 Some(TASKS_STORE.to_owned())
             }),
             modifications,
-            announcements,
             created: AtomicU64::new(1),
             name: Mutex::new("Tasks".to_owned()),
         }
@@ -438,8 +427,9 @@ impl ProjectionHost for Tasks {
         &self.modifications
     }
 
-    fn announcements(&self) -> Option<&AnnouncementFeed<()>> {
-        Some(&self.announcements)
+    fn describe_stored(&self, event: &ChangeEvent) -> Option<(&'static [&'static str], ())> {
+        const TOUCHES: &[&str] = &[model::TASK_ENTITY];
+        (event.data.entity == model::TASK_ENTITY).then_some((TOUCHES, ()))
     }
 
     async fn snapshot(

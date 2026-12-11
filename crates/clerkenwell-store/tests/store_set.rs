@@ -87,9 +87,10 @@ fn every_store_announces_on_the_sets_feed_under_its_own_name() {
     let stores = CollaborationStores::new(PLANS, POLICY, key());
     let sources = Arc::new(Mutex::new(Vec::new()));
     let heard = sources.clone();
-    stores
-        .changes()
-        .listen(move |change| heard.lock().unwrap().push(change.source.clone()));
+    stores.changes().listen(move |change| {
+        let sources = change.iter().map(|event| event.source.clone());
+        heard.lock().unwrap().extend(sources);
+    });
 
     for name in ["first", "second"] {
         stores
