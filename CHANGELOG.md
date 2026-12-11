@@ -84,8 +84,9 @@
 - `@clerkenwell/client`'s `openLiveDocument` keeps a collaborative document's session in an
   authoring runtime in step with its store over a projection session: it gives the runtime each
   authoring state its watch delivers, and sends what the session holds unsent as frontier-fenced
-  imports. `LiveDocument.session` is the session's handle, an `AuthoringSessionHandle`, and
-  `onAccepted` reports the change the store journalled for each import.
+  imports. `LiveDocument.session` is the session's handle, an `AuthoringSessionHandle`,
+  `onAccepted` reports the change the store journalled for each import, and `flush` resolves
+  with whether the store holds everything the session holds.
   [`docs/architecture.md`](docs/architecture.md#typescript-packages) describes a live document.
 - `CollaborationService::revert` reverses a journalled change as a new change by the principal
   who asks. The reversal of an edit takes back what the edit changed and keeps what the document
