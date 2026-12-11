@@ -81,9 +81,9 @@ export class ProjectionClient<M extends ProjectionModel = ProjectionModel> imple
   }
 
   /**
-   * Reverses journalled changes as the session's principal, newest first, each
-   * by a new change. A change whose reversal is refused leaves the others
-   * reversed.
+   * Reverses journalled changes as the session's principal, newest first. The
+   * changes of one store are reversed as one change of the store, every one of
+   * them or none.
    */
   documentRevert(request: DocumentRevertRequest): Promise<DocumentReversals> {
     return this.socket.call("document.revert", request);

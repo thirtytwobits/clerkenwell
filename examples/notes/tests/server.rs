@@ -1,5 +1,6 @@
 //! Two clients editing one note through the notes server.
 
+use std::collections::VecDeque;
 use std::convert::Infallible;
 use std::sync::Arc;
 use std::time::Duration;
@@ -58,6 +59,8 @@ struct Client {
     socket: Socket,
     requests: u64,
     held: Option<Held>,
+    /// The frames of a message the client has read and has yet to take.
+    pending: VecDeque<Value>,
 }
 
 /// The accepted note a client holds.
@@ -78,6 +81,7 @@ impl Client {
             )),
             requests: 0,
             held: None,
+            pending: VecDeque::new(),
         }
     }
 
@@ -94,16 +98,24 @@ impl Client {
             socket: Socket::Ipc { send, receive },
             requests: 0,
             held: None,
+            pending: VecDeque::new(),
         }
     }
 
-    /// The next frame, after taking the update it carries.
+    /// The next frame, after taking the update it carries. The frames of a
+    /// batch the server sent as one message are taken in turn.
     async fn frame(&mut self) -> Value {
-        let text = tokio::time::timeout(Duration::from_secs(5), self.socket.read())
-            .await
-            .expect("a frame in time")
-            .expect("an open connection");
-        let frame: Value = serde_json::from_str(&text).expect("a JSON frame");
+        if self.pending.is_empty() {
+            let text = tokio::time::timeout(Duration::from_secs(5), self.socket.read())
+                .await
+                .expect("a message in time")
+                .expect("an open connection");
+            match serde_json::from_str(&text).expect("a JSON message") {
+                Value::Array(frames) => self.pending.extend(frames),
+                frame => self.pending.push_back(frame),
+            }
+        }
+        let frame = self.pending.pop_front().expect("a frame");
         let update = &frame["params"];
         match update["kind"].as_str() {
             Some("snapshot") if update["snapshot"]["projection"] == "notes.authoringState" => {

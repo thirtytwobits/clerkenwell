@@ -25,7 +25,7 @@ fn hear(service: &CollaborationService, heard: &Arc<Mutex<Vec<ChangeEvent>>>) {
     let heard = heard.clone();
     service
         .changes()
-        .listen(move |change| heard.lock().unwrap().push(change.clone()));
+        .listen(move |change| heard.lock().unwrap().extend_from_slice(change));
 }
 
 /// Removes the journal from the stored envelope of `resource_id`, leaving an

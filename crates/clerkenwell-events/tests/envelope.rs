@@ -86,23 +86,33 @@ fn a_change_event_names_its_document_and_its_actor_and_leaves_out_what_the_commi
     assert_eq!(decoded, change);
 }
 
+/// Every listener hears every announcement, in the order the feed made them,
+/// and hears the events of one change together.
 #[test]
 fn every_listener_hears_every_announcement_in_order() {
     let feed = ChangeFeed::default();
     assert!(!feed.is_heard());
-    let heard: Vec<Arc<Mutex<Vec<String>>>> = (0..2).map(|_| Arc::default()).collect();
+    let heard: Vec<Arc<Mutex<Vec<Vec<String>>>>> = (0..2).map(|_| Arc::default()).collect();
     for log in &heard {
         let log = log.clone();
-        feed.listen(move |change| log.lock().unwrap().push(change.id.clone()));
+        feed.listen(move |change| {
+            let ids = change.iter().map(|event| event.id.clone()).collect();
+            log.lock().unwrap().push(ids);
+        });
     }
     assert!(feed.is_heard());
-    let announced: Vec<ChangeEvent> = (1..=3)
-        .map(|generation| event("task-1", generation))
-        .collect();
+    let announced: Vec<Vec<ChangeEvent>> = vec![
+        vec![event("task-1", 1)],
+        vec![event("task-1", 2), event("task-2", 1)],
+        vec![event("task-1", 3)],
+    ];
     for change in &announced {
         feed.announce(change);
     }
-    let ids: Vec<String> = announced.iter().map(|change| change.id.clone()).collect();
+    let ids: Vec<Vec<String>> = announced
+        .iter()
+        .map(|change| change.iter().map(|event| event.id.clone()).collect())
+        .collect();
     for log in heard {
         assert_eq!(*log.lock().unwrap(), ids);
     }

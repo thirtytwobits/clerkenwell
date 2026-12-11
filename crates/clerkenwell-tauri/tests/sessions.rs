@@ -1,6 +1,6 @@
 //! The projection protocol over the plugin's commands, called as the webviews
 //! of an application on Tauri's test runtime.
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -35,6 +35,8 @@ struct Socket {
     session: u64,
     /// The messages of the session's channel.
     messages: mpsc::UnboundedReceiver<String>,
+    /// The frames of a message the test has read and has yet to take.
+    pending: VecDeque<String>,
 }
 
 async fn listen(server: &Arc<ProjectionServer<Counters>>) -> Endpoint {
@@ -103,6 +105,7 @@ async fn open(webview: Webview<MockRuntime>) -> Result<Socket, String> {
         webview,
         session,
         messages,
+        pending: VecDeque::new(),
     })
 }
 
@@ -116,9 +119,9 @@ async fn send_text(socket: &mut Socket, text: String) {
         .expect("send");
 }
 
-/// The next frame of the session, or `None` once the session has ended: its
-/// channel says so, or the plugin has dropped the channel.
-async fn read_text(socket: &mut Socket) -> Option<String> {
+/// The next message the server sent the session, or `None` once the session
+/// has ended: its channel says so, or the plugin has dropped the channel.
+async fn read_message(socket: &mut Socket) -> Option<String> {
     let message: Value =
         serde_json::from_str(&socket.messages.recv().await?).expect("a channel message");
     match message["event"].as_str() {

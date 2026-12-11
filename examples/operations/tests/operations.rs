@@ -748,20 +748,81 @@ async fn a_held_workspace_is_recovered_without_a_server() {
     assert_eq!(verified["id"], "task-1");
 }
 
-type Socket =
-    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+/// A WebSocket connection, and the frames of a message it has read that the
+/// test has yet to take.
+struct Socket {
+    stream: tokio_tungstenite::WebSocketStream<
+        tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+    >,
+    pending: std::collections::VecDeque<Value>,
+}
 
+impl std::ops::Deref for Socket {
+    type Target = tokio_tungstenite::WebSocketStream<
+        tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+    >;
+
+    fn deref(&self) -> &Self::Target {
+        &self.stream
+    }
+}
+
+impl std::ops::DerefMut for Socket {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.stream
+    }
+}
+
+async fn connect(url: String) -> Socket {
+    let (stream, _) = tokio_tungstenite::connect_async(url)
+        .await
+        .expect("a connection");
+    Socket {
+        stream,
+        pending: Default::default(),
+    }
+}
+
+/// The frames of `message`, in order: the frames of a batch, or the message
+/// itself.
+fn frames(message: &str) -> Vec<Value> {
+    match serde_json::from_str(message).expect("a JSON message") {
+        Value::Array(frames) => frames,
+        frame => vec![frame],
+    }
+}
+
+/// The next frame `socket` receives, taking the frames of a batch in turn.
 async fn next(socket: &mut Socket) -> Value {
-    loop {
-        let message = tokio::time::timeout(Duration::from_secs(5), socket.next())
+    while socket.pending.is_empty() {
+        let message = tokio::time::timeout(Duration::from_secs(5), socket.stream.next())
             .await
-            .expect("a frame in time")
+            .expect("a message in time")
             .expect("an open connection")
-            .expect("a frame");
+            .expect("a message");
         if let Message::Text(text) = message {
-            return serde_json::from_str(text.as_str()).expect("a JSON frame");
+            socket.pending.extend(frames(text.as_str()));
         }
     }
+    socket.pending.pop_front().expect("a frame")
+}
+
+/// The next `count` frames a session sends on `rx`, taking the frames of a
+/// batch in turn.
+async fn session_frames(
+    rx: &mut futures_channel::mpsc::Receiver<String>,
+    count: usize,
+) -> Vec<Value> {
+    let mut taken = Vec::new();
+    while taken.len() < count {
+        let message = tokio::time::timeout(Duration::from_secs(5), rx.next())
+            .await
+            .expect("a message in time")
+            .expect("an open session");
+        taken.extend(frames(&message));
+    }
+    assert_eq!(taken.len(), count, "{taken:?}");
+    taken
 }
 
 async fn subscribe(socket: &mut Socket, id: u64, projection: &str, params: Value) {
@@ -795,9 +856,7 @@ async fn a_subscriber_takes_the_change_of_an_edit_and_of_a_mutation_made_through
         .expect("a listener");
     let address = listener.local_addr().expect("an address");
     tokio::spawn(async move { axum::serve(listener, router).await });
-    let (mut socket, _) = tokio_tungstenite::connect_async(format!("ws://{address}/projections"))
-        .await
-        .expect("a connection");
+    let mut socket = connect(format!("ws://{address}/projections")).await;
     subscribe(&mut socket, 1, "tasks.list", json!({})).await;
     subscribe(
         &mut socket,
@@ -913,9 +972,7 @@ async fn history_watch_and_blame_deliver_the_same_accepted_record() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     tokio::spawn(async move { axum::serve(listener, router).await });
-    let (mut socket, _) = tokio_tungstenite::connect_async(format!("ws://{address}/events"))
-        .await
-        .unwrap();
+    let mut socket = connect(format!("ws://{address}/events")).await;
     let request = |id, params: Value| {
         Message::Text(
             json!({"jsonrpc":"2.0","id":id,"method":"document.watch","params":params})
@@ -953,14 +1010,7 @@ async fn history_watch_and_blame_deliver_the_same_accepted_record() {
     tx.send(request(3, input.clone()).into_text().unwrap().to_string())
         .await
         .unwrap();
-    let mut ipc = Vec::new();
-    for _ in 0..3 {
-        let text = tokio::time::timeout(Duration::from_secs(5), rx.next())
-            .await
-            .unwrap()
-            .unwrap();
-        ipc.push(serde_json::from_str::<Value>(&text).unwrap());
-    }
+    let ipc = session_frames(&mut rx, 3).await;
     assert_eq!(ipc[0]["result"]["cursor"], after);
     assert_eq!(&ipc[1]["params"]["event"], terminal);
     assert_eq!(ipc[2]["params"]["kind"], "end");
@@ -1022,9 +1072,7 @@ async fn a_session_reviewer_observes_and_accepts_a_clapham_agents_proposal() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     tokio::spawn(async move { axum::serve(listener, router).await });
-    let (mut socket, _) = tokio_tungstenite::connect_async(format!("ws://{address}/events"))
-        .await
-        .unwrap();
+    let mut socket = connect(format!("ws://{address}/events")).await;
     let rpc = |id: u32, method: &str, params: Value| {
         Message::Text(
             json!({"jsonrpc":"2.0","id":id,"method":method,"params":params})
@@ -1194,12 +1242,12 @@ async fn the_changes_of_a_reversal_are_reversed_newest_first() {
 }
 
 // A change the store does not reverse is reported as refused, with the code
-// of its refusal, and the other change of the request is reversed. The
-// refused change names a generation its task's journal does not hold.
+// of its refusal, and the other change of its store is withheld: neither
+// task is reversed. The refused change names a generation its task's journal
+// does not hold.
 #[tokio::test]
-async fn a_change_whose_reversal_is_refused_leaves_the_others_reversed() {
+async fn a_refused_reversal_withholds_the_other_changes_of_its_store() {
     let set = composed(server());
-    let original = title(&set, "task-1").await;
     let edit = retitle(&set, person(), "task-1", "Renamed").await;
     let mut unheld = retitle(&set, person(), "task-2", "Reread").await;
     unheld["generation"] = json!(99);
@@ -1207,11 +1255,15 @@ async fn a_change_whose_reversal_is_refused_leaves_the_others_reversed() {
     let request = revert("undo", &[&edit, &unheld]);
     let reverted = result(&set, "clerkenwell.document.revert", request).await;
 
-    assert_eq!(reverted["reversals"][0]["outcome"], "reversed");
+    assert_eq!(reverted["reversals"][0]["outcome"], "refused");
+    assert_eq!(
+        reverted["reversals"][0]["code"],
+        "collaboration_reversal_withheld"
+    );
     assert_eq!(reverted["reversals"][1]["outcome"], "refused");
     assert_eq!(reverted["reversals"][1]["code"], "history_unavailable");
     assert_eq!(reverted["reversals"][1]["change"], unheld);
-    assert_eq!(title(&set, "task-1").await, original);
+    assert_eq!(title(&set, "task-1").await, "Renamed");
     assert_eq!(title(&set, "task-2").await, "Reread");
 }
 
@@ -1321,19 +1373,32 @@ async fn a_session_reverses_changes_and_reports_an_unreachable_document_as_refus
     driver.await.unwrap();
 }
 
+/// Sends a request on a session and returns its result and the `then`
+/// frames the session sends after its response.
+async fn frame_exchange(
+    tx: &mut futures_channel::mpsc::Sender<String>,
+    rx: &mut futures_channel::mpsc::Receiver<String>,
+    method: &str,
+    params: Value,
+    then: usize,
+) -> (Value, Vec<Value>) {
+    tx.send(json!({"jsonrpc":"2.0","id":1,"method":method,"params":params}).to_string())
+        .await
+        .unwrap();
+    let mut frames = session_frames(rx, 1 + then).await;
+    let reply = frames.remove(0);
+    assert_eq!(reply["id"], 1, "{reply}");
+    assert!(reply["error"].is_null(), "{reply}");
+    (reply["result"].clone(), frames)
+}
+
 async fn frame_request(
     tx: &mut futures_channel::mpsc::Sender<String>,
     rx: &mut futures_channel::mpsc::Receiver<String>,
     method: &str,
     params: Value,
 ) -> Value {
-    tx.send(json!({"jsonrpc":"2.0","id":1,"method":method,"params":params}).to_string())
-        .await
-        .unwrap();
-    let reply: Value = serde_json::from_str(&rx.next().await.unwrap()).unwrap();
-    assert_eq!(reply["id"], 1, "{reply}");
-    assert!(reply["error"].is_null(), "{reply}");
-    reply["result"].clone()
+    frame_exchange(tx, rx, method, params, 0).await.0
 }
 
 #[tokio::test]
@@ -1430,8 +1495,15 @@ async fn authoring_presence_ends_on_unsubscribe_and_disconnect() {
     }
     let subscribe = json!({"projection":"tasks.authoringState","params":{"task_id":"task-1"}});
     for unsubscribe in [true, false] {
-        let sub = frame_request(&mut tx, &mut rx, "projection.subscribe", subscribe.clone()).await;
-        let snapshot: Value = serde_json::from_str(&rx.next().await.unwrap()).unwrap();
+        let (sub, then) = frame_exchange(
+            &mut tx,
+            &mut rx,
+            "projection.subscribe",
+            subscribe.clone(),
+            1,
+        )
+        .await;
+        let snapshot = &then[0];
         assert_eq!(snapshot["params"]["kind"], "snapshot");
         assert_eq!(
             agent_edit(&set, "Present").await.unwrap_err().code,

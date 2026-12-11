@@ -86,6 +86,45 @@ test("a notification reaches every listener and settles no request", async () =>
   await called;
 });
 
+// A batch's notifications reach the listeners in order, in the task the batch
+// arrives in: nothing is awaited between the push and the assertion.
+test("a batch's notifications reach listeners in order, together", async () => {
+  const { socket, latest } = fakeSocket();
+  const heard: unknown[] = [];
+  socket.addNotificationListener(({ params }) => heard.push(params));
+  const called = socket.call("slow");
+  latest().accept();
+  await settle();
+
+  latest().push([
+    { jsonrpc: "2.0", method: "projection.update", params: { kind: "patch", n: 1 } },
+    { jsonrpc: "2.0", method: "projection.update", params: { kind: "patch", n: 2 } }
+  ]);
+
+  assert.deepEqual(heard, [{ kind: "patch", n: 1 }, { kind: "patch", n: 2 }]);
+  latest().answer(0, null);
+  await called;
+});
+
+// A batch that holds a response settles its request, and its notifications
+// reach the listeners.
+test("a batch's response settles its request and its notifications reach listeners", async () => {
+  const { socket, latest } = fakeSocket();
+  const heard: unknown[] = [];
+  socket.addNotificationListener(({ params }) => heard.push(params));
+  const called = socket.call("projection.mutate");
+  latest().accept();
+  await settle();
+
+  latest().push([
+    { jsonrpc: "2.0", id: latest().request(0).id, result: { revision: 2 } },
+    { jsonrpc: "2.0", method: "projection.update", params: { kind: "patch" } }
+  ]);
+
+  assert.deepEqual(await called, { revision: 2 });
+  assert.deepEqual(heard, [{ kind: "patch" }]);
+});
+
 test("a request pending when the socket closes is rejected, and the socket reopens", async () => {
   let reopened = 0;
   const { socket, sockets, latest, timers } = fakeSocket({

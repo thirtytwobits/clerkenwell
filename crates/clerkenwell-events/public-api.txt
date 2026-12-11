@@ -52,9 +52,9 @@ field clerkenwell_events::ChangeEvent::traceparent: Option<String>
 struct clerkenwell_events::ChangeFeed { .. }
 derive clerkenwell_events::ChangeFeed: Default
 impl fmt::Debug for clerkenwell_events::ChangeFeed
-fn clerkenwell_events::ChangeFeed::announce(&self, event: &ChangeEvent)
+fn clerkenwell_events::ChangeFeed::announce(&self, change: &[ChangeEvent])
 fn clerkenwell_events::ChangeFeed::is_heard(&self) -> bool
-fn clerkenwell_events::ChangeFeed::listen(&self, listener: impl Fn(&ChangeEvent) + Send + Sync + 'static)
+fn clerkenwell_events::ChangeFeed::listen(&self, listener: impl Fn(&[ChangeEvent]) + Send + Sync + 'static)
 enum clerkenwell_events::ChangeKind
 derive clerkenwell_events::ChangeKind: Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize
 variant clerkenwell_events::ChangeKind::Baseline

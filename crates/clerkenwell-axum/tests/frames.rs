@@ -1,4 +1,5 @@
 //! The projection protocol over a pair of in-memory text channels.
+use std::collections::VecDeque;
 use std::convert::Infallible;
 use std::sync::Arc;
 use std::time::Duration;
@@ -13,9 +14,12 @@ mod protocol;
 use protocol::{begin_shutting_down, start, Counters};
 
 type Endpoint = Arc<ProjectionServer<Counters>>;
+/// A client's channels, and the frames of a message it has read that the
+/// test has yet to take.
 struct Socket {
     send: mpsc::Sender<String>,
     receive: mpsc::Receiver<String>,
+    pending: VecDeque<String>,
 }
 
 async fn listen(server: &Endpoint) -> Endpoint {
@@ -31,14 +35,18 @@ async fn connect_as(server: &Endpoint, id: &str) -> Socket {
         .try_serve_frames(incoming.map(Ok::<_, Infallible>), outgoing, principal)
         .expect("an admitted session");
     tokio::spawn(driver);
-    Socket { send, receive }
+    Socket {
+        send,
+        receive,
+        pending: VecDeque::new(),
+    }
 }
 
 async fn send_text(socket: &mut Socket, text: String) {
     socket.send.send(text).await.expect("send");
 }
 
-async fn read_text(socket: &mut Socket) -> Option<String> {
+async fn read_message(socket: &mut Socket) -> Option<String> {
     socket.receive.next().await
 }
 

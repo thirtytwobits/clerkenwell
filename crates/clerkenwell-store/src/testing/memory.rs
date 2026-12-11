@@ -7,8 +7,8 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     CollaborationAuditQuery, CollaborationAuditRecord, CollaborationDocumentId,
-    CollaborationStoragePort, JournalPosition, LoggedChange, StoreError, StoreResult,
-    StoredEnvelope,
+    CollaborationStoragePort, EnvelopeWrite, JournalPosition, LoggedChange, StoreError,
+    StoreResult, StoredEnvelope,
 };
 
 #[derive(Debug, Default)]
@@ -64,12 +64,14 @@ impl MemoryStorage {
         self.state().writes
     }
 
-    /// While `lose` holds, every swap reports that another writer won.
+    /// While `lose` holds, every write that keeps an envelope reports that
+    /// another writer won.
     pub fn lose_swaps(&self, lose: bool) {
         self.state().lose_swaps = lose;
     }
 
-    /// While `fail` holds, every swap fails and keeps nothing.
+    /// While `fail` holds, every write that keeps an envelope fails and keeps
+    /// nothing.
     pub fn fail_swaps(&self, fail: bool) {
         self.state().fail_swaps = fail;
     }
@@ -127,62 +129,58 @@ impl CollaborationStoragePort for MemoryStorage {
             .map(|stored| stored.version.clone()))
     }
 
-    fn compare_and_swap(
+    fn compare_and_write(
         &self,
-        document: &CollaborationDocumentId,
-        expected: Option<&str>,
-        bytes: &[u8],
-        changes: &[JournalPosition],
-    ) -> StoreResult<Option<String>> {
-        let source = self.source(document);
+        writes: &[EnvelopeWrite<'_>],
+    ) -> StoreResult<Option<Vec<Option<String>>>> {
         let mut state = self.state();
         state.writes += 1;
-        if state.fail_swaps {
-            return Err(StoreError::internal(format!(
-                "Could not keep the envelope at {source}."
-            )));
+        let keeps = writes.iter().any(|write| write.bytes().is_some());
+        if keeps && state.fail_swaps {
+            return Err(StoreError::internal(
+                "Could not keep the envelopes of the write.",
+            ));
         }
-        let current = state
-            .envelopes
-            .get(&source)
-            .map(|stored| stored.version.as_str());
-        if state.lose_swaps || current != expected {
+        let stands = |state: &MemoryState, write: &EnvelopeWrite<'_>| {
+            state
+                .envelopes
+                .get(&self.source(write.document()))
+                .map(|stored| stored.version.as_str())
+                == write.expected()
+        };
+        if (keeps && state.lose_swaps) || !writes.iter().all(|write| stands(&state, write)) {
             return Ok(None);
         }
-        state.next_version += 1;
-        let version = state.next_version.to_string();
-        state.envelopes.insert(
-            source,
-            StoredEnvelope {
-                version: version.clone(),
-                bytes: bytes.to_vec(),
-            },
-        );
-        state
-            .changes
-            .extend(JournalPosition::logged(changes).map(|position| (document.clone(), position)));
-        Ok(Some(version))
-    }
-
-    fn compare_and_remove(
-        &self,
-        document: &CollaborationDocumentId,
-        expected: &str,
-    ) -> StoreResult<bool> {
-        let source = self.source(document);
-        let mut state = self.state();
-        state.writes += 1;
-        if state
-            .envelopes
-            .get(&source)
-            .map(|stored| stored.version.as_str())
-            != Some(expected)
-        {
-            return Ok(false);
+        let mut versions = Vec::with_capacity(writes.len());
+        for write in writes {
+            let source = self.source(write.document());
+            match write.bytes() {
+                Some(bytes) => {
+                    state.next_version += 1;
+                    let version = state.next_version.to_string();
+                    state.envelopes.insert(
+                        source,
+                        StoredEnvelope {
+                            version: version.clone(),
+                            bytes: bytes.to_vec(),
+                        },
+                    );
+                    versions.push(Some(version));
+                }
+                None => {
+                    state.envelopes.remove(&source);
+                    versions.push(None);
+                }
+            }
+            let document = write.document();
+            state.changes.extend(
+                write
+                    .logged()
+                    .into_iter()
+                    .map(|position| (document.clone(), position)),
+            );
         }
-        state.envelopes.remove(&source);
-        state.changes.push((document.clone(), None));
-        Ok(true)
+        Ok(Some(versions))
     }
 
     fn change_log(&self, after: u64, limit: usize) -> StoreResult<Vec<LoggedChange>> {

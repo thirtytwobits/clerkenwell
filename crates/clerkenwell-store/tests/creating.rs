@@ -30,7 +30,7 @@ fn empty() -> (CollaborationService, Arc<Mutex<Vec<ChangeEvent>>>) {
     let log = heard.clone();
     service
         .changes()
-        .listen(move |change| log.lock().unwrap().push(change.clone()));
+        .listen(move |change| log.lock().unwrap().extend_from_slice(change));
     (service, heard)
 }
 

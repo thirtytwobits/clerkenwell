@@ -46,7 +46,7 @@ pub(crate) fn contribute(
     contribution.typed_operation(
         declared::<RevertRequest, Reversals>(
             REVERT,
-            "Reverses journalled changes of collaborative documents as new changes by the caller: takes the changes in the order they were made and reverses them newest first. Reports each change as reversed, unchanged or refused.",
+            "Reverses journalled changes of collaborative documents as new changes by the caller: takes the changes in the order they were made and reverses them newest first, the changes of each store as one change of the store. Reports each change as reversed, unchanged or refused.",
             Effect::Mutation,
             DOCUMENTS_WRITE,
         )

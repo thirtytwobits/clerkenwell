@@ -12,8 +12,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 /// snapshot from reading the data it saves, and reads [`Self::last`] for a
 /// snapshot while holding the same, so that a snapshot holds every
 /// modification numbered up to the number it reports and none after it.
-/// Store-backed projections using [`crate::announce_store_changes`] can
-/// instead report a lower bound and refresh the value on each announcement.
+/// Store-backed projections whose host describes its stores' changes, in
+/// [`ProjectionHost::describe_stored`](crate::ProjectionHost::describe_stored),
+/// can instead report a lower bound and refresh the value on each
+/// announcement.
 #[derive(Debug, Default)]
 pub struct ModificationCounter {
     last: AtomicU64,

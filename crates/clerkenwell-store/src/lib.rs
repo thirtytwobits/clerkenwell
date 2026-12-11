@@ -46,6 +46,7 @@ pub use proposals::{
 };
 mod residency;
 mod revert;
+mod several;
 pub use revert::CollaborationRevert;
 mod version;
 
@@ -643,6 +644,60 @@ impl JournalPosition {
     }
 }
 
+/// One document's part of a [`CollaborationStoragePort::compare_and_write`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EnvelopeWrite<'a> {
+    /// Keeps `bytes` as `document`'s envelope over the version `expected`
+    /// (`None`: nothing is stored), and logs an entry for each of `changes`,
+    /// in order, or one entry that names no position when `changes` is
+    /// empty.
+    Keep {
+        document: &'a CollaborationDocumentId,
+        expected: Option<&'a str>,
+        bytes: &'a [u8],
+        changes: &'a [JournalPosition],
+    },
+    /// Removes `document`'s envelope at the version `expected`, and logs one
+    /// entry, which names no position.
+    Remove {
+        document: &'a CollaborationDocumentId,
+        expected: &'a str,
+    },
+}
+
+impl<'a> EnvelopeWrite<'a> {
+    pub fn document(&self) -> &'a CollaborationDocumentId {
+        match self {
+            Self::Keep { document, .. } | Self::Remove { document, .. } => document,
+        }
+    }
+
+    /// The version the write expects its document's envelope at: `None` when
+    /// it expects none.
+    pub fn expected(&self) -> Option<&'a str> {
+        match self {
+            Self::Keep { expected, .. } => *expected,
+            Self::Remove { expected, .. } => Some(expected),
+        }
+    }
+
+    /// The bytes the write keeps: `None` for a removal.
+    pub fn bytes(&self) -> Option<&'a [u8]> {
+        match self {
+            Self::Keep { bytes, .. } => Some(bytes),
+            Self::Remove { .. } => None,
+        }
+    }
+
+    /// The position each entry the write logs names, in order.
+    pub fn logged(&self) -> Vec<Option<JournalPosition>> {
+        match self {
+            Self::Keep { changes, .. } => JournalPosition::logged(changes).collect(),
+            Self::Remove { .. } => vec![None],
+        }
+    }
+}
+
 /// One entry of a store's change log.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LoggedChange {
@@ -690,29 +745,63 @@ pub trait CollaborationStoragePort: std::fmt::Debug + Send + Sync {
     /// the bytes.
     fn stamp(&self, source: &str) -> StoreResult<Option<String>>;
 
+    /// Makes every one of `writes` or none of them, in one step, and returns
+    /// the version each leaves its document's envelope at: `None` for a
+    /// removal. A version is one the port gives to no other bytes of its
+    /// document. The change log takes the entries of each write, in the order
+    /// of `writes`. Returns `None` and changes nothing when the stored
+    /// version of any document is not the one its write expects. `writes`
+    /// names each document at most once.
+    fn compare_and_write(
+        &self,
+        writes: &[EnvelopeWrite<'_>],
+    ) -> StoreResult<Option<Vec<Option<String>>>>;
+
     /// Keeps `bytes` as `document`'s envelope if its stored version is still
-    /// `expected` (`None`: nothing is stored), and returns their version,
-    /// which the port gives to no other bytes of `document`. A kept swap
-    /// appends one entry to the change log for each of `changes`, in order,
-    /// or one entry that names no position when `changes` is empty. Returns
-    /// `None` and changes nothing when the stored version has moved.
+    /// `expected` (`None`: nothing is stored), and returns their version: the
+    /// [`compare_and_write`](Self::compare_and_write) of one
+    /// [`EnvelopeWrite::Keep`].
     fn compare_and_swap(
         &self,
         document: &CollaborationDocumentId,
         expected: Option<&str>,
         bytes: &[u8],
         changes: &[JournalPosition],
-    ) -> StoreResult<Option<String>>;
+    ) -> StoreResult<Option<String>> {
+        let write = EnvelopeWrite::Keep {
+            document,
+            expected,
+            bytes,
+            changes,
+        };
+        match self.compare_and_write(&[write])? {
+            None => Ok(None),
+            Some(versions) => versions
+                .into_iter()
+                .next()
+                .flatten()
+                .map(Some)
+                .ok_or_else(|| {
+                    StoreError::internal(format!(
+                        "The storage port kept the envelope of {}/{} without a version.",
+                        document.entity, document.resource_id
+                    ))
+                }),
+        }
+    }
 
     /// Removes `document`'s envelope if its stored version is still
-    /// `expected`, and appends one entry to the change log, which names
-    /// `document` and no position. Returns false and changes nothing when
-    /// the stored version has moved.
+    /// `expected`: the [`compare_and_write`](Self::compare_and_write) of one
+    /// [`EnvelopeWrite::Remove`]. Returns false and changes nothing when the
+    /// stored version has moved.
     fn compare_and_remove(
         &self,
         document: &CollaborationDocumentId,
         expected: &str,
-    ) -> StoreResult<bool>;
+    ) -> StoreResult<bool> {
+        let write = EnvelopeWrite::Remove { document, expected };
+        Ok(self.compare_and_write(&[write])?.is_some())
+    }
 
     /// The entries of the change log whose sequence is greater than `after`,
     /// oldest first, and at most `limit` of them.
@@ -1533,10 +1622,9 @@ impl CollaborationService {
         let Some(accepted) = accepted else {
             return Ok(CollaborationCommitOutcome::Stale);
         };
-        if let Some(event) = closed {
-            self.publish_change(&event)
-        }
-        self.publish_change(&head.event);
+        // A migration's commit closes the incarnation it leaves in the same write.
+        let change: Vec<ChangeEvent> = closed.into_iter().chain([head.event]).collect();
+        self.publish_change(&change);
         Ok(CollaborationCommitOutcome::Accepted(accepted))
     }
 
@@ -2610,7 +2698,7 @@ impl CollaborationService {
             }
         } else if self.remove(document, &stored.version)? {
             let deleted = self.event(ChangeKind::Deleted, document, "", deletion.actor, None);
-            self.publish_change(&deleted);
+            self.publish_change(std::slice::from_ref(&deleted));
             return Ok(Some(CollaborationDeletion {
                 version,
                 change: None,
@@ -2981,7 +3069,7 @@ impl CollaborationService {
                 "resource_id": document.resource_id,
             })));
         }
-        self.publish_change(&head.event);
+        self.publish_change(std::slice::from_ref(&head.event));
         Ok(evidence)
     }
 

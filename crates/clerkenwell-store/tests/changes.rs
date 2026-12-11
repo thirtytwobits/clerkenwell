@@ -29,7 +29,7 @@ fn heard_service() -> (CollaborationService, Arc<Mutex<Vec<ChangeEvent>>>) {
     let log = heard.clone();
     service
         .changes()
-        .listen(move |change| log.lock().unwrap().push(change.clone()));
+        .listen(move |change| log.lock().unwrap().extend_from_slice(change));
     (service, heard)
 }
 
@@ -629,9 +629,9 @@ fn resetting_unreadable_bytes_announces_one_deletion_without_a_cursor() {
         .unwrap();
     let heard = Arc::new(Mutex::new(Vec::new()));
     let log = heard.clone();
-    service.changes().listen(move |event| {
+    service.changes().listen(move |change| {
         assert!(storage.read(&source).unwrap().is_none());
-        log.lock().unwrap().push(event.clone());
+        log.lock().unwrap().extend_from_slice(change);
     });
     service.reset(&operator(), &doc).unwrap();
     service.reset(&operator(), &doc).unwrap();
@@ -929,7 +929,7 @@ fn reset_removes_an_invalid_journal_head_and_announces_no_resume_cursor() {
     let heard = notifications.clone();
     service
         .changes()
-        .listen(move |event| heard.lock().unwrap().push(event.clone()));
+        .listen(move |change| heard.lock().unwrap().extend_from_slice(change));
 
     for complete in [true, false] {
         for (path, value) in [
@@ -1002,7 +1002,7 @@ fn reset_preserves_a_readable_history_when_the_tombstone_write_fails() {
     let heard = notifications.clone();
     service
         .changes()
-        .listen(move |event| heard.lock().unwrap().push(event.clone()));
+        .listen(move |change| heard.lock().unwrap().extend_from_slice(change));
 
     storage.fail_swaps(true);
     assert!(service.reset(&operator(), &doc).is_err());

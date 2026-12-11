@@ -13,12 +13,11 @@ use std::sync::Arc;
 use axum::http::request::Parts;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use clerkenwell_axum::RpcFailure;
-use clerkenwell_events::{ActorKind, Principal};
+use clerkenwell_events::{ActorKind, ChangeEvent, Principal};
 use clerkenwell_session::transport::ProjectionErrorCode;
 use clerkenwell_session::{
-    announce_store_changes, AnnouncementFeed, AuthoringStates, Held, ModificationCounter, Modified,
-    NumberedSnapshot, ProjectionFailure, ProjectionHost, ProjectionRefusal, ProjectionRegistry,
-    ProjectionSubscription,
+    AuthoringStates, Held, ModificationCounter, Modified, NumberedSnapshot, ProjectionFailure,
+    ProjectionHost, ProjectionRefusal, ProjectionRegistry, ProjectionSubscription,
 };
 use clerkenwell_store::{
     CollaborationCandidate, CollaborationDocumentCreation, CollaborationDocumentId,
@@ -69,7 +68,6 @@ pub struct NotesServer {
     service: CollaborationService,
     authoring: AuthoringStates,
     modifications: Arc<ModificationCounter>,
-    announcements: Arc<AnnouncementFeed<()>>,
     created: AtomicU64,
 }
 
@@ -82,21 +80,12 @@ impl Default for NotesServer {
             .register(NOTES_STORE, MemoryStorage::default())
             .expect("a new set holds no other store");
         let modifications = Arc::new(ModificationCounter::default());
-        let announcements = Arc::new(AnnouncementFeed::default());
-        announce_store_changes(
-            stores.changes(),
-            &[NOTE_ENTITY],
-            modifications.clone(),
-            announcements.clone(),
-            |_| Some(()),
-        );
         Self {
             service,
             authoring: AuthoringStates::new(stores, GENERATED_COLLABORATION_SPECS, |_, _| {
                 Some(NOTES_STORE.to_owned())
             }),
             modifications,
-            announcements,
             created: AtomicU64::new(1),
         }
     }
@@ -221,8 +210,9 @@ impl ProjectionHost for NotesServer {
         &self.modifications
     }
 
-    fn announcements(&self) -> Option<&AnnouncementFeed<()>> {
-        Some(&self.announcements)
+    fn describe_stored(&self, event: &ChangeEvent) -> Option<(&'static [&'static str], ())> {
+        const TOUCHES: &[&str] = &[NOTE_ENTITY];
+        (event.data.entity == NOTE_ENTITY).then_some((TOUCHES, ()))
     }
 
     async fn snapshot(

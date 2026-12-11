@@ -7,8 +7,8 @@ use clerkenwell_events::Principal;
 use clerkenwell_fs_kernel::hashing::sha256_hex;
 use clerkenwell_store::{
     CollaborationAuditEvent, CollaborationAuditQuery, CollaborationAuditRecord,
-    CollaborationDocumentId, CollaborationStoragePort, JournalPosition, LoggedChange, StoreError,
-    StoreResult, StoredEnvelope,
+    CollaborationDocumentId, CollaborationStoragePort, EnvelopeWrite, JournalPosition,
+    LoggedChange, StoreError, StoreResult, StoredEnvelope,
 };
 use rusqlite::{params, OptionalExtension, TransactionBehavior};
 
@@ -19,10 +19,10 @@ const EVIDENCE: &str = "evidence/";
 /// envelopes, audit records and the entries of the change log are rows.
 ///
 /// An envelope's version is the SHA-256 of its bytes, and its stamp is its version, read without
-/// its bytes. A swap or a removal is one transaction, which changes the envelope's row only
-/// while the row holds the version the writer read, and appends the write's entries to the
-/// change log. A source is the document's entity and resource with a `/` between them, each `%`
-/// and `/` of the entity percent-encoded.
+/// its bytes. A write is one transaction, which changes each envelope's row only while every
+/// row holds the version the writer read, and appends the write's entries to the change log. A
+/// source is the document's entity and resource with a `/` between them, each `%` and `/` of the
+/// entity percent-encoded.
 #[derive(Debug, Clone)]
 pub struct SqliteCollaborationStorage {
     database: Database,
@@ -155,72 +155,61 @@ impl CollaborationStoragePort for SqliteCollaborationStorage {
             .map_err(failed(format_args!("stamp the envelope at {source}")))
     }
 
-    fn compare_and_swap(
+    fn compare_and_write(
         &self,
-        document: &CollaborationDocumentId,
-        expected: Option<&str>,
-        bytes: &[u8],
-        changes: &[JournalPosition],
-    ) -> StoreResult<Option<String>> {
-        let version = sha256_hex(bytes);
+        writes: &[EnvelopeWrite<'_>],
+    ) -> StoreResult<Option<Vec<Option<String>>>> {
+        let versions: Vec<Option<String>> = writes
+            .iter()
+            .map(|write| write.bytes().map(sha256_hex))
+            .collect();
         let mut connection = self.database.connection();
         let kept = (|| {
             let writing = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let kept = match expected {
-                None => writing.execute(
-                    "INSERT INTO envelope (entity, resource, version, bytes)
-                     VALUES (?1, ?2, ?3, ?4) ON CONFLICT DO NOTHING",
-                    params![document.entity, document.resource_id, version, bytes],
-                ),
-                Some(expected) => writing.execute(
-                    "UPDATE envelope SET version = ?3, bytes = ?4
-                     WHERE entity = ?1 AND resource = ?2 AND version = ?5",
-                    params![
-                        document.entity,
-                        document.resource_id,
-                        version,
-                        bytes,
-                        expected
-                    ],
-                ),
-            }? == 1;
-            if kept {
-                for position in JournalPosition::logged(changes) {
+            for (write, version) in writes.iter().zip(&versions) {
+                let document = write.document();
+                let changed = match (write.bytes(), write.expected()) {
+                    (Some(bytes), None) => writing.execute(
+                        "INSERT INTO envelope (entity, resource, version, bytes)
+                         VALUES (?1, ?2, ?3, ?4) ON CONFLICT DO NOTHING",
+                        params![document.entity, document.resource_id, version, bytes],
+                    ),
+                    (Some(bytes), Some(expected)) => writing.execute(
+                        "UPDATE envelope SET version = ?3, bytes = ?4
+                         WHERE entity = ?1 AND resource = ?2 AND version = ?5",
+                        params![
+                            document.entity,
+                            document.resource_id,
+                            version,
+                            bytes,
+                            expected
+                        ],
+                    ),
+                    (None, expected) => writing.execute(
+                        "DELETE FROM envelope WHERE entity = ?1 AND resource = ?2 AND version = ?3",
+                        params![document.entity, document.resource_id, expected],
+                    ),
+                }?;
+                // Dropping the transaction rolls back the writes before this one.
+                if changed != 1 {
+                    return Ok(false);
+                }
+                for position in write.logged() {
                     log(&writing, document, position.as_ref())?;
                 }
             }
             writing.commit()?;
-            Ok(kept)
+            Ok(true)
         })()
         .map_err(failed(format_args!(
-            "keep the envelope at {}",
-            self.source(document)
+            "write the envelopes at {}",
+            writes
+                .iter()
+                .map(|write| self.source(write.document()))
+                .collect::<Vec<_>>()
+                .join(", ")
         )))?;
-        Ok(kept.then_some(version))
-    }
-
-    fn compare_and_remove(
-        &self,
-        document: &CollaborationDocumentId,
-        expected: &str,
-    ) -> StoreResult<bool> {
-        let mut connection = self.database.connection();
-        (|| {
-            let writing = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let removed = writing.execute(
-                "DELETE FROM envelope WHERE entity = ?1 AND resource = ?2 AND version = ?3",
-                params![document.entity, document.resource_id, expected],
-            )? == 1;
-            if removed {
-                log(&writing, document, None)?;
-            }
-            writing.commit()?;
-            Ok(removed)
-        })()
-        .map_err(failed(format_args!(
-            "remove the envelope at {}",
-            self.source(document)
-        )))
+        Ok(kept.then_some(versions))
     }
 
     fn change_log(&self, after: u64, limit: usize) -> StoreResult<Vec<LoggedChange>> {
