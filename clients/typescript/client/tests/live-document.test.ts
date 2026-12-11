@@ -114,12 +114,45 @@ test("flush sends an edit without waiting for the delay", async () => {
   await live.opened;
 
   edit((board) => renameTask(board, "task-1", "Sent at once"));
-  await live.flush();
+  const held = await live.flush();
 
+  assert.equal(held, true);
   assert.equal(host.imports.length, 1);
   assert.equal(titles().get("task-1"), "Sent at once");
   assert.equal(live.session?.state().status, "clean");
   assert.deepEqual(timers.pendingDelays().filter((delay) => delay === DELAY_MS), []);
+});
+
+test("flush resolves with false when the store refuses what the document held", async () => {
+  const { host, live, titles, edit } = setup();
+  await live.opened;
+  host.answers.push("refuse");
+
+  edit((board) => renameTask(board, "task-1", "Refused"));
+  const held = await live.flush();
+
+  assert.equal(held, false);
+  assert.notEqual(titles().get("task-1"), "Refused");
+  assert.equal(await live.flush(), false);
+});
+
+test("flush resolves with false when the connection that carried the document's import is lost", async () => {
+  const { host, live, edit } = setup();
+  await live.opened;
+  host.answers.push("lose");
+
+  edit((board) => renameTask(board, "task-1", "Lost"));
+  const held = await live.flush();
+
+  assert.equal(held, false);
+});
+
+test("flush resolves with true when the document holds nothing unsent", async () => {
+  const { host, live } = setup();
+  await live.opened;
+
+  assert.equal(await live.flush(), true);
+  assert.equal(host.imports.length, 0);
 });
 
 test("an edit made while an import is on its way is sent after the import, and both are kept", async () => {

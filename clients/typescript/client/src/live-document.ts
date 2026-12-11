@@ -113,10 +113,11 @@ export interface LiveDocument<TDraft, TTextFieldPath extends string = string> {
   readonly opened: Promise<void>;
   /**
    * Sends what the session holds unsent without waiting for the delay.
-   * Resolves once the store has accepted it, has refused it, or the
-   * connection that carried it is lost.
+   * Resolves with true once the store holds everything the session holds,
+   * and with false once the store has refused some of it or the connection
+   * that carried it is lost.
    */
-  flush(): Promise<void>;
+  flush(): Promise<boolean>;
   /**
    * Sends what the session holds unsent, ends the watch and releases the
    * replica. A session the store has not accepted everything of stays in the
@@ -207,20 +208,20 @@ implements LiveDocument<TDraft, TTextFieldPath> {
     return this.#unaccepted ?? this.#unwatched;
   }
 
-  async flush(): Promise<void> {
+  async flush(): Promise<boolean> {
     // A bound text edit reaches the session's draft in a microtask of its own.
     await Promise.resolve();
     for (;;) {
       this.#cancelTimer();
       if (this.#sending === null) {
         if (this.#unsent() === undefined) {
-          return;
+          return this.#unaccepted === undefined;
         }
         this.#begin();
       }
       await this.#sending;
       if (this.#awaitsConnection) {
-        return;
+        return false;
       }
     }
   }
