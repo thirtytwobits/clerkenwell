@@ -6,12 +6,13 @@ use std::time::Duration;
 
 use clerkenwell_axum::{ProjectionServer, ServerStopping};
 use clerkenwell_events::{ActorKind, Principal};
+use clerkenwell_session::{Caller, ConnectionId};
 use futures_channel::mpsc;
 use futures_util::{SinkExt, StreamExt};
 
 #[path = "support/protocol.rs"]
 mod protocol;
-use protocol::{begin_shutting_down, start, Counters};
+use protocol::{begin_shutting_down, closed, connect, reset_at_gate, start, Counters};
 
 type Endpoint = Arc<ProjectionServer<Counters>>;
 /// A client's channels, and the frames of a message it has read that the
@@ -104,4 +105,46 @@ async fn a_failed_input_or_output_ends_the_session() {
     tokio::time::timeout(Duration::from_secs(5), run)
         .await
         .expect("output error ends the session");
+}
+
+// A session that ends while a command it started runs is reported to the
+// host once the command has run. The test sends the command, which waits at a
+// gate, closes the client's input after it, waits for the server to close the
+// session's output, and only then opens the gate.
+#[tokio::test]
+async fn the_host_hears_a_session_ended_once_its_running_command_has_run() {
+    let (url, server) = start(8).await;
+    let counters = server.application();
+    let mut socket = connect(&url).await;
+    reset_at_gate(&mut socket, 1, "a", "held").await;
+    socket.send.close().await.expect("close");
+    assert!(closed(&mut socket).await);
+    assert!(counters.ended().is_empty());
+
+    counters.open("held");
+    counters.connection_ended().await;
+    assert_eq!(
+        counters.ended(),
+        [counters.callers()[0].expect("a connection")]
+    );
+}
+
+// A command the application runs for a caller reaches the host with the
+// caller's connection.
+#[tokio::test]
+async fn a_command_the_application_runs_reaches_the_host_on_its_caller_s_connection() {
+    let (_, server) = start(8).await;
+    let connection = ConnectionId::allocate();
+    let operator = Principal::new("operator", ActorKind::Service);
+    let caller = Caller::new(operator, Some(connection));
+    server
+        .command(
+            &caller,
+            "counter.reset",
+            serde_json::json!({ "counter_id": "a" }),
+            |result| serde_json::to_value(result),
+        )
+        .await
+        .expect("the reset");
+    assert_eq!(server.application().callers(), [Some(connection)]);
 }

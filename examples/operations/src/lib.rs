@@ -32,8 +32,9 @@ use clerkenwell_events::{ChangeEvent, Principal};
 use clerkenwell_schema::CollaborationExchangeMode;
 use clerkenwell_session::transport::ProjectionErrorCode;
 use clerkenwell_session::{
-    AuthoringStates, Held, ModificationCounter, Modified, NumberedSnapshot, ProjectionFailure,
-    ProjectionHost, ProjectionRefusal, ProjectionRegistry, ProjectionSubscription,
+    AuthoringStates, Caller, Held, ModificationCounter, Modified, NumberedSnapshot,
+    ProjectionFailure, ProjectionHost, ProjectionRefusal, ProjectionRegistry,
+    ProjectionSubscription,
 };
 use clerkenwell_store::testing::MemoryStorage;
 use clerkenwell_store::{
@@ -364,9 +365,10 @@ impl ProjectionHost for Tasks {
 
     fn history_store(
         &self,
-        principal: &Principal,
+        caller: &Caller,
         request: &clerkenwell_session::history::WatchRequest,
     ) -> Option<CollaborationService> {
+        let principal = caller.principal();
         (request.entity == TASK.name
             && request.store.is_empty()
             && may_read_task(&principal.id, &request.id))
@@ -375,10 +377,11 @@ impl ProjectionHost for Tasks {
 
     fn proposal_store(
         &self,
-        principal: &Principal,
+        caller: &Caller,
         target: &clerkenwell_session::proposals::ProposalTarget,
         access: clerkenwell_session::proposals::ProposalAccess,
     ) -> Option<CollaborationService> {
+        let principal = caller.principal();
         (target.entity == TASK.name
             && target.store.is_empty()
             && may_read_task(&principal.id, &target.id)
@@ -399,9 +402,10 @@ impl ProjectionHost for Tasks {
 
     fn reversal_store(
         &self,
-        principal: &Principal,
+        caller: &Caller,
         target: &clerkenwell_session::reversals::RevertTarget,
     ) -> Option<CollaborationService> {
+        let principal = caller.principal();
         (target.change.entity == TASK.name
             && target.store.is_empty()
             && may_read_task(&principal.id, &target.change.resource_id)
@@ -434,6 +438,7 @@ impl ProjectionHost for Tasks {
 
     async fn snapshot(
         &self,
+        _caller: &Caller,
         projection: &str,
         _params: &Value,
         _held: Option<&()>,
@@ -466,10 +471,11 @@ impl ProjectionHost for Tasks {
 
     async fn mutate(
         &self,
-        principal: &Principal,
+        caller: &Caller,
         mutation: &str,
         params: Value,
     ) -> Result<Modified<ProjectionTransportMutationResult>, RpcFailure> {
+        let principal = caller.principal();
         let result = match mutation {
             TASK_CREATE_MUTATION => self
                 .create(principal, decode(params)?)
@@ -501,10 +507,11 @@ impl ProjectionHost for Tasks {
 
     async fn command(
         &self,
-        principal: &Principal,
+        caller: &Caller,
         command: &str,
         params: Value,
     ) -> Result<Modified<ProjectionTransportCommandResult>, RpcFailure> {
+        let principal = caller.principal();
         let result = match command {
             // Each change it made reaches the task list as the store announces it.
             TASK_CLOSE_ALL_COMMAND => {

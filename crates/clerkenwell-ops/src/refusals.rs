@@ -7,12 +7,13 @@ use clerkenwell_session::ProjectionFailure;
 use clerkenwell_store::{StoreError, StoreErrorKind};
 use serde_json::Value;
 
-use crate::host::Invalid;
+use crate::host::{Invalid, Unavailable};
 
 /// The codes a document or recovery operation's store refuses with.
 pub(crate) const STORE_REFUSALS: &[(&str, Category)] = &[
     ("collaboration_document_not_found", Category::NotFound),
     ("not_found", Category::NotFound),
+    ("store_unavailable", Category::Unavailable),
     ("history_unavailable", Category::NotFound),
     ("collaboration_document_exists", Category::Conflict),
     ("collaboration_revision", Category::Conflict),
@@ -144,6 +145,17 @@ pub(crate) fn invalid(invalid: Invalid) -> Refusal {
     let (code, category) = VALIDATION_FAILED;
     let mut refusal = Refusal::new(code, category, invalid.message);
     refusal.details = invalid.details;
+    refusal
+}
+
+/// The refusal of a store the application could not ready.
+pub(crate) fn unavailable(unavailable: Unavailable) -> Refusal {
+    let mut refusal = Refusal::not_dispatched(
+        "store_unavailable",
+        Category::Unavailable,
+        unavailable.message,
+    );
+    refusal.details = unavailable.details;
     refusal
 }
 

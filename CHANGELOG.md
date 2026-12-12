@@ -4,6 +4,13 @@
 
 ### Breaking
 
+- A host's `snapshot`, `mutate`, `command`, `history_store`, `proposal_store` and
+  `reversal_store` take the `Caller` that makes the request in place of its principal: the
+  principal, and the connection that carries the request. `run_mutation`, `run_command`,
+  `ProjectionServer::mutate` and `ProjectionServer::command` take a `Caller`, and
+  `ProjectionSubscriptions` holds the caller of its connection.
+- `OperationsHost::caller` maps a grant to the caller its calls are made by, in place of
+  `OperationsHost::principal`. Document and recovery operations declare `store_unavailable`.
 - `CollaborationStoragePort::compare_and_write` writes several envelopes all or none, and an
   adapter implements it in place of `compare_and_swap` and `compare_and_remove`, which the trait
   provides through it.
@@ -44,6 +51,13 @@
 
 ### Added
 
+- Each session of a `ProjectionServer` is carried by a connection of its own, which its requests
+  reach the host on. `ProjectionHost::disconnected` tells the host a session has ended, once every
+  command the session started has run. `ConnectionId::allocate` gives an application's own
+  connection an id no session has. A `ConnectionId` serialises as a number.
+- `OperationsHost::ready_store` readies a store for the caller of an operation before the
+  operation looks the store up. A store the application cannot ready refuses the operation as
+  `store_unavailable`.
 - `CollaborationService::together` commits what a closure commits as one change of the store: one
   write of every document the closure changes, kept all or none, whose events the store announces
   together.

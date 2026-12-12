@@ -1,9 +1,10 @@
 //! Authorised history reads and resumable Clapham record streams.
 use crate::{
+    caller_of,
     documents::{declared, located, GetInput},
     host::OperationsHost,
     policies::DocumentScope,
-    principal, refusals, DOCUMENTS_READ,
+    refusals, DOCUMENTS_READ,
 };
 use clapham::{Call, Contribution, Effect, Refusal};
 use clerkenwell_events::{ChangeCursor, ChangeEvent, ChangeSegment};
@@ -82,10 +83,16 @@ pub(crate) fn contribute(
         move |call: Call, input: History| {
             let (authoring, host) = (states.clone(), identity.clone());
             async move {
-                principal(&*host, &call)?;
+                let caller = caller_of(&*host, &call)?;
                 let target = input.document;
-                let (_, service, doc) =
-                    located(&authoring, &target.entity, &target.id, &target.store)?;
+                let (_, service, doc) = located(
+                    &authoring,
+                    &*host,
+                    &caller,
+                    &target.entity,
+                    &target.id,
+                    &target.store,
+                )?;
                 let page = read(move || {
                     service.history(
                         &doc,
@@ -114,10 +121,17 @@ pub(crate) fn contribute(
         move |call: Call, input: Watch| {
             let (authoring, host) = (states.clone(), identity.clone());
             async move {
-                let actor = principal(&*host, &call)?;
+                let caller = caller_of(&*host, &call)?;
+                let actor = caller.principal().clone();
                 let target = input.document;
-                let (_, service, document) =
-                    located(&authoring, &target.entity, &target.id, &target.store)?;
+                let (_, service, document) = located(
+                    &authoring,
+                    &*host,
+                    &caller,
+                    &target.entity,
+                    &target.id,
+                    &target.store,
+                )?;
                 let _presence = service.enter_document(&document, &actor);
                 let mut watch =
                     read(move || service.watch(&document, input.after.as_ref())).await?;
@@ -149,10 +163,16 @@ pub(crate) fn contribute(
         move |call: Call, input: Blame| {
             let (authoring, host) = (states.clone(), identity.clone());
             async move {
-                principal(&*host, &call)?;
+                let caller = caller_of(&*host, &call)?;
                 let target = input.document;
-                let (_, service, doc) =
-                    located(&authoring, &target.entity, &target.id, &target.store)?;
+                let (_, service, doc) = located(
+                    &authoring,
+                    &*host,
+                    &caller,
+                    &target.entity,
+                    &target.id,
+                    &target.store,
+                )?;
                 read(move || service.blame(&doc, &input.path, input.at.as_ref())).await
             }
         },

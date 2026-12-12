@@ -2,11 +2,11 @@ use std::collections::{BTreeMap, HashMap};
 use std::marker::PhantomData;
 use std::time::Duration;
 
-use clerkenwell_events::Principal;
 use serde::Serialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
+use crate::caller::Caller;
 use crate::modifications::NumberedSnapshot;
 use crate::transport::{
     ProjectionResyncAccepted, ProjectionSubscribeAccepted, ProjectionTransportEvent,
@@ -81,8 +81,8 @@ struct Counters {
     rejections: BTreeMap<String, u64>,
 }
 
-/// One connection's projection subscriptions, and the principal the host
-/// authenticated the connection as. `P` is the application's patch payload,
+/// One connection's projection subscriptions, and the caller that makes the
+/// connection's requests. `P` is the application's patch payload,
 /// and `D` what an update leaves a client holding.
 ///
 /// A subscription's revisions order the updates it sends its client. What a
@@ -90,7 +90,7 @@ struct Counters {
 /// subscribes again.
 #[derive(Debug)]
 pub struct ProjectionSubscriptions<P, D> {
-    principal: Principal,
+    caller: Caller,
     next_subscription_id: u64,
     subscriptions: HashMap<u64, ProjectionSubscription<D>>,
     pub(crate) resync_frontiers: HashMap<u64, String>,
@@ -100,11 +100,11 @@ pub struct ProjectionSubscriptions<P, D> {
 }
 
 impl<P, D> ProjectionSubscriptions<P, D> {
-    /// The subscriptions of a connection the host authenticated as
-    /// `principal`, holding none yet.
-    pub fn new(principal: Principal) -> Self {
+    /// The subscriptions of a connection whose requests `caller` makes,
+    /// holding none yet.
+    pub fn new(caller: Caller) -> Self {
         Self {
-            principal,
+            caller,
             next_subscription_id: 1,
             subscriptions: HashMap::new(),
             resync_frontiers: HashMap::new(),
@@ -114,9 +114,9 @@ impl<P, D> ProjectionSubscriptions<P, D> {
         }
     }
 
-    /// The principal every request on the connection is made by.
-    pub fn principal(&self) -> &Principal {
-        &self.principal
+    /// The caller that makes every request on the connection.
+    pub fn caller(&self) -> &Caller {
+        &self.caller
     }
 
     /// Registers a subscription at `revision`, whose snapshot holds every

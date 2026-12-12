@@ -11,7 +11,7 @@ use crate::documents::{declared, located};
 use crate::host::OperationsHost;
 use crate::policies::DocumentScope;
 use crate::refusals::{self as refused, VALIDATION_FAILED};
-use crate::{principal, DOCUMENTS_WRITE};
+use crate::{caller_of, DOCUMENTS_WRITE};
 
 pub(crate) const REVERT: &str = "clerkenwell.document.revert";
 
@@ -54,14 +54,15 @@ pub(crate) fn contribute(
         move |call: Call, input: RevertRequest| {
             let (authoring, host) = (states.clone(), identity.clone());
             async move {
-                let actor = principal(&*host, &call)?;
+                let caller = caller_of(&*host, &call)?;
+                let actor = caller.principal().clone();
                 tokio::task::spawn_blocking(move || {
                     reversals::revert(
                         &input,
                         &actor,
                         |target| {
                             let change = &target.change;
-                            located(&authoring, &change.entity, &change.resource_id, &target.store)
+                            located(&authoring, &*host, &caller, &change.entity, &change.resource_id, &target.store)
                                 .map(|(_, service, _)| service)
                                 .map_err(Refused)
                         },

@@ -4,7 +4,7 @@ use std::sync::Mutex;
 use clerkenwell_events::{ActorKind, Principal};
 use clerkenwell_example_notes::{model, server::NotesServer};
 use clerkenwell_session::{
-    resync_all, run_mutation, serve_request, ProjectionHost, ProjectionSubscriptions,
+    resync_all, run_mutation, serve_request, Caller, ProjectionHost, ProjectionSubscriptions,
 };
 use serde_json::json;
 
@@ -43,7 +43,7 @@ fn the_registry_describes_the_operations_that_can_change_the_list() {
 #[tokio::test]
 async fn a_transport_that_missed_a_publication_resynchronises_its_subscriptions() {
     let host = NotesServer::default();
-    let actor = Principal::new("ada", ActorKind::Human);
+    let actor = Caller::new(Principal::new("ada", ActorKind::Human), None);
     let connection = Mutex::new(ProjectionSubscriptions::new(actor.clone()));
     let subscribed = serve_request(
         &host,

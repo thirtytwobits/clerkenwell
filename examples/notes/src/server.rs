@@ -16,8 +16,9 @@ use clerkenwell_axum::RpcFailure;
 use clerkenwell_events::{ActorKind, ChangeEvent, Principal};
 use clerkenwell_session::transport::ProjectionErrorCode;
 use clerkenwell_session::{
-    AuthoringStates, Held, ModificationCounter, Modified, NumberedSnapshot, ProjectionFailure,
-    ProjectionHost, ProjectionRefusal, ProjectionRegistry, ProjectionSubscription,
+    AuthoringStates, Caller, Held, ModificationCounter, Modified, NumberedSnapshot,
+    ProjectionFailure, ProjectionHost, ProjectionRefusal, ProjectionRegistry,
+    ProjectionSubscription,
 };
 use clerkenwell_store::{
     CollaborationCandidate, CollaborationDocumentCreation, CollaborationDocumentId,
@@ -179,7 +180,7 @@ impl ProjectionHost for NotesServer {
 
     fn history_store(
         &self,
-        _principal: &Principal,
+        _caller: &Caller,
         request: &clerkenwell_session::history::WatchRequest,
     ) -> Option<CollaborationService> {
         (request.entity == NOTE_ENTITY && request.store.is_empty()).then(|| self.service.clone())
@@ -187,7 +188,7 @@ impl ProjectionHost for NotesServer {
 
     fn proposal_store(
         &self,
-        _principal: &Principal,
+        _caller: &Caller,
         target: &clerkenwell_session::proposals::ProposalTarget,
         _access: clerkenwell_session::proposals::ProposalAccess,
     ) -> Option<CollaborationService> {
@@ -217,6 +218,7 @@ impl ProjectionHost for NotesServer {
 
     async fn snapshot(
         &self,
+        _caller: &Caller,
         projection: &str,
         params: &Value,
         _held: Option<&String>,
@@ -255,10 +257,11 @@ impl ProjectionHost for NotesServer {
 
     async fn mutate(
         &self,
-        principal: &Principal,
+        caller: &Caller,
         mutation: &str,
         params: Value,
     ) -> Result<Modified<ProjectionTransportMutationResult>, RpcFailure> {
+        let principal = caller.principal();
         let result = match mutation {
             NOTE_CREATE_MUTATION => self
                 .create(principal, decode(params)?)
@@ -289,10 +292,11 @@ impl ProjectionHost for NotesServer {
 
     async fn command(
         &self,
-        principal: &Principal,
+        caller: &Caller,
         command: &str,
         params: Value,
     ) -> Result<Modified<ProjectionTransportCommandResult>, RpcFailure> {
+        let principal = caller.principal();
         if command == NOTE_DELETE_COMMAND {
             let params: NoteDeleteParams = decode(params)?;
             let deleted = self

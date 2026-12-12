@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use clerkenwell_events::{ActorKind, Principal};
 use clerkenwell_session::transport::ProjectionTransportEvent;
-use clerkenwell_session::{FollowingDelivery, NumberedSnapshot, ProjectionSubscriptions};
+use clerkenwell_session::{Caller, FollowingDelivery, NumberedSnapshot, ProjectionSubscriptions};
 use serde_json::{json, Value};
 
 type Patch = Value;
@@ -11,7 +11,10 @@ type Subscriptions = ProjectionSubscriptions<Patch, String>;
 type Event = ProjectionTransportEvent<Snapshot, Patch>;
 
 fn subscriptions_of_a_client() -> Subscriptions {
-    Subscriptions::new(Principal::new("client", ActorKind::Human))
+    Subscriptions::new(Caller::new(
+        Principal::new("client", ActorKind::Human),
+        None,
+    ))
 }
 
 fn held(event: &Event) -> Option<&Value> {
