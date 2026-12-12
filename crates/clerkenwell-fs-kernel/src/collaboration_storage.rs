@@ -32,7 +32,7 @@ use cap_fs_ext::DirExt;
 use cap_std::fs::{Dir, Metadata};
 use clerkenwell_store::{
     CollaborationAuditQuery, CollaborationAuditRecord, CollaborationDocumentId,
-    CollaborationStoragePort, JournalPosition, LoggedChange, PeerKey, StoreError, StoreResult,
+    CollaborationStoragePort, EnvelopeWrite, LoggedChange, PeerKey, StoreError, StoreResult,
     StoredEnvelope, ENVELOPE_VERSION, PEER_KEY_MIN_BYTES,
 };
 use fs2::FileExt;
@@ -42,6 +42,8 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 mod change_log;
+
+use change_log::Change;
 
 const AUDIT_FILE: &str = "audit.ndjson";
 const AUDIT_LOCK_FILE: &str = "audit.lock";
@@ -208,6 +210,17 @@ impl Place {
                 ))
             },
         )
+    }
+
+    /// Moves the file `from` here to `to` here, in place of any file there.
+    fn rename(&self, from: &str, to: &str) -> StoreResult<()> {
+        self.dir.rename(from, &self.dir, to).map_err(|error| {
+            StoreError::internal(format!(
+                "Could not move collaboration state {} to {}: {error}",
+                self.file(from).display(),
+                self.file(to).display()
+            ))
+        })
     }
 
     fn remove_file_if_exists(&self, name: &str) -> StoreResult<()> {
@@ -392,6 +405,15 @@ impl FileCollaborationStorage {
 
     fn envelope_name(document: &CollaborationDocumentId) -> String {
         format!("{}.json", sha256_hex(document.resource_id.as_bytes()))
+    }
+
+    /// The file where the write of several envelopes whose entries start at `sequence` stages
+    /// the envelope it keeps for `document`.
+    fn staged_name(document: &CollaborationDocumentId, sequence: u64) -> String {
+        format!(
+            "{}.{sequence}.staged",
+            sha256_hex(document.resource_id.as_bytes())
+        )
     }
 
     /// The entity directory and envelope file `source` names, resolved under the root:
@@ -673,59 +695,69 @@ impl CollaborationStoragePort for FileCollaborationStorage {
         }))
     }
 
-    fn compare_and_swap(
+    fn compare_and_write(
         &self,
-        document: &CollaborationDocumentId,
-        expected: Option<&str>,
-        bytes: &[u8],
-        changes: &[JournalPosition],
-    ) -> StoreResult<Option<String>> {
-        let name = Self::envelope_name(document);
+        writes: &[EnvelopeWrite<'_>],
+    ) -> StoreResult<Option<Vec<Option<String>>>> {
         self.writing(|log| {
-            let directory = self.claim_entity(&document.entity)?;
-            let current = directory.read_optional(&name)?;
-            if current.as_deref().map(sha256_hex).as_deref() != expected {
-                // What is there may be a write that returned an error after its rename landed;
-                // it is settled before the mismatch is reported.
-                directory.sync(self.durability, "the envelope")?;
+            let mut directories = Vec::with_capacity(writes.len());
+            let mut stands = true;
+            for write in writes {
+                let document = write.document();
+                // A removal makes no entity directory.
+                let directory = match write.bytes() {
+                    Some(_) => Some(self.claim_entity(&document.entity)?),
+                    None => self.entity_dir(&document.entity)?,
+                };
+                let current = match &directory {
+                    Some(directory) => directory.read_optional(&Self::envelope_name(document))?,
+                    None => None,
+                };
+                stands &= current.as_deref().map(sha256_hex).as_deref() == write.expected();
+                directories.push(directory);
+            }
+            if !stands {
+                // What is there may be a write that returned an error after its rename or its
+                // removal landed; it is settled before the mismatch is reported.
+                for directory in directories.iter().flatten() {
+                    directory.sync(self.durability, "the envelope")?;
+                }
                 return Ok(None);
             }
-            let version = sha256_hex(bytes);
-            log.append(
-                document,
-                Some(&version),
-                JournalPosition::logged(changes).collect(),
-            )?;
-            directory.write(self.durability, &name, bytes)?;
-            log.settle()?;
-            Ok(Some(version))
-        })
-    }
-
-    fn compare_and_remove(
-        &self,
-        document: &CollaborationDocumentId,
-        expected: &str,
-    ) -> StoreResult<bool> {
-        let Some(directory) = self.entity_dir(&document.entity)? else {
-            return Ok(false);
-        };
-        let name = Self::envelope_name(document);
-        if directory.read_optional(&name)?.is_none() {
-            // An earlier removal may have unlinked it without syncing its directory.
-            directory.sync(self.durability, "the removal")?;
-            return Ok(false);
-        }
-        self.writing(|log| {
-            let current = directory.read_optional(&name)?;
-            if current.as_deref().map(sha256_hex).as_deref() != Some(expected) {
-                return Ok(false);
+            let versions: Vec<Option<String>> = writes
+                .iter()
+                .map(|write| write.bytes().map(sha256_hex))
+                .collect();
+            if let ([write], [Some(directory)]) = (writes, directories.as_slice()) {
+                let document = write.document();
+                let name = Self::envelope_name(document);
+                log.append(document, versions[0].as_deref(), write.logged())?;
+                match write.bytes() {
+                    Some(bytes) => directory.write(self.durability, &name, bytes)?,
+                    None => {
+                        directory.remove_file_if_exists(&name)?;
+                        directory.sync(self.durability, "the removal")?;
+                    }
+                }
+                log.settle()?;
+                return Ok(Some(versions));
             }
-            log.append(document, None, vec![None])?;
-            directory.remove_file_if_exists(&name)?;
-            directory.sync(self.durability, "the removal")?;
+            let change = Change::new(
+                log.next(),
+                writes.iter().zip(&versions).map(|(write, version)| {
+                    (write.document().clone(), version.clone(), write.logged())
+                }),
+            );
+            for (write, directory) in writes.iter().zip(&directories) {
+                if let (Some(bytes), Some(directory)) = (write.bytes(), directory) {
+                    let staged = Self::staged_name(write.document(), change.sequence);
+                    directory.write(self.durability, &staged, bytes)?;
+                }
+            }
+            log.append_change(&change)?;
+            self.finish(&change)?;
             log.settle()?;
-            Ok(true)
+            Ok(Some(versions))
         })
     }
 
@@ -1187,6 +1219,7 @@ mod tests {
         }
 
         clerkenwell_store::collaboration_storage_conformance!(harness = FileHarness::default());
+        clerkenwell_store::collaboration_merge_conformance!(harness = FileHarness::default());
     }
 
     #[test]

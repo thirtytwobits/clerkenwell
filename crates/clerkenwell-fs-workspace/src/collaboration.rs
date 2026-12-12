@@ -353,7 +353,8 @@ impl CollaborativeDocuments {
         actor: &Principal,
     ) -> KernelResult<Option<CollaborationVersion>> {
         let _pending = self.pending(resource_id)?;
-        Ok(self.service.delete(actor, &self.id(resource_id))?)
+        let deleted = self.service.delete(actor, &self.id(resource_id))?;
+        Ok(deleted.and_then(|deleted| deleted.version))
     }
 
     /// Commits `actor`'s edit to the accepted document, as any writer's edit is
@@ -561,6 +562,7 @@ mod tests {
                 retained_operations: 8,
                 attempts: NonZeroU32::MIN,
                 backoff: Duration::ZERO,
+                proposals: clerkenwell_store::ProposalPolicy::WhenHumanPresent,
             },
             PeerKey::new([7; 32]).unwrap(),
             "clerkenwell-fs-test",

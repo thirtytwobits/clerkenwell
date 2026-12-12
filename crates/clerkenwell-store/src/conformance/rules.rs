@@ -6,8 +6,8 @@ use super::{
     TASK,
 };
 use crate::{
-    CollaborationAuditQuery, CollaborationAuditRecord, CollaborationDocumentId, LoggedChange,
-    StoredEnvelope,
+    CollaborationAuditQuery, CollaborationAuditRecord, CollaborationDocumentId, EnvelopeWrite,
+    LoggedChange, StoredEnvelope,
 };
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Barrier;
@@ -722,6 +722,143 @@ pub fn a_kept_swap_logs_each_change_it_names_in_order(harness: &dyn Harness) {
     fixture.write_logging(&document, b"fourth", &[position("two", 2)]);
     log.push(logged(6, &document, Some(position("two", 2))));
     assert_eq!(fixture.log(), log);
+}
+
+/// A write of several envelopes keeps, replaces and removes each of them,
+/// and answers the version each envelope it keeps was given and none for the
+/// one it removes. A write whose every document stands at the version its
+/// part expects is kept whole.
+pub fn a_write_of_several_envelopes_makes_each_of_its_writes(harness: &dyn Harness) {
+    let fixture = Fixture::new(harness);
+    let (replaced, made, removed) = (note("a"), note("b"), task("a"));
+    let first = fixture.write(&replaced, b"first");
+    let held = fixture.write(&removed, b"held");
+
+    let versions = fixture
+        .port
+        .compare_and_write(&[
+            EnvelopeWrite::Keep {
+                document: &replaced,
+                expected: Some(&first),
+                bytes: b"second",
+                changes: &[],
+            },
+            EnvelopeWrite::Keep {
+                document: &made,
+                expected: None,
+                bytes: b"made",
+                changes: &[],
+            },
+            EnvelopeWrite::Remove {
+                document: &removed,
+                expected: &held,
+            },
+        ])
+        .unwrap()
+        .expect("a write over the versions just read is kept");
+    let [Some(second), Some(made_at), None] = versions.as_slice() else {
+        panic!("a version for each envelope kept and none for the one removed: {versions:?}");
+    };
+    assert_eq!(fixture.kept(&replaced), envelope(second, b"second"));
+    assert_eq!(fixture.kept(&made), envelope(made_at, b"made"));
+    assert_eq!(fixture.kept(&removed), None);
+}
+
+/// A write of several envelopes changes none of them, and logs nothing, when
+/// any of its documents does not stand at the version its part expects:
+/// whichever part is stale, and whether it keeps or removes.
+pub fn a_write_of_several_envelopes_with_a_stale_part_changes_nothing(harness: &dyn Harness) {
+    let fixture = Fixture::new(harness);
+    let (stale, current, absent) = (note("a"), note("b"), task("a"));
+    let first = fixture.write(&stale, b"first");
+    fixture.write(&stale, b"second");
+    let held = fixture.write(&current, b"held");
+    let log = fixture.log();
+    let before =
+        |fixture: &Fixture<'_>| [&stale, &current, &absent].map(|document| fixture.kept(document));
+    let kept = before(&fixture);
+
+    let stale_keep = EnvelopeWrite::Keep {
+        document: &stale,
+        expected: Some(&first),
+        bytes: b"lost",
+        changes: &[],
+    };
+    let current_keep = EnvelopeWrite::Keep {
+        document: &current,
+        expected: Some(&held),
+        bytes: b"lost",
+        changes: &[position("one", 1)],
+    };
+    let absent_keep = EnvelopeWrite::Keep {
+        document: &absent,
+        expected: None,
+        bytes: b"lost",
+        changes: &[],
+    };
+    let current_removal = EnvelopeWrite::Remove {
+        document: &current,
+        expected: &held,
+    };
+    let stale_removal = EnvelopeWrite::Remove {
+        document: &stale,
+        expected: &first,
+    };
+    for writes in [
+        vec![stale_keep, current_keep, absent_keep],
+        vec![absent_keep, current_keep, stale_keep],
+        vec![current_removal, stale_keep],
+        vec![absent_keep, stale_removal],
+    ] {
+        assert_eq!(fixture.port.compare_and_write(&writes).unwrap(), None);
+        assert_eq!(before(&fixture), kept, "no envelope changed");
+        assert_eq!(fixture.log(), log, "nothing was logged");
+    }
+}
+
+/// A kept write of several envelopes logs the entries of each of its parts,
+/// in the order of its parts, after the entries already logged: the entry of
+/// each change a part that keeps names, one that names no position for a part
+/// that names none, and one that names no position for a removal.
+pub fn a_kept_write_of_several_envelopes_logs_its_parts_in_order(harness: &dyn Harness) {
+    let fixture = Fixture::new(harness);
+    let (first, second, third) = (note("a"), task("a"), note("b"));
+    fixture.write_logging(&first, b"first", &[position("one", 1)]);
+    let removed = fixture.write(&third, b"removed");
+
+    fixture
+        .port
+        .compare_and_write(&[
+            EnvelopeWrite::Keep {
+                document: &second,
+                expected: None,
+                bytes: b"made",
+                changes: &[position("two", 1), position("two", 2)],
+            },
+            EnvelopeWrite::Remove {
+                document: &third,
+                expected: &removed,
+            },
+            EnvelopeWrite::Keep {
+                document: &first,
+                expected: fixture.kept(&first).map(|kept| kept.version).as_deref(),
+                bytes: b"second",
+                changes: &[],
+            },
+        ])
+        .unwrap()
+        .expect("a write over the versions just read is kept");
+    assert_eq!(
+        fixture.log(),
+        vec![
+            logged(1, &first, Some(position("one", 1))),
+            logged(2, &third, None),
+            logged(3, &second, Some(position("two", 1))),
+            logged(4, &second, Some(position("two", 2))),
+            logged(5, &third, None),
+            logged(6, &first, None),
+        ]
+    );
 }
 
 /// A swap that is not kept appends nothing to the change log: one over a

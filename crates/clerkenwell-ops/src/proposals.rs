@@ -3,6 +3,7 @@ use super::*;
 use crate::documents::{declared, located, EditFailure};
 use crate::refusals::VALIDATION_FAILED;
 use clapham::{Effect, TypedOperation};
+use clerkenwell_events::Principal;
 use clerkenwell_session::proposals::{
     ProposalRequest, ProposalTarget, ProposeRequest, RejectRequest,
 };
@@ -75,9 +76,11 @@ impl Authority<'_> {
         c.typed_operation(op, move |call: Call, input: I| {
             let (states, host) = (states.clone(), host.clone());
             async move {
-                let actor = principal(&*host, &call)?;
+                let caller = caller_of(&*host, &call)?;
+                let actor = caller.principal().clone();
                 let t = input.target();
-                let (_, service, doc) = located(&states, &t.entity, &t.id, &t.store)?;
+                let (_, service, doc) =
+                    located(&states, &*host, &caller, &t.entity, &t.id, &t.store)?;
                 tokio::task::spawn_blocking(move || run(input, service, doc, actor, &*host))
                     .await
                     .map_err(|e| {

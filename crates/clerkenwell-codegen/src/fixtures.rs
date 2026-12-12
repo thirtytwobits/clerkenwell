@@ -36,14 +36,11 @@ fn collaboration_entity_fixture(
     let fields: Vec<CollaborationField> = entity.fields().collect();
     let sequence_fields: Vec<&CollaborationField> = fields
         .iter()
-        .filter(|field| field.storage_kind() == "keyedSequence")
+        .filter(|field| field.holds_keyed_items())
         .collect();
     let mut document = Object::new();
     for field in &fields {
-        if field.path.contains(".*.")
-            || field.is_derived()
-            || field.storage_kind() == "keyedSequence"
-        {
+        if field.path.contains(".*.") || field.is_derived() || field.holds_keyed_items() {
             continue;
         }
         let value = collaboration_fixture_value(definition, entity.name, field, "value")?;
@@ -56,9 +53,12 @@ fn collaboration_entity_fixture(
     // A derived field is written by whoever owns the document, never left out
     // by a client: the substrate refuses a sequence item with no identity. A
     // field its parent requires is left out only with the optional group
-    // holding it.
+    // holding it. A fixture's tree items are root items, which name no parent.
     let mut optional_paths: Vec<String> = Vec::new();
-    for field in fields.iter().filter(|field| !field.is_derived()) {
+    for field in fields
+        .iter()
+        .filter(|field| !field.is_derived() && !field.is_tree_parent())
+    {
         let path = if !field.required_in_parent() {
             Some(field.path.to_owned())
         } else if !field.required() {
@@ -281,7 +281,7 @@ fn sequence_items(
 ) -> Result<Vec<Json>> {
     let identity_path = sequence
         .storage_setting("identityPath")
-        .expect("validation requires a keyedSequence identityPath");
+        .expect("validation requires the identityPath of a keyed sequence or a tree");
     let prefix = format!("{}.*.", sequence.path);
     let mut items = Vec::new();
     for suffix in ["one", "two"] {
@@ -292,7 +292,7 @@ fn sequence_items(
             format!("{}-{suffix}", kebab_identifier(entity_name)).into(),
         );
         for field in direct_item_fields(fields, sequence.path) {
-            if field.is_derived() {
+            if field.is_derived() || field.is_tree_parent() {
                 continue;
             }
             let value = collaboration_fixture_value(definition, entity_name, field, suffix)?;
@@ -319,7 +319,7 @@ fn direct_child_sequences<'f, 'a>(
     fields
         .iter()
         .filter(|field| {
-            if field.storage_kind() != "keyedSequence" {
+            if !field.holds_keyed_items() {
                 return false;
             }
             match parent {
@@ -342,7 +342,7 @@ fn direct_item_fields<'f, 'a>(
     fields
         .iter()
         .filter(|field| {
-            field.storage_kind() != "keyedSequence"
+            !field.holds_keyed_items()
                 && field.path.starts_with(&prefix)
                 && !field.path[prefix.len()..].contains(".*.")
         })

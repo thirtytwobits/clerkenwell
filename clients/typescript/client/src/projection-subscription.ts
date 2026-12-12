@@ -155,6 +155,9 @@ export async function subscribeProjection<
     const earlySnapshot = earlySnapshots.get(subscriptionId);
     if (earlySnapshot !== undefined) {
       receiveSnapshot(earlySnapshot);
+    } else if (accepted.absent === true) {
+      // The store holds no document: the subscription starts from the value a removal leaves.
+      receiveSnapshot(null as ProjectionSnapshot<M, TProjection>);
     }
     const snapshot = await snapshotPromise;
     const activeSubscriptionId = subscriptionId;
@@ -297,6 +300,23 @@ export async function watchProjection<
         if (needsRecovery) {
           options.onValue(resumeFrom.snapshot);
           needsRecovery = false;
+        }
+      } else if (accepted.absent === true) {
+        // The store holds no document: the watch holds the value a removal leaves, at the subscription's revision.
+        const absent = null as ProjectionSnapshot<M, TProjection>;
+        applyProjectionEvent(state, {
+          kind: "snapshot",
+          subscription_id: accepted.subscription_id,
+          revision: accepted.revision,
+          snapshot: { projection: options.projection, value: absent }
+        } as ProjectionTransportEvent<M>);
+        held = undefined;
+        try {
+          options.onValue(absent);
+          needsRecovery = false;
+          resolveFirst();
+        } catch (error) {
+          reportError(error);
         }
       }
       for (const event of earlyEvents.splice(0)) receive(event);

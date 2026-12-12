@@ -2,7 +2,9 @@
 //! `websocket` feature also serves these sessions over axum WebSockets.
 //!
 //! The application authenticates each connection as a principal; every
-//! request on it is made as that principal. Each connection keeps its own
+//! request on it is made as that principal, on the connection, and the host
+//! is told once the connection has ended and its commands have finished.
+//! Each connection keeps its own
 //! subscriptions, and takes every publication in the order it was made: the
 //! change each mutation or command makes, and each change the application
 //! announces or its stores make. A connection that falls behind takes a
@@ -15,7 +17,7 @@
 //! published before it first. A command still running when its connection
 //! closes runs on, and its change reaches every other connection.
 //!
-//! The application makes a mutation, or runs a command, as a principal with
+//! The application makes a mutation, or runs a command, for a caller with
 //! [`ProjectionServer::mutate`] and [`ProjectionServer::command`]. Its change
 //! reaches every connection, and the command takes one of the server's
 //! command permits as a connection's does.
@@ -48,9 +50,9 @@ use clerkenwell_session::transport::{
 };
 use clerkenwell_session::{
     command_reply, decode_request, deliver_announcement, deliver_change, publish, publish_command,
-    resync_all, run_command, run_mutation, serve, Accepted, Announced, Held, Modified,
-    ProjectionFailure, ProjectionHost, ProjectionRefusal, ProjectionReply, ProjectionRequest,
-    ProjectionSubscriptions, RanCommand,
+    resync_all, run_command, run_mutation, serve, Accepted, Announced, Caller, ConnectionId, Held,
+    Modified, ProjectionFailure, ProjectionHost, ProjectionRefusal, ProjectionReply,
+    ProjectionRequest, ProjectionSubscriptions, RanCommand,
 };
 use futures_util::{FutureExt, Sink, SinkExt, Stream, StreamExt};
 use schemars::JsonSchema;
@@ -240,8 +242,12 @@ enum Publication<M, C, N> {
     },
     /// A change the application announced.
     Announced(Arc<Announced<N>>),
-    /// A change one of the application's stores made.
-    Stored(Box<ChangeEvent>),
+    /// A change one of the application's stores made, as the events of the
+    /// documents it changed, and the application's announcements of it.
+    Stored {
+        change: Arc<[ChangeEvent]>,
+        announced: Vec<Arc<Announced<N>>>,
+    },
     /// The server is shutting down: every connection closes once it takes
     /// this, after every command its server ran.
     Closing,
@@ -299,6 +305,19 @@ type PublicationOf<A> = Publication<
 /// Each command a connection ran, by its ticket, until the connection answers
 /// it.
 type RanCommands<A> = Arc<Mutex<HashMap<u64, Arc<Sent<PublicationOf<A>>>>>>;
+
+/// The end of one session's connection: dropped once the session has ended
+/// and every command it started has run, when it tells the host.
+struct Ending<A: ProjectionHost> {
+    application: Arc<A>,
+    connection: ConnectionId,
+}
+
+impl<A: ProjectionHost> Drop for Ending<A> {
+    fn drop(&mut self) {
+        self.application.disconnected(self.connection);
+    }
+}
 
 type Subscriptions<A> = Mutex<
     ProjectionSubscriptions<<A as ProjectionHost>::Patch, Held<<A as ProjectionHost>::Delivery>>,
@@ -417,14 +436,32 @@ where
                 publications.send(Publication::Announced(Arc::clone(announced)), |_| {});
             });
         }
+        let application = Arc::new(application);
         if let Some(authoring) = application.authoring_states() {
             let publications = Arc::clone(&publications);
+            // The listener holds the application weakly: the application holds the feed.
+            let host = Arc::downgrade(&application);
             authoring.stores().changes().listen(move |change| {
-                publications.send(Publication::Stored(Box::new(change.clone())), |_| {});
+                let Some(host) = host.upgrade() else {
+                    return;
+                };
+                let announced = change
+                    .iter()
+                    .filter_map(|event| host.describe_stored(event))
+                    .map(|(touches, announcement)| {
+                        Arc::new(Announced {
+                            touches,
+                            modification: host.modifications().take(),
+                            announcement,
+                        })
+                    })
+                    .collect();
+                let change = Arc::from(change);
+                publications.send(Publication::Stored { change, announced }, |_| {});
             });
         }
         Arc::new(Self {
-            application: Arc::new(application),
+            application,
             publications,
             commands: Arc::new(Semaphore::new(command_limit.get())),
             connections: AtomicU64::new(NO_CONNECTION + 1),
@@ -437,12 +474,12 @@ where
         &self.application
     }
 
-    /// Makes `mutation` with `params` as `principal`, as a mutation a
+    /// Makes `mutation` with `params` for `caller`, as a mutation a
     /// connection requests is made, and publishes its change to every
     /// connection. The result is the mutation's, as `encode` writes it.
     pub async fn mutate(
         &self,
-        principal: &Principal,
+        caller: &Caller,
         mutation: &str,
         params: Value,
         encode: impl FnOnce(&A::MutationResult) -> serde_json::Result<Value>,
@@ -452,7 +489,7 @@ where
             modification,
         } = AssertUnwindSafe(run_mutation(
             self.application.as_ref(),
-            principal,
+            caller,
             mutation,
             params,
         ))
@@ -485,7 +522,7 @@ where
         Ok(made)
     }
 
-    /// Runs `command` with `params` as `principal`, as a command a connection
+    /// Runs `command` with `params` for `caller`, as a command a connection
     /// requests is run: it takes one of the server's command permits, and is
     /// refused as `rate_limit` beyond them and as `interrupted` once the
     /// server is shutting down. Its outcome is published to every connection.
@@ -493,7 +530,7 @@ where
     /// is the command's, as `encode` writes it.
     pub async fn command(
         self: &Arc<Self>,
-        principal: &Principal,
+        caller: &Caller,
         command: &str,
         params: Value,
         encode: impl FnOnce(&A::CommandResult) -> serde_json::Result<Value> + Send + 'static,
@@ -506,7 +543,7 @@ where
         };
         let name = command.to_owned();
         // No connection answers it, so it needs no ticket.
-        self.start(NO_CONNECTION, 0, principal, request, move |sent| {
+        self.start(NO_CONNECTION, 0, caller, None, request, move |sent| {
             let Publication::Ran { outcome, .. } = &sent.publication else {
                 unreachable!("a command's outcome is published as one");
             };
@@ -533,8 +570,9 @@ where
     /// `interrupted` and every connection's upgrade with `503 Service
     /// Unavailable`. Once each running command has finished and been answered
     /// on its connection, every connection is sent a Close frame and ends.
-    /// Resolves when the last connection has ended. The application ends its
-    /// own long work as it shuts down, and bounds the wait itself.
+    /// Resolves when the last connection has ended and the host has been told
+    /// each session ended. The application ends its own long work as it shuts
+    /// down, and bounds the wait itself.
     ///
     /// The shutdown goes on when this future is dropped, and every call
     /// resolves once it has ended.
@@ -667,11 +705,16 @@ where
     ) {
         let Admitted {
             mut published,
-            serving: _serving,
+            serving,
         } = admitted;
         let origin = self.connections.fetch_add(1, Ordering::Relaxed);
+        let ending = Arc::new(Ending {
+            application: Arc::clone(&self.application),
+            connection: ConnectionId::allocate(),
+        });
+        let caller = Caller::new(principal, Some(ending.connection));
         let subscriptions: Subscriptions<A> =
-            Mutex::new(ProjectionSubscriptions::new(principal.clone()));
+            Mutex::new(ProjectionSubscriptions::new(caller.clone()));
         // The id each running command's response answers, by its ticket.
         let mut running: HashMap<u64, Option<Value>> = HashMap::new();
         let ran: RanCommands<A> = Arc::default();
@@ -683,7 +726,7 @@ where
             let frames = tokio::select! {
                 message = incoming.next() => match message {
                     Some(Some(text)) => {
-                        match self.receive(origin, &subscriptions, &text, &principal, &mut watches).await {
+                        match self.receive(origin, &subscriptions, &text, &caller, &mut watches).await {
                             Received::Answered(frames) => frames,
                             Received::Command { id, request } => {
                                 tickets += 1;
@@ -693,7 +736,7 @@ where
                                         .unwrap_or_else(PoisonError::into_inner)
                                         .insert(ticket, Arc::clone(sent));
                                 };
-                                match self.start(origin, ticket, &principal, request, answerable) {
+                                match self.start(origin, ticket, &caller, Some(&ending), request, answerable) {
                                     Ok(()) => {
                                         running.insert(tickets, id);
                                         continue;
@@ -738,8 +781,8 @@ where
                     Err(RecvError::Closed) => break,
                 },
             };
-            for frame in frames {
-                if outgoing.send(frame).await.is_err() {
+            if let Some(message) = message(frames) {
+                if outgoing.send(message).await.is_err() {
                     break 'serving;
                 }
             }
@@ -748,19 +791,25 @@ where
                 break;
             }
         }
+        // The host is told the session ended before the session stops being
+        // counted, so a shutdown resolves after the host has been told.
+        drop(ending);
+        drop(serving);
     }
 
     /// Starts the command `request` names as `ticket` of `origin`, the
-    /// connection that requested it or [`NO_CONNECTION`], as `principal`,
-    /// unless the server
-    /// is shutting down or is running as many commands as it allows. Once its
-    /// host returns, its outcome is published, and handed to `ran` as it is
-    /// numbered, before a later connection starts after it.
+    /// connection that requested it or [`NO_CONNECTION`], for `caller`,
+    /// unless the server is shutting down or is running as many commands as
+    /// it allows. Once its host returns, its outcome is published, and handed
+    /// to `ran` as it is numbered, before a later connection starts after it.
+    /// The command holds `ending`, the end of the connection that requested
+    /// it, until it has run.
     fn start(
         self: &Arc<Self>,
         origin: u64,
         ticket: u64,
-        principal: &Principal,
+        caller: &Caller,
+        ending: Option<&Arc<Ending<A>>>,
         request: ProjectionCommandRequest,
         ran: impl FnOnce(&Arc<Sent<PublicationOf<A>>>) + Send + 'static,
     ) -> Result<(), RpcFailure> {
@@ -779,23 +828,21 @@ where
             ));
         };
         let server = Arc::clone(self);
-        let principal = principal.clone();
+        let caller = caller.clone();
+        let ending = ending.map(Arc::clone);
         tokio::spawn(async move {
             let command = request.command.clone();
-            let outcome = AssertUnwindSafe(run_command(
-                server.application.as_ref(),
-                &principal,
-                request,
-            ))
-            .catch_unwind()
-            .await
-            .unwrap_or_else(|_| {
-                Err(command_refusal(
-                    ProjectionErrorCode::InternalError,
-                    format!("The command \"{command}\" ended without a result."),
-                    &command,
-                ))
-            });
+            let outcome =
+                AssertUnwindSafe(run_command(server.application.as_ref(), &caller, request))
+                    .catch_unwind()
+                    .await
+                    .unwrap_or_else(|_| {
+                        Err(command_refusal(
+                            ProjectionErrorCode::InternalError,
+                            format!("The command \"{command}\" ended without a result."),
+                            &command,
+                        ))
+                    });
             drop(permit);
             let publication = Publication::Ran {
                 origin,
@@ -803,6 +850,7 @@ where
                 outcome,
             };
             server.publications.send(publication, ran);
+            drop(ending);
             // Published first, so the closing publication follows its outcome.
             drop(started);
         });
@@ -830,8 +878,20 @@ where
             Publication::Announced(announced) => {
                 deliver_announcement(self.application.as_ref(), subscriptions, announced).await
             }
-            Publication::Stored(change) => {
-                deliver_change(self.application.as_ref(), subscriptions, change).await
+            Publication::Stored { change, announced } => {
+                let mut events = Vec::new();
+                for announced in announced {
+                    events.extend(
+                        deliver_announcement(self.application.as_ref(), subscriptions, announced)
+                            .await,
+                    );
+                }
+                for event in change.iter() {
+                    events.extend(
+                        deliver_change(self.application.as_ref(), subscriptions, event).await,
+                    );
+                }
+                events
             }
             Publication::Ran {
                 origin: from,
@@ -922,7 +982,7 @@ where
         origin: u64,
         subscriptions: &Subscriptions<A>,
         text: &str,
-        principal: &Principal,
+        caller: &Caller,
         watches: &mut history::Watches,
     ) -> Received {
         let request = match serde_json::from_str::<Request>(text) {
@@ -954,10 +1014,7 @@ where
         {
             return Received::Answered(Vec::new());
         }
-        if let Some(result) = watches
-            .request(&self.application, principal, &request)
-            .await
-        {
+        if let Some(result) = watches.request(&self.application, caller, &request).await {
             return Received::Answered(Self::answer(id, result, &[]));
         }
         let request_method = request.method.clone();
@@ -1070,6 +1127,17 @@ fn refusal(
     ))
 }
 
+/// The frames a connection sends for one request or one publication, as one
+/// message: the frame alone, or a JSON array of the frames in order, which
+/// the client takes together. `None` when there are no frames.
+fn message(frames: Vec<String>) -> Option<String> {
+    match frames.len() {
+        0 => None,
+        1 => frames.into_iter().next(),
+        _ => Some(format!("[{}]", frames.join(","))),
+    }
+}
+
 /// The response frame that answers the request `id`.
 fn frame<R: Serialize>(id: Value, outcome: Result<R, ErrorObject>) -> String {
     let outcome = match outcome {
@@ -1128,11 +1196,17 @@ pub mod testing {
             .collect();
         let mut definitions = generator.take_definitions(true);
         definitions.values_mut().for_each(strip_annotations);
+        // A message the server sends is a response, a notification, or a batch of them.
+        let sent = json!({ "oneOf": [response, notification] });
+        let message = json!({
+            "oneOf": [sent, { "type": "array", "minItems": 2, "items": sent }],
+        });
         json!({
             "$schema": "https://json-schema.org/draft/2020-12/schema",
             "request": request,
             "response": response,
             "notification": notification,
+            "message": message,
             "error_codes": {
                 "parse_error": PARSE_ERROR,
                 "invalid_request": INVALID_REQUEST,

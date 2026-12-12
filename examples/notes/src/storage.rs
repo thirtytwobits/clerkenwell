@@ -10,8 +10,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use clerkenwell_store::{
     CollaborationAuditQuery, CollaborationAuditRecord, CollaborationDocumentId,
-    CollaborationStoragePort, JournalPosition, LoggedChange, StoreError, StoreResult,
-    StoredEnvelope,
+    CollaborationStoragePort, EnvelopeWrite, JournalPosition, LoggedChange, StoreError,
+    StoreResult, StoredEnvelope,
 };
 use sha2::{Digest, Sha256};
 
@@ -69,47 +69,49 @@ impl CollaborationStoragePort for MemoryStorage {
         Ok(Self::version(&self.kept(), source))
     }
 
-    fn compare_and_swap(
+    fn compare_and_write(
         &self,
-        document: &CollaborationDocumentId,
-        expected: Option<&str>,
-        bytes: &[u8],
-        changes: &[JournalPosition],
-    ) -> StoreResult<Option<String>> {
-        let source = self.source(document);
+        writes: &[EnvelopeWrite<'_>],
+    ) -> StoreResult<Option<Vec<Option<String>>>> {
         let mut kept = self.kept();
-        if Self::version(&kept, &source).as_deref() != expected {
+        let stands = writes.iter().all(|write| {
+            Self::version(&kept, &self.source(write.document())).as_deref() == write.expected()
+        });
+        if !stands {
             return Ok(None);
         }
-        // One lock holds the envelope and the log, so the entries are kept
+        // One lock holds the envelopes and the log, so the entries are kept
         // with the bytes or not at all.
-        kept.changes
-            .extend(JournalPosition::logged(changes).map(|position| (document.clone(), position)));
-        kept.next_version += 1;
-        let version = kept.next_version.to_string();
-        kept.envelopes.insert(
-            source,
-            StoredEnvelope {
-                version: version.clone(),
-                bytes: bytes.to_vec(),
-            },
-        );
-        Ok(Some(version))
-    }
-
-    fn compare_and_remove(
-        &self,
-        document: &CollaborationDocumentId,
-        expected: &str,
-    ) -> StoreResult<bool> {
-        let source = self.source(document);
-        let mut kept = self.kept();
-        if Self::version(&kept, &source).as_deref() != Some(expected) {
-            return Ok(false);
+        let mut versions = Vec::with_capacity(writes.len());
+        for write in writes {
+            let document = write.document();
+            let source = self.source(document);
+            kept.changes.extend(
+                write
+                    .logged()
+                    .into_iter()
+                    .map(|position| (document.clone(), position)),
+            );
+            match write.bytes() {
+                Some(bytes) => {
+                    kept.next_version += 1;
+                    let version = kept.next_version.to_string();
+                    kept.envelopes.insert(
+                        source,
+                        StoredEnvelope {
+                            version: version.clone(),
+                            bytes: bytes.to_vec(),
+                        },
+                    );
+                    versions.push(Some(version));
+                }
+                None => {
+                    kept.envelopes.remove(&source);
+                    versions.push(None);
+                }
+            }
         }
-        kept.envelopes.remove(&source);
-        kept.changes.push((document.clone(), None));
-        Ok(true)
+        Ok(Some(versions))
     }
 
     fn change_log(&self, after: u64, limit: usize) -> StoreResult<Vec<LoggedChange>> {

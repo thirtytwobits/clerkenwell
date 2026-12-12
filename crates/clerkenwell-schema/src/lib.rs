@@ -23,7 +23,7 @@ pub use authoring::{
     AuthoringPeerBlock, AuthoringState, AuthoringStatePatch, AuthoringStatePatchKind,
     CollaborationExchangeMode,
 };
-pub use clerkenwell_events::ActorKind;
+pub use clerkenwell_events::{ActorKind, ChangeCursor};
 pub use constraints::{SchemaConstraint, SchemaConstraintValue};
 pub use import::{CollaborationImportAcknowledgement, CollaborationImportUpdate};
 pub use members::{DeclaredMemberError, DeclaredMembers, OtherMembers};
@@ -163,6 +163,19 @@ pub enum GeneratedCollaborationStorageKind {
     DerivedIdentity,
     DerivedRevision,
     KeyedSequence,
+    /// A keyed sequence whose items form a tree: each item names its parent,
+    /// and a move takes an item's descendants with it.
+    Tree,
+    /// The identity of a tree item's parent, which the tree holds.
+    TreeParent,
+}
+
+impl GeneratedCollaborationStorageKind {
+    /// Whether a field of this kind holds items under their identities: a
+    /// keyed sequence or a tree.
+    pub const fn holds_keyed_items(self) -> bool {
+        matches!(self, Self::KeyedSequence | Self::Tree)
+    }
 }
 
 /// How a collaborative field's value is encoded.

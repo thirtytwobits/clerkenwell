@@ -19,6 +19,7 @@ import {
 import type { Cursor, ImportStatus, LoroDoc, LoroEventBatch } from "loro-crdt";
 import { base64ToBytes, bytesToBase64 } from "./binary.js";
 import {
+  holdsKeyedItems,
   resolveCollaborationContainer,
   type CollaborationEntityPlan,
   type CollaborationFieldPlan,
@@ -26,6 +27,7 @@ import {
   type CollaborationStorageKind
 } from "./plans.js";
 import { areJsonValuesEqual } from "./json-value-equality.js";
+import { readTreePlaces, writeTreePlaces, type TreePlace } from "./collaboration-tree.js";
 import { defineMember, ownMember } from "./members.js";
 import { AuthoringResyncRequired, type AuthoringPeerBlock } from "./authoring-state.js";
 import type { AuthoringSessionController, AuthoringTextStageController } from "./authoring-session.js";
@@ -229,13 +231,13 @@ function resolveTextTarget(
   }
   const context = { ...identities };
   const ancestors = collaborationPlanIndex(plan).fields.filter((candidate) =>
-    candidate.storage.kind === "keyedSequence" && fieldPath.startsWith(`${candidate.path}.*.`));
+    holdsKeyedItems(candidate.storage.kind) && fieldPath.startsWith(`${candidate.path}.*.`));
   return {
     available: (doc) => ancestors.every((sequence) => {
       const variable = sequence.storage.identityVariable ?? requiredSequenceMetadata(sequence, "identityPath");
       const identity = context[variable];
-      const order = resolveCollaborationContainer(requiredSequenceMetadata(sequence, "orderContainer"), context);
-      return identity !== undefined && doc.getList(order).toArray().includes(identity);
+      return identity !== undefined
+        && heldItemPlaces(doc, sequence, context).some((place) => place.identity === identity);
     }),
     container: resolveCollaborationContainer(template, context)
   };
@@ -1061,6 +1063,7 @@ class LoroFieldTextBinding implements TextBinding {
   }
 
   get composing(): boolean { return this.compositionDepth !== 0; }
+  get group(): string | null { return this.historyGroup; }
   read(): string { return this.text.toString(); }
   subscribe(listener: (change: TextBindingChange) => void): () => void {
     this.requireAvailable();
@@ -1367,16 +1370,9 @@ function materializeCollaborationSequence(
 ): DocumentRecord[] {
   const identityPath = requiredSequenceMetadata(sequence, "identityPath");
   const identityVariable = sequence.storage.identityVariable ?? identityPath;
-  const orderContainer = resolveCollaborationContainer(
-    requiredSequenceMetadata(sequence, "orderContainer"),
-    parentContext
-  );
-  const identities = uniqueStableIdentities(
-    stringArray(sequence, doc.getList(orderContainer).toArray())
-  );
   const itemFields = index.itemFields(sequence);
   const childSequences = index.childSequences(sequence);
-  return identities.map((identity) => {
+  return heldItemPlaces(doc, sequence, parentContext).map(({ identity, parent }) => {
     const item: DocumentRecord = {};
     const context = { ...parentContext, [identityVariable]: identity };
     for (const field of itemFields) {
@@ -1391,6 +1387,12 @@ function materializeCollaborationSequence(
         continue;
       }
       if (field.storage.kind === "derivedRevision") {
+        continue;
+      }
+      if (field.storage.kind === "treeParent") {
+        if (parent !== undefined) {
+          setValueAtPath(item, itemPath, parent);
+        }
         continue;
       }
       const value = readCollaborationField(doc, field, context);
@@ -1447,7 +1449,12 @@ function writeCollaborationSequence(
   } else if (presence.get(orderContainer) !== undefined) {
     presence.delete(orderContainer);
   }
-  if (!areWireValuesEqual(previousIdentities, identities)) {
+  if (sequence.storage.kind === "tree") {
+    const places = treePlaces(index, sequence, nextItems);
+    if (!areWireValuesEqual(treePlaces(index, sequence, previousItems), places)) {
+      writeTreePlaces(doc.getTree(orderContainer), places);
+    }
+  } else if (!areWireValuesEqual(previousIdentities, identities)) {
     setStringList(doc.getList(orderContainer), identities);
   }
   const previousByIdentity = new Map(
@@ -1466,7 +1473,7 @@ function writeCollaborationSequence(
     }
     const context = { ...parentContext, [identityVariable]: identity };
     for (const field of itemFields) {
-      if (isDerivedField(field)) {
+      if (isDerivedField(field) || field.storage.kind === "treeParent") {
         continue;
       }
       const itemPath = field.path.slice(`${sequence.path}.*.`.length);
@@ -1486,6 +1493,69 @@ function writeCollaborationSequence(
       writeCollaborationSequence(doc, index, child, previousItem, item, context);
     }
   });
+}
+
+/**
+ * The identity of each item the document holds of `sequence`, in order, and
+ * of the item's parent where `sequence` is a tree.
+ */
+function heldItemPlaces(
+  doc: LoroDoc,
+  sequence: CollaborationFieldPlan,
+  context: Readonly<Record<string, string>>
+): TreePlace[] {
+  const orderContainer = resolveCollaborationContainer(
+    requiredSequenceMetadata(sequence, "orderContainer"),
+    context
+  );
+  if (sequence.storage.kind === "tree") {
+    return readTreePlaces(doc.getTree(orderContainer));
+  }
+  return uniqueStableIdentities(stringArray(sequence, doc.getList(orderContainer).toArray()))
+    .map((identity) => ({ identity, parent: undefined }));
+}
+
+/**
+ * The identity of each of a tree's `items` and of the parent the item names,
+ * in the order of `items`.
+ */
+function treePlaces(
+  index: CollaborationPlanIndex,
+  tree: CollaborationFieldPlan,
+  items: readonly unknown[]
+): TreePlace[] {
+  const identityPath = requiredSequenceMetadata(tree, "identityPath");
+  const parentPath = index.parentPath(tree);
+  if (parentPath === undefined) {
+    throw new Error(`Collaboration tree ${tree.path} declares no member that names an item's parent.`);
+  }
+  return items.map((item) => {
+    const parent = valueAtPath(item, parentPath);
+    if (!isAbsent(parent) && typeof parent !== "string") {
+      throw new Error(`Collaboration field ${tree.path}.*.${parentPath} must be a string.`);
+    }
+    return { identity: requiredIdentity(item, identityPath), parent: parent ?? undefined };
+  });
+}
+
+/**
+ * Each parent the items of a tree name is an item of the tree, and no item is
+ * its own ancestor.
+ */
+function validateTree(tree: CollaborationFieldPlan, places: readonly TreePlace[]): void {
+  const parents = new Map(places.map(({ identity, parent }) => [identity, parent]));
+  for (const { identity } of places) {
+    const above = new Set([identity]);
+    for (let parent = parents.get(identity); parent !== undefined; parent = parents.get(parent)) {
+      if (!parents.has(parent)) {
+        throw new Error(`Collaboration tree ${tree.path} holds an item whose parent ${parent} it does not hold.`);
+      }
+      if (above.has(parent)) {
+        throw new Error(`Collaboration tree ${tree.path} holds an item, ${parent}, that is its own ancestor.`);
+      }
+      above.add(parent);
+    }
+  }
 }
 
 function isSequenceExplicitlyPresent(
@@ -1516,6 +1586,11 @@ interface CollaborationPlanIndex {
   childSequences(sequence: CollaborationFieldPlan): readonly CollaborationFieldPlan[];
   /** The sequence's path relative to its parent item, or its full path at the root. */
   relativeSequencePath(sequence: CollaborationFieldPlan): string;
+  /**
+   * The path, within an item of `sequence`, of the member that names the
+   * item's parent. A keyed sequence has none.
+   */
+  parentPath(sequence: CollaborationFieldPlan): string | undefined;
 }
 
 const PLAN_INDEXES = new WeakMap<CollaborationEntityPlan, CollaborationPlanIndex>();
@@ -1526,7 +1601,7 @@ function collaborationPlanIndex(plan: CollaborationEntityPlan): CollaborationPla
     return cached;
   }
   const fields = collaborationFields(plan);
-  const sequences = fields.filter((field) => field.storage.kind === "keyedSequence");
+  const sequences = fields.filter((field) => holdsKeyedItems(field.storage.kind));
   const isDirectlyUnder = (field: CollaborationFieldPlan, parentPath: string | null): boolean => {
     if (parentPath === null) {
       return !field.path.includes(".*.");
@@ -1541,7 +1616,7 @@ function collaborationPlanIndex(plan: CollaborationEntityPlan): CollaborationPla
     itemFields.set(
       sequence.path,
       fields.filter((field) =>
-        field.storage.kind !== "keyedSequence" && isDirectlyUnder(field, sequence.path)
+        !holdsKeyedItems(field.storage.kind) && isDirectlyUnder(field, sequence.path)
       )
     );
     childSequences.set(
@@ -1566,12 +1641,15 @@ function collaborationPlanIndex(plan: CollaborationEntityPlan): CollaborationPla
   const index: CollaborationPlanIndex = {
     fields,
     rootFields: fields.filter((field) =>
-      field.storage.kind !== "keyedSequence" && !field.path.includes("*")
+      !holdsKeyedItems(field.storage.kind) && !field.path.includes("*")
     ),
     rootSequences: sequences.filter((field) => isDirectlyUnder(field, null)),
     itemFields: (sequence) => requireEntry(itemFields, sequence),
     childSequences: (sequence) => requireEntry(childSequences, sequence),
-    relativeSequencePath: (sequence) => requireEntry(relativePaths, sequence)
+    relativeSequencePath: (sequence) => requireEntry(relativePaths, sequence),
+    parentPath: (sequence) => requireEntry(itemFields, sequence)
+      .find((field) => field.storage.kind === "treeParent")
+      ?.path.slice(`${sequence.path}.*.`.length)
   };
   PLAN_INDEXES.set(plan, index);
   return index;
@@ -1657,6 +1735,8 @@ function readCollaborationField(
     case "derivedIdentity":
     case "derivedRevision":
     case "keyedSequence":
+    case "tree":
+    case "treeParent":
       return undefined;
   }
 }
@@ -1747,6 +1827,8 @@ function writeCollaborationField(
     case "derivedIdentity":
     case "derivedRevision":
     case "keyedSequence":
+    case "tree":
+    case "treeParent":
       return;
   }
 }
@@ -2142,7 +2224,8 @@ function setValueAtPath(root: DocumentRecord, path: string, value: unknown): voi
 /**
  * A copy of `document` checked whole against its plan, so a write never starts
  * on a document it would have to refuse part-way through. Optional fields set
- * to null are dropped: the write removes them.
+ * to null are dropped: the write removes them. A tree's items are put in the
+ * order they read back in.
  */
 function validatedCollaborationDocument<TDocument extends DocumentObject>(
   plan: CollaborationEntityPlan,
@@ -2155,12 +2238,16 @@ function validatedCollaborationDocument<TDocument extends DocumentObject>(
     deleteNullAtPath(copy, field.path);
   }
   for (const sequence of index.rootSequences) {
-    deleteNullSequenceFields(index, sequence, copy);
+    normalizeSequence(index, sequence, copy);
   }
   return copy;
 }
 
-function deleteNullSequenceFields(
+/**
+ * Drops the optional fields of the items of `sequence` that are set to null,
+ * and puts a tree's items in the order they read back in.
+ */
+function normalizeSequence(
   index: CollaborationPlanIndex,
   sequence: CollaborationFieldPlan,
   parent: unknown
@@ -2176,9 +2263,37 @@ function deleteNullSequenceFields(
       deleteNullAtPath(item, field.path.slice(`${sequence.path}.*.`.length));
     }
     for (const child of index.childSequences(sequence)) {
-      deleteNullSequenceFields(index, child, item);
+      normalizeSequence(index, child, item);
     }
   }
+  if (sequence.storage.kind === "tree") {
+    items.splice(0, items.length, ...inReadOrder(treePlaces(index, sequence, items), items));
+  }
+}
+
+/**
+ * The `items` of a valid tree, which `places` are the places of, as the tree
+ * reads back: each item before the items beneath it, and the items of one
+ * parent in the order `items` lists them.
+ */
+function inReadOrder(places: readonly TreePlace[], items: readonly unknown[]): unknown[] {
+  const children = new Map<string | undefined, number[]>();
+  places.forEach(({ parent }, at) => {
+    const held = children.get(parent);
+    if (held === undefined) {
+      children.set(parent, [at]);
+    } else {
+      held.push(at);
+    }
+  });
+  const beneath = (parent: string | undefined): number[] => [...children.get(parent) ?? []].reverse();
+  const ordered: unknown[] = [];
+  const pending = beneath(undefined);
+  for (let at = pending.pop(); at !== undefined; at = pending.pop()) {
+    ordered.push(items[at]);
+    pending.push(...beneath(places[at]!.identity));
+  }
+  return ordered;
 }
 
 function deleteNullAtPath(root: unknown, path: string): void {
@@ -2255,6 +2370,9 @@ function validateSequence(
       validateSequence(index, child, item, itemContext);
     }
   }
+  if (sequence.storage.kind === "tree") {
+    validateTree(sequence, treePlaces(index, sequence, items));
+  }
 }
 
 /**
@@ -2289,6 +2407,12 @@ function validateFieldValue(field: CollaborationFieldPlan, value: unknown): void
     case "derivedIdentity":
     case "derivedRevision":
     case "keyedSequence":
+    case "tree":
+      return;
+    case "treeParent":
+      if (typeof value !== "string") {
+        throw new Error(`Collaboration field ${field.path} must be a string.`);
+      }
       return;
   }
 }

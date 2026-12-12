@@ -4,6 +4,7 @@ use clerkenwell_session::history::{
     self, WatchAccepted, WatchRequest, WatchSubscription, WatchUpdate,
 };
 use clerkenwell_session::proposals::{self as p, ProposalAccess, ProposalUpdate};
+use clerkenwell_session::reversals as r;
 use clerkenwell_store::{CollaborationDocumentId, DocumentPresence, StoreError};
 use futures_util::future::{AbortHandle, Abortable};
 use futures_util::stream::{self, BoxStream, SelectAll};
@@ -28,13 +29,14 @@ impl Watches {
                 | p::ACCEPT
                 | p::REJECT
                 | p::WITHDRAW
+                | r::REVERT
         )
     }
 
     pub(super) async fn request<A: ProjectionHost + Send + 'static>(
         &mut self,
         host: &Arc<A>,
-        principal: &Principal,
+        caller: &Caller,
         request: &Request,
     ) -> Option<Result<Value, ErrorObject>> {
         if !Self::handles(&request.method) {
@@ -42,7 +44,7 @@ impl Watches {
         }
         let params = request.params.clone().unwrap_or(Value::Null);
         let result = match request.method.as_str() {
-            history::WATCH => self.start(host.as_ref(), principal, params).await,
+            history::WATCH => self.start(host.as_ref(), caller, params).await,
             history::UNWATCH => serde_json::from_value::<WatchSubscription>(params)
                 .map_err(invalid)
                 .and_then(|s| {
@@ -53,8 +55,9 @@ impl Watches {
                         .abort();
                     Ok(serde_json::json!(s))
                 }),
-            p::WATCH => self.proposal_watch(host.as_ref(), principal, params).await,
-            method => proposal_request(host.clone(), principal.clone(), method, params).await,
+            p::WATCH => self.proposal_watch(host.as_ref(), caller, params).await,
+            r::REVERT => revert_request(host.clone(), caller.clone(), params).await,
+            method => proposal_request(host.clone(), caller.clone(), method, params).await,
         };
         Some(result)
     }
@@ -62,11 +65,11 @@ impl Watches {
     async fn start<A: ProjectionHost>(
         &mut self,
         host: &A,
-        principal: &Principal,
+        caller: &Caller,
         params: Value,
     ) -> Result<Value, ErrorObject> {
         let input: WatchRequest = serde_json::from_value(params).map_err(invalid)?;
-        let service = host.history_store(principal, &input).ok_or_else(|| {
+        let service = host.history_store(caller, &input).ok_or_else(|| {
             RpcFailure::new(
                 ProjectionErrorCode::NotFound,
                 "Document history is unavailable.",
@@ -75,7 +78,7 @@ impl Watches {
             .error_object()
         })?;
         let doc = CollaborationDocumentId::new(input.entity, input.id);
-        let presence = service.enter_document(&doc, principal);
+        let presence = service.enter_document(&doc, caller.principal());
         let watch = tokio::task::spawn_blocking(move || service.watch(&doc, input.after.as_ref()))
             .await
             .map_err(|e| ErrorObject::framing(-32603, e.to_string()))?
@@ -129,13 +132,13 @@ impl Watches {
     async fn proposal_watch<A: ProjectionHost>(
         &mut self,
         host: &A,
-        principal: &Principal,
+        caller: &Caller,
         params: Value,
     ) -> Result<Value, ErrorObject> {
         let target: p::ProposalTarget = serde_json::from_value(params).map_err(invalid)?;
-        let service = routed(host, principal, &target, ProposalAccess::Read)?;
+        let service = routed(host, caller, &target, ProposalAccess::Read)?;
         let doc = target.document();
-        let presence = service.enter_document(&doc, principal);
+        let presence = service.enter_document(&doc, caller.principal());
         let watch = tokio::task::spawn_blocking(move || service.watch_proposals(&doc))
             .await
             .map_err(|e| ErrorObject::framing(-32603, e.to_string()))?
@@ -206,11 +209,11 @@ fn notify(method: &'static str, params: &impl Serialize) -> String {
 
 fn routed<A: ProjectionHost>(
     host: &A,
-    actor: &Principal,
+    caller: &Caller,
     target: &p::ProposalTarget,
     access: ProposalAccess,
 ) -> Result<clerkenwell_store::CollaborationService, ErrorObject> {
-    host.proposal_store(actor, target, access).ok_or_else(|| {
+    host.proposal_store(caller, target, access).ok_or_else(|| {
         RpcFailure::new(
             ProjectionErrorCode::NotFound,
             "The proposals resource is unavailable.",
@@ -224,9 +227,46 @@ fn store_error(e: StoreError) -> ErrorObject {
     RpcFailure::refused(e.into()).error_object()
 }
 
+/// Reverses the changes the request names for `caller`, each in the store
+/// the host routes it to.
+async fn revert_request<A: ProjectionHost + Send + 'static>(
+    host: Arc<A>,
+    caller: Caller,
+    params: Value,
+) -> Result<Value, ErrorObject> {
+    tokio::task::spawn_blocking(move || {
+        let request: r::RevertRequest = serde_json::from_value(params).map_err(invalid)?;
+        let reversals = r::revert(
+            &request,
+            caller.principal(),
+            |target| {
+                host.reversal_store(&caller, target).ok_or_else(|| {
+                    ProjectionRefusal::new(
+                        ProjectionErrorCode::NotFound,
+                        "The document is unavailable.",
+                        None,
+                    )
+                })
+            },
+            |target, candidate| host.validate_reversal(target, candidate),
+            |refusal: ProjectionRefusal| {
+                (
+                    refusal.code.as_str().to_owned(),
+                    refusal.message,
+                    refusal.details,
+                )
+            },
+        )
+        .map_err(|refusal| RpcFailure::refused(refusal).error_object())?;
+        Ok(serde_json::json!(reversals))
+    })
+    .await
+    .map_err(|e| ErrorObject::framing(-32603, e.to_string()))?
+}
+
 async fn proposal_request<A: ProjectionHost + Send + 'static>(
     host: Arc<A>,
-    actor: Principal,
+    caller: Caller,
     method: &str,
     params: Value,
 ) -> Result<Value, ErrorObject> {
@@ -241,7 +281,8 @@ async fn proposal_request<A: ProjectionHost + Send + 'static>(
             p::WITHDRAW => ProposalAccess::Withdraw,
             _ => ProposalAccess::Read,
         };
-        let service = routed(&*host, &actor, &target, access)?;
+        let service = routed(&*host, &caller, &target, access)?;
+        let actor = caller.principal();
         let doc = target.document();
         let validate = |candidate: &clerkenwell_store::CollaborationCandidate<'_>| {
             host.validate_proposal(&target, candidate)
@@ -255,20 +296,20 @@ async fn proposal_request<A: ProjectionHost + Send + 'static>(
             }
             p::PROPOSE => {
                 let req: p::ProposeRequest = serde_json::from_value(params).map_err(invalid)?;
-                service.propose(&doc, &actor, req.draft, validate)
+                service.propose(&doc, actor, req.draft, validate)
             }
             p::REJECT => {
                 let req: p::RejectRequest = serde_json::from_value(params).map_err(invalid)?;
                 service
-                    .reject_proposal(&doc, &req.proposal_id, &actor, req.reason)
+                    .reject_proposal(&doc, &req.proposal_id, actor, req.reason)
                     .map_err(Into::into)
             }
             method => {
                 let req: p::ProposalRequest = serde_json::from_value(params).map_err(invalid)?;
                 match method {
-                    p::ACCEPT => service.accept_proposal(&doc, &req.proposal_id, &actor, validate),
+                    p::ACCEPT => service.accept_proposal(&doc, &req.proposal_id, actor, validate),
                     p::WITHDRAW => service
-                        .withdraw_proposal(&doc, &req.proposal_id, &actor)
+                        .withdraw_proposal(&doc, &req.proposal_id, actor)
                         .map_err(Into::into),
                     p::GET => service.proposal(&doc, &req.proposal_id).map_err(Into::into),
                     _ => unreachable!(),

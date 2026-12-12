@@ -333,7 +333,8 @@ An envelope is kept at `<root>/<entity directory>/<sha-256 of the resource id>.j
   history block. Earlier blocks are kept by digest with the extension `.change` in the entity
   directory. Journal nodes record the first generation of their incarnation and can link
   directly to an earlier block for paged reads. Each referenced block is durable before the
-  envelope is replaced. A deletion writes a tombstone holding the terminal event.
+  envelope is replaced. A deletion writes a tombstone holding the terminal event, the checkpoint
+  the deletion removed and the principal each of its peers is bound to.
 - The records are `audit.ndjson`, `changes.ndjson`, the lock files `audit.lock` and
   `changes.lock`, and `quarantine/`. They are kept beside the envelopes, or under the records
   directory when one is given. The root of a store with a records directory holds the entity
@@ -349,19 +350,23 @@ file.
 A source is the envelope's full path as text. `read` and `stamp` accept only a source that names
 an envelope this layout generates, and resolve it to its entity directory and file under the root.
 
-`compare_and_swap` writes only when the stored version equals the expected one. On a mismatch it
-returns `None`, after syncing the entity directory. `compare_and_remove` removes only when the
-stored version equals the expected one.
+`compare_and_write` writes only when the stored version of each of its documents equals the one
+its write expects. On a mismatch it returns `None`, after syncing the entity directories.
 
-`changes.ndjson` is the store's change log. Every write to an envelope or to an `entity` file
-holds the lock file `changes.lock`, so a store's writes run one at a time. A write to an envelope
-appends one line to the log, changes the envelope and then appends an empty line. A line names the
-document, the version the write leaves its envelope at, and the entries the write logs. A line
-that an empty line or another write's line follows is part of the log, whatever its document's
-envelope holds afterwards. A last line that nothing follows is of a write that was stopped: the
-line is part of the log when its document's envelope is at the version the line names, and the
-next write replaces a line whose envelope is not. A read of the log takes the same lock and
-changes nothing.
+`changes.ndjson` is the store's change log. Every write to envelopes or to an `entity` file holds
+the lock file `changes.lock`, so a store's writes run one at a time. A write appends one line to
+the log, changes its envelopes and then appends an empty line. The line of a write to one envelope
+names the document, the version the write leaves its envelope at, and the entries the write logs;
+the line of a write to several names the same for each. A line that an empty line or another
+write's line follows is part of the log, whatever its documents' envelopes hold afterwards. A last
+line that nothing follows is of a write that was stopped. The stopped write of one envelope is
+part of the log when its document's envelope is at the version the line names, and the next write
+replaces a line whose envelope is not. A write of several envelopes stages each envelope it keeps
+beside the envelope's file, as `<hash>.<sequence>.staged`, before it appends its line, so its line
+is part of the log once appended: the next write moves each staged envelope into place and
+removes each envelope the stopped write removes, before it writes. Until then, a read can find
+some of the stopped write's envelopes changed and others not. A read of the log takes the same
+lock and changes nothing.
 
 `FileCollaborationStorage::held` takes the root for one process. The hold is an exclusive
 advisory lock on the root directory itself: the root gains no file, and the operating system

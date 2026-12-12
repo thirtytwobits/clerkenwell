@@ -1,5 +1,5 @@
 // Session protocol contracts exercised by each transport.
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::num::NonZeroUsize;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -12,13 +12,13 @@ use clerkenwell_schema::{
 };
 use clerkenwell_session::transport::ProjectionErrorCode;
 use clerkenwell_session::{
-    AnnouncementFeed, Held, ModificationCounter, Modified, NumberedSnapshot, ProjectionFailure,
-    ProjectionHost, ProjectionRegistry, ProjectionSubscription,
+    AnnouncementFeed, Caller, ConnectionId, Held, ModificationCounter, Modified, NumberedSnapshot,
+    ProjectionFailure, ProjectionHost, ProjectionRegistry, ProjectionSubscription,
 };
 use serde_json::{json, Value};
-use tokio::sync::Semaphore;
+use tokio::sync::{Notify, Semaphore};
 
-use super::{connect_as, disconnect, listen, read_text, send_text, Endpoint, Socket};
+use super::{connect_as, disconnect, listen, read_message, send_text, Endpoint, Socket};
 
 /// The schema of every parameter, result and snapshot here.
 const OBJECT_SCHEMA: &str = r#"{"type":"object"}"#;
@@ -74,7 +74,9 @@ static REGISTRY: ProjectionRegistry =
 
 /// Counters by id, a projection whose snapshot waits to be released, gates a
 /// command waits at until the test opens them, and the feed the counters
-/// announce each value a count reaches on.
+/// announce each value a count reaches on. The counters keep the connection
+/// of each command's caller, in the order the commands start, and each
+/// connection the server says has ended.
 pub(super) struct Counters {
     values: Mutex<HashMap<String, u64>>,
     released: Semaphore,
@@ -82,6 +84,9 @@ pub(super) struct Counters {
     announcements: AnnouncementFeed<Value>,
     /// Numbered while the values' lock is held, as each value is saved.
     modifications: ModificationCounter,
+    callers: Mutex<Vec<Option<ConnectionId>>>,
+    ended: Mutex<Vec<ConnectionId>>,
+    ending: Notify,
 }
 
 impl Default for Counters {
@@ -92,11 +97,31 @@ impl Default for Counters {
             gates: Mutex::default(),
             announcements: AnnouncementFeed::default(),
             modifications: ModificationCounter::default(),
+            callers: Mutex::default(),
+            ended: Mutex::default(),
+            ending: Notify::new(),
         }
     }
 }
 
 impl Counters {
+    /// The connection of each command's caller, in the order the commands
+    /// started.
+    pub(super) fn callers(&self) -> Vec<Option<ConnectionId>> {
+        self.callers.lock().expect("callers").clone()
+    }
+
+    /// Each connection the server has said ended, in order.
+    pub(super) fn ended(&self) -> Vec<ConnectionId> {
+        self.ended.lock().expect("ended").clone()
+    }
+
+    /// Returns once the server has said a connection ended since the last
+    /// return.
+    pub(super) async fn connection_ended(&self) {
+        self.ending.notified().await;
+    }
+
     /// The gate `name`, closed until it is opened.
     fn gate(&self, name: &str) -> Arc<Semaphore> {
         Arc::clone(
@@ -151,6 +176,7 @@ impl ProjectionHost for Counters {
 
     async fn snapshot(
         &self,
+        _caller: &Caller,
         projection: &str,
         params: &Value,
         _held: Option<&()>,
@@ -180,10 +206,11 @@ impl ProjectionHost for Counters {
 
     async fn mutate(
         &self,
-        principal: &Principal,
+        caller: &Caller,
         _mutation: &str,
         params: Value,
     ) -> Result<Modified<Value>, RpcFailure> {
+        let principal = caller.principal();
         assert!(params.get("panic").is_none(), "the mutation panicked");
         if let Some(details) = params.get("refuse") {
             return Err(RpcFailure::new(
@@ -215,10 +242,15 @@ impl ProjectionHost for Counters {
 
     async fn command(
         &self,
-        principal: &Principal,
+        caller: &Caller,
         command: &str,
         params: Value,
     ) -> Result<Modified<Value>, RpcFailure> {
+        let principal = caller.principal();
+        self.callers
+            .lock()
+            .expect("callers")
+            .push(caller.connection());
         if let Some(gate) = params["gate"].as_str() {
             let _opened = self.gate(gate).acquire_owned().await.expect("the gate");
         }
@@ -271,6 +303,11 @@ impl ProjectionHost for Counters {
         (subscription.params["counter_id"] == announcement["counter_id"])
             .then(|| json!({ "value": announcement["value"] }))
     }
+
+    fn disconnected(&self, connection: ConnectionId) {
+        self.ended.lock().expect("ended").push(connection);
+        self.ending.notify_one();
+    }
 }
 
 pub(super) async fn start(window: usize) -> (Endpoint, std::sync::Arc<ProjectionServer<Counters>>) {
@@ -303,6 +340,43 @@ async fn request(socket: &mut Socket, id: u64, method: &str, params: Value) {
         json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }),
     )
     .await;
+}
+
+/// The frames of `message`, in order: the frames of a batch, or the message
+/// itself.
+fn frames(message: String) -> Vec<String> {
+    match serde_json::from_str(&message).expect("a JSON message") {
+        Value::Array(frames) => {
+            assert!(frames.len() > 1, "a batch of one frame: {message}");
+            frames.iter().map(Value::to_string).collect()
+        }
+        _ => vec![message],
+    }
+}
+
+/// The next frame `socket` receives, taking the frames of a batch in turn.
+async fn read_text(socket: &mut Socket) -> Option<String> {
+    if let Some(frame) = socket.pending.pop_front() {
+        return Some(frame);
+    }
+    let mut frames = frames(read_message(socket).await?).into_iter();
+    let frame = frames.next();
+    socket.pending.extend(frames);
+    frame
+}
+
+/// The frames of the next message `socket` receives, in order. The test has
+/// taken every frame of the messages before it.
+async fn next_message(socket: &mut Socket) -> Vec<Value> {
+    assert!(socket.pending.is_empty(), "frames of an earlier message");
+    let message = tokio::time::timeout(Duration::from_secs(5), read_message(socket))
+        .await
+        .expect("a message in time")
+        .expect("an open connection");
+    frames(message)
+        .iter()
+        .map(|frame| serde_json::from_str(frame).expect("a JSON frame"))
+        .collect()
 }
 
 pub(super) async fn next(socket: &mut Socket) -> Value {
@@ -424,6 +498,66 @@ async fn each_request_is_made_as_the_principal_its_connection_authenticated_as()
     assert_eq!(increment(&mut bob, 1, "a").await["result"]["by"], "bob");
 }
 
+// Every command a connection requests reaches the host with that
+// connection, and each connection has a connection of its own.
+#[tokio::test]
+async fn each_command_reaches_the_host_on_the_connection_that_requested_it() {
+    let (url, server) = start(8).await;
+    let mut alice = connect_as(&url, "alice").await;
+    let mut bob = connect_as(&url, "bob").await;
+
+    reset(&mut alice, 1, "a").await;
+    reset(&mut alice, 2, "a").await;
+    reset(&mut bob, 1, "a").await;
+
+    let callers = server.application().callers();
+    let [Some(first), Some(second), Some(third)] = callers[..] else {
+        panic!("a command reached the host on no connection: {callers:?}");
+    };
+    assert_eq!(first, second);
+    assert_ne!(first, third);
+}
+
+// The host is told once that a connection has ended, naming the connection
+// its commands reached the host on.
+#[tokio::test]
+async fn the_host_is_told_once_a_connection_has_ended() {
+    let (url, server) = start(8).await;
+    let mut socket = connect(&url).await;
+    reset(&mut socket, 1, "a").await;
+    disconnect(socket).await;
+
+    server.application().connection_ended().await;
+    let connection = server.application().callers()[0].expect("a connection");
+    assert_eq!(server.application().ended(), [connection]);
+}
+
+// A shutdown resolves once the host has been told each session ended: the
+// session a client ended itself and the session the shutdown closed. The test
+// reads what the host was told as soon as the shutdown resolves, with no wait.
+#[tokio::test]
+async fn a_shutdown_resolves_once_the_host_has_been_told_each_session_ended() {
+    let (url, server) = start(8).await;
+    let mut ended = connect(&url).await;
+    let mut open = connect(&url).await;
+    reset(&mut ended, 1, "a").await;
+    reset(&mut open, 1, "a").await;
+    disconnect(ended).await;
+
+    server.shut_down().await;
+
+    let told = server.application().ended();
+    let connections: HashSet<_> = server
+        .application()
+        .callers()
+        .into_iter()
+        .flatten()
+        .collect();
+    assert_eq!(told.len(), 2);
+    assert_eq!(told.into_iter().collect::<HashSet<_>>(), connections);
+    assert!(closed(&mut open).await);
+}
+
 #[tokio::test]
 async fn a_subscriber_receives_its_reply_then_its_snapshot() {
     let (url, _) = start(8).await;
@@ -467,6 +601,71 @@ async fn a_mutation_on_one_connection_patches_a_subscription_on_another() {
     assert_eq!(patch["subscription_id"], accepted["subscription_id"]);
     assert_eq!(patch["from_revision"], accepted["revision"]);
     assert_eq!(patch["patch"], json!({ "value": 1 }));
+}
+
+// The updates one change brings a connection arrive in one message, in the
+// order of its subscriptions. The reading connection subscribes twice to the
+// counter another connection increments.
+#[tokio::test]
+async fn the_updates_a_change_brings_a_connection_arrive_in_one_message() {
+    let (url, _) = start(8).await;
+    let mut reader = connect(&url).await;
+    let mut writer = connect(&url).await;
+    let mut subscriptions = Vec::new();
+    for id in 1..=2 {
+        let accepted = subscribe(
+            &mut reader,
+            id,
+            "counters.value",
+            json!({ "counter_id": "a" }),
+        )
+        .await;
+        next(&mut reader).await;
+        subscriptions.push(accepted["subscription_id"].clone());
+    }
+
+    increment(&mut writer, 1, "a").await;
+
+    let message = next_message(&mut reader).await;
+    let patched: Vec<_> = message
+        .iter()
+        .map(|frame| update(frame)["subscription_id"].clone())
+        .collect();
+    assert_eq!(patched, subscriptions);
+}
+
+// A request's response and the updates it brings its own connection arrive
+// in one message, the response first.
+#[tokio::test]
+async fn a_response_and_the_updates_its_request_brings_arrive_in_one_message() {
+    let (url, _) = start(8).await;
+    let mut socket = connect(&url).await;
+    let accepted = subscribe(
+        &mut socket,
+        1,
+        "counters.value",
+        json!({ "counter_id": "a" }),
+    )
+    .await;
+    next(&mut socket).await;
+
+    request(
+        &mut socket,
+        2,
+        "projection.mutate",
+        json!({ "mutation": "counter.increment", "params": { "counter_id": "a" } }),
+    )
+    .await;
+
+    let message = next_message(&mut socket).await;
+    let [response, patch] = message.as_slice() else {
+        panic!("a response and a patch in one message: {message:?}")
+    };
+    assert_eq!(response["id"], json!(2), "{response}");
+    assert_eq!(
+        update(patch)["subscription_id"],
+        accepted["subscription_id"]
+    );
 }
 
 #[tokio::test]
@@ -1138,8 +1337,8 @@ async fn a_request_whose_host_panics_is_refused_and_its_connection_serves_on() {
     assert_eq!(served["result"]["counter_id"], "a");
 }
 
-fn operator() -> Principal {
-    Principal::new("operator", ActorKind::Service)
+fn operator() -> Caller {
+    Caller::new(Principal::new("operator", ActorKind::Service), None)
 }
 
 /// A connection subscribed to counter `counter`, once its snapshot has

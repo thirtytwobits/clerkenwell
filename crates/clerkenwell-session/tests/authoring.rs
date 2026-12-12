@@ -1,5 +1,6 @@
 //! Authoring states and ordinary projections backed by collaborative stores.
 
+use std::collections::BTreeMap;
 use std::future::Future;
 use std::num::NonZeroU32;
 use std::pin::pin;
@@ -16,21 +17,23 @@ use clerkenwell_schema::{
     GeneratedCollaborationValueCodec, GeneratedMaterializationPlan, GeneratedMutationSpec,
     GeneratedProjectionSpec,
 };
+use clerkenwell_session::reversals::{self, Reversal, Reversals, RevertRequest, RevertTarget};
 use clerkenwell_session::transport::{
     ProjectionErrorCode, ProjectionErrorEnvelope, ProjectionMutationRequest,
     ProjectionResyncRequest, ProjectionSubscribeAccepted, ProjectionSubscribeRequest,
     ProjectionTransportEvent,
 };
 use clerkenwell_session::{
-    announce_store_changes, deliver_announcement, deliver_change, serve, Announced,
-    AnnouncementFeed, AuthoringHeld, AuthoringStates, Held, ModificationCounter, Modified,
-    NumberedSnapshot, ProjectionFailure, ProjectionHost, ProjectionRefusal, ProjectionRegistry,
-    ProjectionRequest, ProjectionSubscription, ProjectionSubscriptions,
+    deliver_announcement, deliver_change, resync_all, serve, Announced, AnnouncementFeed,
+    AuthoringHeld, AuthoringStates, Caller, Held, ModificationCounter, Modified, NumberedSnapshot,
+    ProjectionFailure, ProjectionHost, ProjectionRefusal, ProjectionRegistry, ProjectionRequest,
+    ProjectionSubscription, ProjectionSubscriptions,
 };
 use clerkenwell_store::testing::MemoryStorage;
 use clerkenwell_store::{
     CollaborationCandidate, CollaborationDocumentId, CollaborationImportRequest,
-    CollaborationService, CollaborationStores, CommitPolicy, ImportFence, PeerKey, StoreResult,
+    CollaborationService, CollaborationStores, CommitPolicy, ImportFence, PeerKey, StoreError,
+    StoreResult,
 };
 use serde_json::{json, Value};
 
@@ -190,6 +193,7 @@ const POLICY: CommitPolicy = CommitPolicy {
         None => panic!("attempts are non-zero"),
     },
     backoff: Duration::from_millis(2),
+    proposals: clerkenwell_store::ProposalPolicy::WhenHumanPresent,
 };
 
 const WORKSPACE: &str = "workspace";
@@ -223,7 +227,7 @@ fn client() -> Principal {
 }
 
 fn subscriptions_of_a_client() -> Subscriptions {
-    Mutex::new(ProjectionSubscriptions::new(client()))
+    Mutex::new(ProjectionSubscriptions::new(Caller::new(client(), None)))
 }
 
 /// Notes and the catalogue in a workspace store, and drafts in a store per session.
@@ -247,7 +251,7 @@ impl Library {
         let heard = changes.clone();
         stores
             .changes()
-            .listen(move |change| heard.lock().unwrap().push(change.clone()));
+            .listen(move |change| heard.lock().unwrap().extend_from_slice(change));
         for name in std::iter::once(WORKSPACE.to_owned())
             .chain(sessions.iter().map(|session| format!("session/{session}")))
         {
@@ -255,15 +259,16 @@ impl Library {
                 .register(&name, MemoryStorage::default())
                 .expect("register");
         }
-        let modifications = Arc::default();
-        let announcements = Arc::default();
-        announce_store_changes(
-            stores.changes(),
-            &["Note"],
-            Arc::clone(&modifications),
-            Arc::clone(&announcements),
-            |event| Some(event.data.resource_id.clone()),
-        );
+        let modifications: Arc<ModificationCounter> = Arc::default();
+        let announcements: Arc<AnnouncementFeed<String>> = Arc::default();
+        // Each change to a note is announced, numbered, as a host's server announces it.
+        let (numbering, announcing) = (Arc::clone(&modifications), Arc::clone(&announcements));
+        stores.changes().listen(move |change| {
+            for event in change.iter().filter(|event| event.data.entity == "Note") {
+                let resource_id = event.data.resource_id.clone();
+                announcing.announce(&["Note"], numbering.take(), resource_id);
+            }
+        });
         Self {
             modifications,
             announcements,
@@ -317,6 +322,20 @@ impl Library {
         id: &str,
         body: &str,
     ) -> ChangeEvent {
+        self.commit_as(store, plan, id, body, &client())
+            .expect("import");
+        self.last_change()
+    }
+
+    /// Commits a new body for `plan`'s document `id` in `store` as `actor`.
+    fn commit_as(
+        &self,
+        store: &str,
+        plan: &'static GeneratedCollaborationEntitySpec,
+        id: &str,
+        body: &str,
+        actor: &Principal,
+    ) -> StoreResult<()> {
         let service = self.store(store);
         let document = CollaborationDocumentId::new(plan.name, id);
         let state = service
@@ -328,7 +347,7 @@ impl Library {
             &state.update_base64,
         )
         .expect("a replica");
-        let block = service.allocate_peers(&client(), &document);
+        let block = service.allocate_peers(actor, &document);
         replica.set_peer(block.base).expect("an allocated peer");
         let mut edited = replica.materialized_document("writer").expect("a document");
         edited["body"] = json!(body);
@@ -346,14 +365,13 @@ impl Library {
                         .export_incremental_update_base64(&state.accepted_frontier_base64)
                         .expect("an update"),
                     fence: ImportFence::Frontier,
-                    actor: client(),
+                    actor: actor.clone(),
                     peer_nonces: vec![block.nonce],
                     intent: None,
                 },
                 accept,
             )
-            .expect("import");
-        self.last_change()
+            .map(|_| ())
     }
 
     fn last_change(&self) -> ChangeEvent {
@@ -393,6 +411,7 @@ impl ProjectionHost for Library {
 
     async fn snapshot(
         &self,
+        _caller: &Caller,
         projection: &str,
         params: &Value,
         _held: Option<&()>,
@@ -421,7 +440,7 @@ impl ProjectionHost for Library {
 
     async fn mutate(
         &self,
-        _principal: &Principal,
+        _caller: &Caller,
         _mutation: &str,
         _params: Value,
     ) -> Result<Modified<Value>, Failure> {
@@ -447,7 +466,7 @@ impl ProjectionHost for Library {
 
     async fn command(
         &self,
-        _principal: &Principal,
+        _caller: &Caller,
         command: &str,
         _params: Value,
     ) -> Result<Modified<Value>, Failure> {
@@ -945,6 +964,150 @@ fn a_document_no_store_keeps_is_not_found() {
 }
 
 #[test]
+fn a_subscription_to_a_document_its_store_does_not_hold_takes_the_document_once_stored() {
+    let library = Library::new(&[]);
+    let connection = subscriptions_of_a_client();
+
+    let (accepted, events) = subscribe(
+        &library,
+        &connection,
+        "notes.authoringState",
+        note("note-1"),
+        None,
+    )
+    .expect("subscribe");
+
+    assert!(accepted.absent);
+    assert!(events.is_empty(), "{events:?}");
+
+    library.create(WORKSPACE, NOTE, "note-1");
+    let stored = block_on(deliver_change(
+        &library,
+        &connection,
+        &library.last_change(),
+    ));
+
+    assert_eq!(stored.len(), 1, "{stored:?}");
+    let ProjectionTransportEvent::Patch { from_revision, .. } = &stored[0] else {
+        panic!("a patch: {stored:?}");
+    };
+    assert_eq!(*from_revision, accepted.revision);
+    let state = authoring_patch(&stored[0])
+        .state
+        .expect("the document's state");
+    assert_eq!(body(&replica(NOTE, &state)), "First.");
+}
+
+#[test]
+fn a_client_holding_a_state_of_a_document_its_store_holds_no_longer_is_told_it_is_absent() {
+    let library = Library::new(&[]);
+    library.create(WORKSPACE, NOTE, "note-1");
+    let (_, first) = subscribe(
+        &library,
+        &subscriptions_of_a_client(),
+        "notes.authoringState",
+        note("note-1"),
+        None,
+    )
+    .expect("subscribe");
+    let (_, held) = snapshot_state(&first[0]);
+    library
+        .store(WORKSPACE)
+        .delete(&client(), &CollaborationDocumentId::new("Note", "note-1"))
+        .expect("delete");
+
+    let (accepted, events) = subscribe(
+        &library,
+        &subscriptions_of_a_client(),
+        "notes.authoringState",
+        note("note-1"),
+        Some(held),
+    )
+    .expect("subscribe again");
+
+    assert!(accepted.absent);
+    assert!(!accepted.up_to_date);
+    assert!(events.is_empty(), "{events:?}");
+}
+
+#[test]
+fn a_human_following_a_document_its_store_does_not_hold_is_present_on_it_once_stored() {
+    let library = Library::new(&[]);
+    let connection = subscriptions_of_a_client();
+    subscribe(
+        &library,
+        &connection,
+        "notes.authoringState",
+        note("note-1"),
+        None,
+    )
+    .expect("subscribe");
+    library.create(WORKSPACE, NOTE, "note-1");
+
+    let agent = Principal::new("agent", ActorKind::Agent);
+    let refused = library
+        .commit_as(WORKSPACE, NOTE, "note-1", "An agent's.", &agent)
+        .expect_err("a refusal");
+
+    assert_eq!(
+        refused.data.expect("the refusal's data")["code"],
+        "proposal_required"
+    );
+}
+
+#[test]
+fn a_connection_that_missed_a_deletion_is_sent_the_removal_when_it_resynchronises() {
+    let library = Library::new(&[]);
+    library.create(WORKSPACE, NOTE, "note-1");
+    let connection = subscriptions_of_a_client();
+    subscribe(
+        &library,
+        &connection,
+        "notes.authoringState",
+        note("note-1"),
+        None,
+    )
+    .expect("subscribe");
+    library
+        .store(WORKSPACE)
+        .delete(&client(), &CollaborationDocumentId::new("Note", "note-1"))
+        .expect("delete");
+
+    let events = block_on(resync_all(&library, &connection, "broadcastLag"));
+
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert_eq!(authoring_patch(&events[0]), AuthoringStatePatch::remove());
+    let again = block_on(resync_all(&library, &connection, "broadcastLag"));
+    assert!(again.is_empty(), "{again:?}");
+}
+
+#[test]
+fn a_resynchronisation_of_a_document_its_store_does_not_hold_is_not_found() {
+    let library = Library::new(&[]);
+    let connection = subscriptions_of_a_client();
+    let (accepted, _) = subscribe(
+        &library,
+        &connection,
+        "notes.authoringState",
+        note("note-1"),
+        None,
+    )
+    .expect("subscribe");
+
+    let refused = block_on(serve(
+        &library,
+        &connection,
+        ProjectionRequest::Resync(ProjectionResyncRequest {
+            subscription_id: accepted.subscription_id,
+            authoring_frontier: None,
+        }),
+    ))
+    .expect_err("a refusal");
+
+    assert_eq!(refused.0.code, ProjectionErrorCode::NotFound);
+}
+
+#[test]
 fn a_mutation_sends_authoring_state_subscriptions_nothing() {
     let library = Library::new(&[]);
     library.create(WORKSPACE, NOTE, "note-1");
@@ -1168,4 +1331,152 @@ fn a_store_announcement_patches_the_subscription_for_its_resource() {
         ),
         "{patches:?}"
     );
+}
+
+/// Reverses `changes` as the client, each in the store that journalled it,
+/// judging the document each reversal leaves by `validate`. A refusal is
+/// reported with its store error's code, message and details.
+fn revert(
+    library: &Library,
+    changes: &[ChangeEvent],
+    validate: impl Fn(&RevertTarget, &CollaborationCandidate<'_>) -> StoreResult<()>,
+) -> Reversals {
+    let request = RevertRequest {
+        changes: changes
+            .iter()
+            .map(|event| RevertTarget {
+                change: event.cursor().expect("a journalled change"),
+                store: BTreeMap::new(),
+            })
+            .collect(),
+        operation_id: "undo".to_owned(),
+        intent: None,
+    };
+    reversals::revert(
+        &request,
+        &client(),
+        |target| Ok(library.store(&target.change.store)),
+        validate,
+        |error: StoreError| {
+            let code = error
+                .data
+                .as_ref()
+                .and_then(|data| data["code"].as_str())
+                .unwrap_or("refused")
+                .to_owned();
+            (code, error.message, error.data)
+        },
+    )
+    .expect("the reversals")
+}
+
+/// A validator that refuses the document a reversal of a change to
+/// `resource_id` would leave, and accepts every other.
+fn refusing(
+    resource_id: &'static str,
+) -> impl Fn(&RevertTarget, &CollaborationCandidate<'_>) -> StoreResult<()> {
+    move |target, _| {
+        if target.change.resource_id != resource_id {
+            return Ok(());
+        }
+        Err(StoreError::invalid_request("The document is refused.")
+            .with_data(json!({ "code": "validation_failed" })))
+    }
+}
+
+/// The number of events in each change the stores announce from now.
+fn sizes_of_changes(library: &Library) -> Arc<Mutex<Vec<usize>>> {
+    let sizes: Arc<Mutex<Vec<usize>>> = Arc::default();
+    let heard = Arc::clone(&sizes);
+    library
+        .authoring
+        .stores()
+        .changes()
+        .listen(move |change| heard.lock().unwrap().push(change.len()));
+    sizes
+}
+
+/// The code of `reversal`, when it is a refusal.
+fn refusal_code(reversal: &Reversal) -> Option<&str> {
+    match reversal {
+        Reversal::Refused { code, .. } => Some(code),
+        _ => None,
+    }
+}
+
+// The changes of one store that a request names are reversed as one change
+// of the store: each is reported reversed, and the stores announce one
+// change holding the events of both reversals.
+#[test]
+fn the_changes_of_one_store_a_request_names_are_reversed_as_one_change() {
+    let library = Library::new(&[]);
+    library.create(WORKSPACE, &NOTE_PLAN, "note-1");
+    library.create(WORKSPACE, &NOTE_PLAN, "note-2");
+    let first = library.commit(WORKSPACE, &NOTE_PLAN, "note-1", "First edited.");
+    let second = library.commit(WORKSPACE, &NOTE_PLAN, "note-2", "Second edited.");
+    let sizes = sizes_of_changes(&library);
+
+    let reversals = revert(&library, &[first, second], |_, _| Ok(()));
+
+    assert!(
+        reversals
+            .reversals
+            .iter()
+            .all(|reversal| matches!(reversal, Reversal::Reversed { .. })),
+        "{reversals:?}"
+    );
+    assert_eq!(library.note_body("note-1"), json!("First."));
+    assert_eq!(library.note_body("note-2"), json!("First."));
+    assert_eq!(*sizes.lock().unwrap(), [2]);
+}
+
+// When the reversal of one change of a store is refused, no change of that
+// store is reversed: the refused change carries its refusal, and every other
+// change of the store is withheld.
+#[test]
+fn a_refused_reversal_withholds_the_reversals_of_its_stores_other_changes() {
+    let library = Library::new(&[]);
+    library.create(WORKSPACE, &NOTE_PLAN, "note-1");
+    library.create(WORKSPACE, &NOTE_PLAN, "note-2");
+    let first = library.commit(WORKSPACE, &NOTE_PLAN, "note-1", "First edited.");
+    let second = library.commit(WORKSPACE, &NOTE_PLAN, "note-2", "Second edited.");
+    let sizes = sizes_of_changes(&library);
+
+    let reversals = revert(&library, &[first, second], refusing("note-2"));
+
+    let codes: Vec<_> = reversals.reversals.iter().map(refusal_code).collect();
+    assert_eq!(
+        codes,
+        [
+            Some("collaboration_reversal_withheld"),
+            Some("validation_failed")
+        ]
+    );
+    assert_eq!(library.note_body("note-1"), json!("First edited."));
+    assert_eq!(library.note_body("note-2"), json!("Second edited."));
+    assert!(sizes.lock().unwrap().is_empty());
+}
+
+// A refused reversal in one store leaves the reversals of another store's
+// changes made. A note is kept in the workspace store and a draft in a
+// session's store.
+#[test]
+fn a_refused_reversal_in_one_store_leaves_another_stores_reversals_made() {
+    let library = Library::new(&["a"]);
+    library.create(WORKSPACE, &NOTE_PLAN, "note-1");
+    library.create("session/a", &DRAFT_PLAN, "draft-1");
+    let note = library.commit(WORKSPACE, &NOTE_PLAN, "note-1", "Note edited.");
+    let draft = library.commit("session/a", &DRAFT_PLAN, "draft-1", "Draft edited.");
+
+    let reversals = revert(&library, &[note, draft], refusing("draft-1"));
+
+    assert!(
+        matches!(reversals.reversals[0], Reversal::Reversed { .. }),
+        "{reversals:?}"
+    );
+    assert_eq!(
+        refusal_code(&reversals.reversals[1]),
+        Some("validation_failed")
+    );
+    assert_eq!(library.note_body("note-1"), json!("First."));
 }

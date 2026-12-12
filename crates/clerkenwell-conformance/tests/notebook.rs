@@ -43,6 +43,11 @@ fn concurrent_fixture_operations_from_both_languages_converge() {
 }
 
 #[test]
+fn concurrent_moves_of_tree_items_from_both_languages_converge_on_one_tree() {
+    Conformance::start(&bindings()).tree_moves();
+}
+
+#[test]
 fn concurrent_typing_in_both_languages_keeps_both_insertions() {
     Conformance::start(&bindings()).concurrent_typing();
 }

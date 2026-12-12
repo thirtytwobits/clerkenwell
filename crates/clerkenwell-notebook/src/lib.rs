@@ -6,8 +6,8 @@
 
 pub use clerkenwell_schema::{
     ActorKind, AuthoringPeerBlock, AuthoringState, AuthoringStatePatch, AuthoringStatePatchKind,
-    CollaborationExchangeMode, DeclaredMemberError, DeclaredMembers, GeneratedAuthoringPolicyKind,
-    GeneratedCollaborationConflict, GeneratedCollaborationEntitySpec,
+    ChangeCursor, CollaborationExchangeMode, DeclaredMemberError, DeclaredMembers,
+    GeneratedAuthoringPolicyKind, GeneratedCollaborationConflict, GeneratedCollaborationEntitySpec,
     GeneratedCollaborationFieldSpec, GeneratedCollaborationStorageKind,
     GeneratedCollaborationValueCodec, GeneratedCommandSpec, GeneratedEntityAuthoringSpec,
     GeneratedMaterializationPlan, GeneratedMutationSpec, GeneratedProjectionSpec,
@@ -532,6 +532,27 @@ pub struct BoardDocument {
 
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema, PartialEq)]
 #[serde(deny_unknown_fields)]
+pub struct OutlineItem {
+    pub item_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<String>,
+    pub text: String,
+    pub done: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct OutlineDocument {
+    pub outline_id: String,
+    pub etag: String,
+    pub title: String,
+    pub items: Vec<OutlineItem>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub struct BoardKeyParams {
     pub board_id: String,
 }
@@ -975,6 +996,14 @@ pub struct BoardAuthoringParams {
     pub board_id: String,
 }
 
+/// Names the Outline document an authoring state follows.
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct OutlineAuthoringParams {
+    /// The id of the Outline.
+    pub outline_id: String,
+}
+
 /// The definition's namespace.
 pub const NAMESPACE: &str = "notebook";
 
@@ -982,6 +1011,8 @@ pub const NAMESPACE: &str = "notebook";
 pub const NOTE_ENTITY: &str = "Note";
 /// The name of the `Board` entity.
 pub const BOARD_ENTITY: &str = "Board";
+/// The name of the `Outline` entity.
+pub const OUTLINE_ENTITY: &str = "Outline";
 /// The name of the `Task` entity.
 pub const TASK_ENTITY: &str = "Task";
 /// The name of the `Workspace` entity.
@@ -1011,6 +1042,8 @@ pub const SYNC_HEALTH_PROJECTION: &str = "sync.health";
 pub const NOTES_AUTHORING_STATE_PROJECTION: &str = "notes.authoringState";
 /// The name of the `boards.authoringState` projection.
 pub const BOARDS_AUTHORING_STATE_PROJECTION: &str = "boards.authoringState";
+/// The name of the `outlines.authoringState` projection.
+pub const OUTLINES_AUTHORING_STATE_PROJECTION: &str = "outlines.authoringState";
 
 /// The name of the `note.create` mutation.
 pub const NOTE_CREATE_MUTATION: &str = "note.create";
@@ -1031,6 +1064,8 @@ pub const BOARD_IMPORT_UPDATE_MUTATION: &str = "board.importUpdate";
 /// The name of the `board.reconcileArchivedColumnOrder` mutation.
 pub const BOARD_RECONCILE_ARCHIVED_COLUMN_ORDER_MUTATION: &str =
     "board.reconcileArchivedColumnOrder";
+/// The name of the `outline.importUpdate` mutation.
+pub const OUTLINE_IMPORT_UPDATE_MUTATION: &str = "outline.importUpdate";
 /// The name of the `task.save` mutation.
 pub const TASK_SAVE_MUTATION: &str = "task.save";
 /// The name of the `task.schedule` mutation.
@@ -1070,6 +1105,8 @@ pub enum ProjectionName {
     NotesAuthoringState,
     /// The `boards.authoringState` projection.
     BoardsAuthoringState,
+    /// The `outlines.authoringState` projection.
+    OutlinesAuthoringState,
 }
 
 #[rustfmt::skip]
@@ -1107,6 +1144,9 @@ impl ProjectionName {
             Self::BoardsAuthoringState => {
                 BOARDS_AUTHORING_STATE_PROJECTION
             },
+            Self::OutlinesAuthoringState => {
+                OUTLINES_AUTHORING_STATE_PROJECTION
+            },
         }
     }
 
@@ -1143,6 +1183,9 @@ impl ProjectionName {
             BOARDS_AUTHORING_STATE_PROJECTION => {
                 Some(Self::BoardsAuthoringState)
             },
+            OUTLINES_AUTHORING_STATE_PROJECTION => {
+                Some(Self::OutlinesAuthoringState)
+            },
             _ => None,
         }
     }
@@ -1169,6 +1212,8 @@ pub enum MutationName {
     BoardImportUpdate,
     /// The `board.reconcileArchivedColumnOrder` mutation.
     BoardReconcileArchivedColumnOrder,
+    /// The `outline.importUpdate` mutation.
+    OutlineImportUpdate,
     /// The `task.save` mutation.
     TaskSave,
     /// The `task.schedule` mutation.
@@ -1212,6 +1257,9 @@ impl MutationName {
             },
             Self::BoardReconcileArchivedColumnOrder => {
                 BOARD_RECONCILE_ARCHIVED_COLUMN_ORDER_MUTATION
+            },
+            Self::OutlineImportUpdate => {
+                OUTLINE_IMPORT_UPDATE_MUTATION
             },
             Self::TaskSave => {
                 TASK_SAVE_MUTATION
@@ -1260,6 +1308,9 @@ impl MutationName {
             },
             BOARD_RECONCILE_ARCHIVED_COLUMN_ORDER_MUTATION => {
                 Some(Self::BoardReconcileArchivedColumnOrder)
+            },
+            OUTLINE_IMPORT_UPDATE_MUTATION => {
+                Some(Self::OutlineImportUpdate)
             },
             TASK_SAVE_MUTATION => {
                 Some(Self::TaskSave)
@@ -1322,6 +1373,7 @@ impl CommandName {
 pub const ENTITY_NAMES: &[&str] = &[
     "Note",
     "Board",
+    "Outline",
     "Task",
     "Workspace",
     "Activity",
@@ -1339,6 +1391,7 @@ pub const PROJECTION_NAMES: &[&str] = &[
     "sync.health",
     "notes.authoringState",
     "boards.authoringState",
+    "outlines.authoringState",
 ];
 /// The name of every mutation, in the definition's order.
 pub const MUTATION_NAMES: &[&str] = &[
@@ -1351,6 +1404,7 @@ pub const MUTATION_NAMES: &[&str] = &[
     "board.create",
     "board.importUpdate",
     "board.reconcileArchivedColumnOrder",
+    "outline.importUpdate",
     "task.save",
     "task.schedule",
     "task.archive",
@@ -1395,6 +1449,9 @@ pub enum ProjectionTransportSnapshot {
     /// The snapshot of `boards.authoringState`.
     #[serde(rename = "boards.authoringState")]
     BoardsAuthoringState(AuthoringState),
+    /// The snapshot of `outlines.authoringState`.
+    #[serde(rename = "outlines.authoringState")]
+    OutlinesAuthoringState(AuthoringState),
 }
 
 impl GeneratedTransportValue for ProjectionTransportSnapshot {
@@ -1410,6 +1467,7 @@ impl GeneratedTransportValue for ProjectionTransportSnapshot {
             Self::SyncHealth(value) => serde_json::to_value(value),
             Self::NotesAuthoringState(value) => serde_json::to_value(value),
             Self::BoardsAuthoringState(value) => serde_json::to_value(value),
+            Self::OutlinesAuthoringState(value) => serde_json::to_value(value),
         }
     }
 }
@@ -1449,6 +1507,9 @@ pub enum ProjectionTransportPatch {
     /// The patch of `boards.authoringState`.
     #[serde(rename = "boards.authoringState")]
     BoardsAuthoringState(AuthoringStatePatch),
+    /// The patch of `outlines.authoringState`.
+    #[serde(rename = "outlines.authoringState")]
+    OutlinesAuthoringState(AuthoringStatePatch),
 }
 
 /// A mutation's result, tagged with the mutation's name.
@@ -1483,6 +1544,9 @@ pub enum ProjectionTransportMutationResult {
     /// The result of `board.reconcileArchivedColumnOrder`.
     #[serde(rename = "board.reconcileArchivedColumnOrder")]
     BoardReconcileArchivedColumnOrder(BoardMutationResult),
+    /// The result of `outline.importUpdate`.
+    #[serde(rename = "outline.importUpdate")]
+    OutlineImportUpdate(ReplicaUpdateResult),
     /// The result of `task.save`.
     #[serde(rename = "task.save")]
     TaskSave(TaskSaveResult),
@@ -1515,6 +1579,7 @@ impl ProjectionTransportMutationResult {
             Self::BoardReconcileArchivedColumnOrder(_) => {
                 MutationName::BoardReconcileArchivedColumnOrder
             }
+            Self::OutlineImportUpdate(_) => MutationName::OutlineImportUpdate,
             Self::TaskSave(_) => MutationName::TaskSave,
             Self::TaskSchedule(_) => MutationName::TaskSchedule,
             Self::TaskArchive(_) => MutationName::TaskArchive,
@@ -1536,6 +1601,7 @@ impl GeneratedTransportValue for ProjectionTransportMutationResult {
             Self::BoardCreate(value) => serde_json::to_value(value),
             Self::BoardImportUpdate(value) => serde_json::to_value(value),
             Self::BoardReconcileArchivedColumnOrder(value) => serde_json::to_value(value),
+            Self::OutlineImportUpdate(value) => serde_json::to_value(value),
             Self::TaskSave(value) => serde_json::to_value(value),
             Self::TaskSchedule(value) => serde_json::to_value(value),
             Self::TaskArchive(value) => serde_json::to_value(value),
@@ -1622,6 +1688,10 @@ pub const NOTES_AUTHORING_STATE_PROJECTION_SNAPSHOT_SCHEMA: &str = r##"{"type":"
 pub const BOARDS_AUTHORING_STATE_PROJECTION_PARAMS_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"description":"Names the Board document an authoring state follows.","required":["board_id"],"properties":{"board_id":{"type":"string","description":"The id of the Board."}}}"#;
 /// The JSON Schema of the `boards.authoringState` projection's snapshot.
 pub const BOARDS_AUTHORING_STATE_PROJECTION_SNAPSHOT_SCHEMA: &str = r##"{"type":"object","additionalProperties":false,"required":["schema_version","accepted_frontier_base64","update_base64","etag","exchange_modes","peer_block","replaces_held"],"properties":{"schema_version":{"type":"integer","minimum":0,"maximum":4294967295,"description":"The layout version the document's operations are written in."},"accepted_frontier_base64":{"type":"string","description":"The frontier of the accepted state this delivery leaves its client holding."},"update_base64":{"type":"string","description":"A shallow snapshot for bootstrap or resync, or the operations after a known frontier."},"etag":{"type":"string","description":"The accepted state's etag."},"exchange_modes":{"type":"array","items":{"$ref":"#/$defs/CollaborationExchangeMode"},"description":"How the store accepts an import of this document."},"peer_block":{"$ref":"#/$defs/AuthoringPeerBlock"},"replaces_held":{"type":"boolean","description":"Whether the client replaces what it holds with this delivery, because what it named holding is not of this document's history."}},"$defs":{"AuthoringPeerBlock":{"type":"object","additionalProperties":false,"required":["nonce","base","index_bits"],"description":"A block of peers allocated to the subscriber: every peer whose bits above the low index_bits are base's. An import names the block by its nonce.","properties":{"nonce":{"type":"string"},"base":{"type":"string","description":"The block's first peer, in decimal."},"index_bits":{"type":"integer","minimum":0,"maximum":4294967295}}},"CollaborationExchangeMode":{"type":"string","enum":["incremental","bootstrap"],"description":"Whether an import creates a document (bootstrap) or edits one (incremental)."}}}"##;
+/// The JSON Schema of the `outlines.authoringState` projection's parameters.
+pub const OUTLINES_AUTHORING_STATE_PROJECTION_PARAMS_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"description":"Names the Outline document an authoring state follows.","required":["outline_id"],"properties":{"outline_id":{"type":"string","description":"The id of the Outline."}}}"#;
+/// The JSON Schema of the `outlines.authoringState` projection's snapshot.
+pub const OUTLINES_AUTHORING_STATE_PROJECTION_SNAPSHOT_SCHEMA: &str = r##"{"type":"object","additionalProperties":false,"required":["schema_version","accepted_frontier_base64","update_base64","etag","exchange_modes","peer_block","replaces_held"],"properties":{"schema_version":{"type":"integer","minimum":0,"maximum":4294967295,"description":"The layout version the document's operations are written in."},"accepted_frontier_base64":{"type":"string","description":"The frontier of the accepted state this delivery leaves its client holding."},"update_base64":{"type":"string","description":"A shallow snapshot for bootstrap or resync, or the operations after a known frontier."},"etag":{"type":"string","description":"The accepted state's etag."},"exchange_modes":{"type":"array","items":{"$ref":"#/$defs/CollaborationExchangeMode"},"description":"How the store accepts an import of this document."},"peer_block":{"$ref":"#/$defs/AuthoringPeerBlock"},"replaces_held":{"type":"boolean","description":"Whether the client replaces what it holds with this delivery, because what it named holding is not of this document's history."}},"$defs":{"AuthoringPeerBlock":{"type":"object","additionalProperties":false,"required":["nonce","base","index_bits"],"description":"A block of peers allocated to the subscriber: every peer whose bits above the low index_bits are base's. An import names the block by its nonce.","properties":{"nonce":{"type":"string"},"base":{"type":"string","description":"The block's first peer, in decimal."},"index_bits":{"type":"integer","minimum":0,"maximum":4294967295}}},"CollaborationExchangeMode":{"type":"string","enum":["incremental","bootstrap"],"description":"Whether an import creates a document (bootstrap) or edits one (incremental)."}}}"##;
 /// The JSON Schema of the `note.create` mutation's parameters.
 pub const NOTE_CREATE_MUTATION_PARAMS_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"required":["title"],"properties":{"title":{"type":"string","minLength":1}}}"#;
 /// The JSON Schema of the `note.create` mutation's result.
@@ -1659,6 +1729,10 @@ pub const BOARD_IMPORT_UPDATE_MUTATION_RESULT_SCHEMA: &str = r#"{"type":"object"
 pub const BOARD_RECONCILE_ARCHIVED_COLUMN_ORDER_MUTATION_PARAMS_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"required":["board_id"],"properties":{"board_id":{"type":"string"}}}"#;
 /// The JSON Schema of the `board.reconcileArchivedColumnOrder` mutation's result.
 pub const BOARD_RECONCILE_ARCHIVED_COLUMN_ORDER_MUTATION_RESULT_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"required":["board_id","etag"],"properties":{"board_id":{"type":"string"},"etag":{"type":"string"}}}"#;
+/// The JSON Schema of the `outline.importUpdate` mutation's parameters.
+pub const OUTLINE_IMPORT_UPDATE_MUTATION_PARAMS_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"required":["entity_id","update","exchange_mode"],"properties":{"entity_id":{"type":"string"},"update":{"type":"string","minLength":1},"exchange_mode":{"type":"string","enum":["incremental","bootstrap"]}}}"#;
+/// The JSON Schema of the `outline.importUpdate` mutation's result.
+pub const OUTLINE_IMPORT_UPDATE_MUTATION_RESULT_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"required":["etag"],"properties":{"etag":{"type":"string"}}}"#;
 /// The JSON Schema of the `task.save` mutation's parameters.
 pub const TASK_SAVE_MUTATION_PARAMS_SCHEMA: &str = r##"{"type":"object","additionalProperties":false,"required":["task"],"properties":{"task":{"$ref":"#/$defs/CurrentTask"},"expected_revision":{"type":"string"}},"$defs":{"SortKey":{"type":["string","integer"],"default":0},"TaskState":{"type":"object","oneOf":[{"type":"object","additionalProperties":false,"properties":{"phase":{"const":"open"}},"required":["phase"]},{"type":"object","additionalProperties":false,"required":["phase","reason"],"properties":{"phase":{"const":"blocked"},"reason":{"type":"string"},"severity":{"type":"string","enum":["minor","major"]}}},{"type":"object","additionalProperties":false,"required":["phase","completed_at"],"properties":{"phase":{"const":"done"},"completed_at":{"type":"string"},"reviewer":{"type":"string"},"checks":{"type":"array","items":{"type":"string","enum":["tests","review"]}},"evidence":{"description":"Whatever the reviewer attached; the task only records that it exists."}}},{"type":"object","additionalProperties":false,"required":["phase","to"],"properties":{"phase":{"const":"delegated"},"to":{"$ref":"#/$defs/TaskState"}}}]},"TaskRecord":{"type":"object","additionalProperties":false,"required":["task_id","title","revision","state","type","checklist","blocked","labels","sort_key"],"properties":{"task_id":{"type":"string"},"title":{"type":"string","minLength":1,"description":"Shown on the card."},"revision":{"type":"string"},"state":{"$ref":"#/$defs/TaskState"},"type":{"type":"string","enum":["chore","bug","feature"],"default":"chore"},"dueAt":{"type":"string"},"parent":{"$ref":"#/$defs/TaskRecord"},"subtasks":{"type":"array","items":{"$ref":"#/$defs/TaskRecord"}},"links":{"type":"object","additionalProperties":{"$ref":"#/$defs/TaskRecord"}},"checklist":{"type":"array","items":{"type":"string","minLength":1}},"estimate_hours":{"type":"number","default":1.5},"blocked":{"type":"boolean","default":false},"labels":{"type":"array","items":{"type":"string","enum":["urgent","later"]},"default":[]},"metadata":{"description":"Integrations annotate tasks with their own keys."},"sort_key":{"$ref":"#/$defs/SortKey"}}},"CurrentTask":{"$ref":"#/$defs/TaskRecord"}}}"##;
 /// The JSON Schema of the `task.save` mutation's result.
@@ -1815,6 +1889,19 @@ pub static GENERATED_PROJECTION_SPECS: &[GeneratedProjectionSpec] = &[
         params_schema: BOARDS_AUTHORING_STATE_PROJECTION_PARAMS_SCHEMA,
         snapshot_schema: BOARDS_AUTHORING_STATE_PROJECTION_SNAPSHOT_SCHEMA,
     },
+    GeneratedProjectionSpec {
+        name: OUTLINES_AUTHORING_STATE_PROJECTION,
+        description: "The accepted state of one Outline document, for keeping a replica of it.",
+        depends_on: &["Outline"],
+        materialization: GeneratedMaterializationPlan::ReplaceOrRemove {
+            snapshot_mode: GeneratedSnapshotMode::Field("state"),
+            snapshot_omit_fields: &[],
+            remove_mode: GeneratedRemoveMode::NullSnapshot,
+            update_fields: None,
+        },
+        params_schema: OUTLINES_AUTHORING_STATE_PROJECTION_PARAMS_SCHEMA,
+        snapshot_schema: OUTLINES_AUTHORING_STATE_PROJECTION_SNAPSHOT_SCHEMA,
+    },
 ];
 
 /// Every mutation the definition declares.
@@ -1881,6 +1968,13 @@ pub static GENERATED_MUTATION_SPECS: &[GeneratedMutationSpec] = &[
         touches: &["Board"],
         params_schema: BOARD_RECONCILE_ARCHIVED_COLUMN_ORDER_MUTATION_PARAMS_SCHEMA,
         result_schema: BOARD_RECONCILE_ARCHIVED_COLUMN_ORDER_MUTATION_RESULT_SCHEMA,
+    },
+    GeneratedMutationSpec {
+        name: OUTLINE_IMPORT_UPDATE_MUTATION,
+        description: "Imports operations a replica of an outline wrote, under the peers allocated to its writer.",
+        touches: &["Outline"],
+        params_schema: OUTLINE_IMPORT_UPDATE_MUTATION_PARAMS_SCHEMA,
+        result_schema: OUTLINE_IMPORT_UPDATE_MUTATION_RESULT_SCHEMA,
     },
     GeneratedMutationSpec {
         name: TASK_SAVE_MUTATION,
@@ -1967,6 +2061,12 @@ pub static GENERATED_ENTITY_AUTHORING_SPECS: &[GeneratedEntityAuthoringSpec] = &
             BOARD_RECONCILE_ARCHIVED_COLUMN_ORDER_MUTATION,
             NOTE_MOVE_TO_BOARD_MUTATION,
         ],
+    },
+    GeneratedEntityAuthoringSpec {
+        entity: "Outline",
+        kind: GeneratedAuthoringPolicyKind::Collaborative,
+        mutations: &[OUTLINE_IMPORT_UPDATE_MUTATION],
+        planning_mutations: &[],
     },
     GeneratedEntityAuthoringSpec {
         entity: "Task",
@@ -2963,9 +3063,210 @@ pub static BOARD_COLLABORATION_SPEC: GeneratedCollaborationEntitySpec =
         fields: BOARD_COLLABORATION_FIELDS,
     };
 
+/// The collaborative fields of `Outline`.
+pub static OUTLINE_COLLABORATION_FIELDS: &[GeneratedCollaborationFieldSpec] = &[
+    GeneratedCollaborationFieldSpec {
+        path: "outline_id",
+        storage_kind: GeneratedCollaborationStorageKind::DerivedIdentity,
+        container: None,
+        container_template: None,
+        key: None,
+        identity_path: None,
+        identity_variable: None,
+        order_container: None,
+        item_container_template: None,
+        metadata_container: None,
+        metadata_container_template: None,
+        metadata_key: None,
+        codec: GeneratedCollaborationValueCodec::Identity,
+        value_schema: None,
+        required: true,
+        required_in_parent: true,
+        conflict: GeneratedCollaborationConflict::Immutable,
+        writers: &[],
+    },
+    GeneratedCollaborationFieldSpec {
+        path: "etag",
+        storage_kind: GeneratedCollaborationStorageKind::DerivedRevision,
+        container: None,
+        container_template: None,
+        key: None,
+        identity_path: None,
+        identity_variable: None,
+        order_container: None,
+        item_container_template: None,
+        metadata_container: None,
+        metadata_container_template: None,
+        metadata_key: None,
+        codec: GeneratedCollaborationValueCodec::String,
+        value_schema: None,
+        required: true,
+        required_in_parent: true,
+        conflict: GeneratedCollaborationConflict::Immutable,
+        writers: &[],
+    },
+    GeneratedCollaborationFieldSpec {
+        path: "title",
+        storage_kind: GeneratedCollaborationStorageKind::Scalar,
+        container: Some("outline"),
+        container_template: None,
+        key: Some("title"),
+        identity_path: None,
+        identity_variable: None,
+        order_container: None,
+        item_container_template: None,
+        metadata_container: None,
+        metadata_container_template: None,
+        metadata_key: None,
+        codec: GeneratedCollaborationValueCodec::String,
+        value_schema: None,
+        required: true,
+        required_in_parent: true,
+        conflict: GeneratedCollaborationConflict::Explicit,
+        writers: &[],
+    },
+    GeneratedCollaborationFieldSpec {
+        path: "items",
+        storage_kind: GeneratedCollaborationStorageKind::Tree,
+        container: None,
+        container_template: None,
+        key: None,
+        identity_path: Some("item_id"),
+        identity_variable: Some("item_id"),
+        order_container: Some("item_tree"),
+        item_container_template: Some("item.{item_id}"),
+        metadata_container: None,
+        metadata_container_template: None,
+        metadata_key: None,
+        codec: GeneratedCollaborationValueCodec::KeyedSequence,
+        value_schema: None,
+        required: true,
+        required_in_parent: true,
+        conflict: GeneratedCollaborationConflict::Merge,
+        writers: &[],
+    },
+    GeneratedCollaborationFieldSpec {
+        path: "items.*.item_id",
+        storage_kind: GeneratedCollaborationStorageKind::DerivedIdentity,
+        container: None,
+        container_template: None,
+        key: None,
+        identity_path: Some("item_id"),
+        identity_variable: None,
+        order_container: None,
+        item_container_template: None,
+        metadata_container: None,
+        metadata_container_template: None,
+        metadata_key: None,
+        codec: GeneratedCollaborationValueCodec::Identity,
+        value_schema: None,
+        required: true,
+        required_in_parent: true,
+        conflict: GeneratedCollaborationConflict::Immutable,
+        writers: &[],
+    },
+    GeneratedCollaborationFieldSpec {
+        path: "items.*.parent_id",
+        storage_kind: GeneratedCollaborationStorageKind::TreeParent,
+        container: None,
+        container_template: None,
+        key: None,
+        identity_path: None,
+        identity_variable: None,
+        order_container: None,
+        item_container_template: None,
+        metadata_container: None,
+        metadata_container_template: None,
+        metadata_key: None,
+        codec: GeneratedCollaborationValueCodec::Identity,
+        value_schema: None,
+        required: false,
+        required_in_parent: false,
+        conflict: GeneratedCollaborationConflict::LastWriterWins,
+        writers: &[],
+    },
+    GeneratedCollaborationFieldSpec {
+        path: "items.*.text",
+        storage_kind: GeneratedCollaborationStorageKind::Text,
+        container: None,
+        container_template: Some("item.{item_id}.text"),
+        key: None,
+        identity_path: None,
+        identity_variable: None,
+        order_container: None,
+        item_container_template: None,
+        metadata_container: None,
+        metadata_container_template: None,
+        metadata_key: None,
+        codec: GeneratedCollaborationValueCodec::String,
+        value_schema: None,
+        required: true,
+        required_in_parent: true,
+        conflict: GeneratedCollaborationConflict::Merge,
+        writers: &[],
+    },
+    GeneratedCollaborationFieldSpec {
+        path: "items.*.done",
+        storage_kind: GeneratedCollaborationStorageKind::Scalar,
+        container: None,
+        container_template: Some("item.{item_id}"),
+        key: Some("done"),
+        identity_path: None,
+        identity_variable: None,
+        order_container: None,
+        item_container_template: None,
+        metadata_container: None,
+        metadata_container_template: None,
+        metadata_key: None,
+        codec: GeneratedCollaborationValueCodec::Boolean,
+        value_schema: None,
+        required: true,
+        required_in_parent: true,
+        conflict: GeneratedCollaborationConflict::LastWriterWins,
+        writers: &[],
+    },
+    GeneratedCollaborationFieldSpec {
+        path: "items.*.note",
+        storage_kind: GeneratedCollaborationStorageKind::Scalar,
+        container: None,
+        container_template: Some("item.{item_id}"),
+        key: Some("note"),
+        identity_path: None,
+        identity_variable: None,
+        order_container: None,
+        item_container_template: None,
+        metadata_container: None,
+        metadata_container_template: None,
+        metadata_key: None,
+        codec: GeneratedCollaborationValueCodec::OptionalString,
+        value_schema: None,
+        required: false,
+        required_in_parent: false,
+        conflict: GeneratedCollaborationConflict::LastWriterWins,
+        writers: &[],
+    },
+];
+
+/// The document layout of `Outline`.
+pub static OUTLINE_COLLABORATION_SPEC: GeneratedCollaborationEntitySpec =
+    GeneratedCollaborationEntitySpec {
+        name: "Outline",
+        id_field: "outline_id",
+        schema_version: 1,
+        authoring_projection: OUTLINES_AUTHORING_STATE_PROJECTION,
+        authoring_document: None,
+        authoring_store_params: &[],
+        import_mutation: OUTLINE_IMPORT_UPDATE_MUTATION,
+        root_container: "outline",
+        fields: OUTLINE_COLLABORATION_FIELDS,
+    };
+
 /// The document layout of every collaborative entity.
-pub static GENERATED_COLLABORATION_SPECS: &[GeneratedCollaborationEntitySpec] =
-    &[NOTE_COLLABORATION_SPEC, BOARD_COLLABORATION_SPEC];
+pub static GENERATED_COLLABORATION_SPECS: &[GeneratedCollaborationEntitySpec] = &[
+    NOTE_COLLABORATION_SPEC,
+    BOARD_COLLABORATION_SPEC,
+    OUTLINE_COLLABORATION_SPEC,
+];
 
 /// The document layout of the collaborative entity named `entity`.
 pub fn generated_collaboration_spec(

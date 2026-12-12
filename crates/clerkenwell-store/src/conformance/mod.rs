@@ -6,9 +6,15 @@
 //!
 //! An adapter's tests implement [`Harness`] and invoke
 //! [`collaboration_storage_conformance!`](crate::collaboration_storage_conformance)`(harness = ...)`.
-//!
 //! The suite reads no clock and never sleeps.
+//!
+//! [`collaboration_merge_conformance!`](crate::collaboration_merge_conformance)`(harness = ...)`
+//! runs [`merge`]: the comparison of a store with a copy of it and the merge
+//! of the copy into the store, each kept in a storage the harness builds. Its
+//! stores stamp each change with the time it is made, and no rule's outcome
+//! depends on the time.
 
+pub mod merge;
 mod model;
 pub mod property;
 pub mod rules;
@@ -48,6 +54,9 @@ macro_rules! collaboration_storage_conformance {
             bytes_are_kept_as_given,
             a_swap_keeps_bytes_only_over_the_version_the_writer_read,
             a_removal_takes_only_the_version_the_writer_read,
+            a_write_of_several_envelopes_makes_each_of_its_writes,
+            a_write_of_several_envelopes_with_a_stale_part_changes_nothing,
+            a_kept_write_of_several_envelopes_logs_its_parts_in_order,
             a_version_is_never_given_to_other_bytes_of_its_document,
             a_write_changes_only_its_document,
             of_swaps_racing_over_one_version_one_is_kept,
@@ -78,6 +87,39 @@ macro_rules! collaboration_storage_conformance {
             #[test]
             fn $rule() {
                 $crate::conformance::rules::$rule(&$harness);
+            }
+        )*
+    };
+}
+
+/// Runs the comparison and merge rules as one test per rule.
+///
+/// `collaboration_merge_conformance!(harness = expr)` runs every rule of
+/// [`merge`](crate::conformance::merge) over the [`Harness`] `expr`. Each
+/// test evaluates `expr` afresh.
+#[macro_export]
+macro_rules! collaboration_merge_conformance {
+    (harness = $harness:expr) => {
+        $crate::collaboration_merge_conformance!(@rules $harness;
+            a_store_and_an_unchanged_copy_differ_in_nothing,
+            a_changed_document_is_reported_with_the_side_that_holds_changes_the_other_lacks,
+            documents_created_deleted_or_made_again_on_one_side_are_reported_as_each_side_holds_them,
+            a_copy_missing_a_journal_block_its_envelope_names_is_reported_unreadable,
+            a_comparison_changes_neither_side,
+            a_document_both_sides_changed_holds_both_changes_and_the_principal_of_each,
+            a_member_a_person_and_an_agent_changed_apart_holds_what_concurrent_writers_leave,
+            a_change_the_store_would_refuse_is_journalled_and_then_reversed_by_the_merger,
+            a_document_the_copy_alone_holds_joins_the_store_with_its_history,
+            a_document_the_store_deleted_and_the_copy_edited_is_held_with_the_edit,
+            documents_the_merge_cannot_take_are_reported_and_left_as_the_store_holds_them,
+            a_second_merge_writes_nothing_and_a_copy_brought_to_the_merged_store_reports_its_digest,
+        );
+    };
+    (@rules $harness:expr; $($rule:ident),* $(,)?) => {
+        $(
+            #[test]
+            fn $rule() {
+                $crate::conformance::merge::$rule(&$harness);
             }
         )*
     };

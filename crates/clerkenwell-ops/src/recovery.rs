@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use clapham::{Call, Contribution, Effect, Locality, Refusal, TypedOperation};
+use clerkenwell_session::Caller;
 use clerkenwell_store::{
     CollaborationAuditQuery, CollaborationAuditRecord, CollaborationDocumentId,
     CollaborationDocumentInspection, CollaborationService, CollaborationStores,
@@ -14,7 +15,7 @@ use serde_json::{json, Value};
 
 use crate::host::OperationsHost;
 use crate::refusals::{self, CALLER_REFUSALS, STORE_REFUSALS};
-use crate::{principal, RECOVERY_ADMIN, RECOVERY_READ, RECOVERY_RESET};
+use crate::{caller_of, RECOVERY_ADMIN, RECOVERY_READ, RECOVERY_RESET};
 
 /// No input.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -217,7 +218,7 @@ pub(crate) fn contribute(
             move |call: Call, _: Nothing| {
                 let context = stores_context.clone();
                 async move {
-                    principal(&*context.host, &call)?;
+                    caller_of(&*context.host, &call)?;
                     Ok(Stores {
                         stores: context
                             .stores
@@ -240,8 +241,8 @@ pub(crate) fn contribute(
             move |call: Call, input: StoredDocument| {
                 let context = verify_context.clone();
                 async move {
-                    principal(&*context.host, &call)?;
-                    let service = context.store(&input.store)?;
+                    let caller = caller_of(&*context.host, &call)?;
+                    let service = context.store(&caller, &input.store)?;
                     Ok(Inspection::from(
                         service.verify(&CollaborationDocumentId::new(input.entity, input.id)),
                     ))
@@ -261,8 +262,9 @@ pub(crate) fn contribute(
             move |call: Call, input: StoredDocument| {
                 let context = export_context.clone();
                 async move {
-                    let actor = principal(&*context.host, &call)?;
-                    let service = context.store(&input.store)?;
+                    let caller = caller_of(&*context.host, &call)?;
+                let actor = caller.principal().clone();
+                    let service = context.store(&caller, &input.store)?;
                     let bytes = service
                         .export_for_recovery(
                             &actor,
@@ -286,8 +288,8 @@ pub(crate) fn contribute(
             move |call: Call, input: AuditInput| {
                 let context = audit_context.clone();
                 async move {
-                    principal(&*context.host, &call)?;
-                    let service = context.store(&input.store)?;
+                    let caller = caller_of(&*context.host, &call)?;
+                    let service = context.store(&caller, &input.store)?;
                     let document = match (input.entity, input.id) {
                         (Some(entity), Some(id)) => Some(CollaborationDocumentId::new(entity, id)),
                         (None, None) => None,
@@ -323,8 +325,9 @@ pub(crate) fn contribute(
             move |call: Call, input: Reasoned| {
                 let context = quarantine_context.clone();
                 async move {
-                    let actor = principal(&*context.host, &call)?;
-                    let service = context.store(&input.store)?;
+                    let caller = caller_of(&*context.host, &call)?;
+                let actor = caller.principal().clone();
+                    let service = context.store(&caller, &input.store)?;
                     let evidence = service
                         .quarantine(
                             &actor,
@@ -347,8 +350,9 @@ pub(crate) fn contribute(
             move |call: Call, input: Reasoned| {
                 let context = repair_context.clone();
                 async move {
-                    let actor = principal(&*context.host, &call)?;
-                    let service = context.store(&input.store)?;
+                    let caller = caller_of(&*context.host, &call)?;
+                let actor = caller.principal().clone();
+                    let service = context.store(&caller, &input.store)?;
                     let evidence = service
                         .repair(
                             &actor,
@@ -371,8 +375,9 @@ pub(crate) fn contribute(
             move |call: Call, input: StoreInput| {
                 let context = reindex_context.clone();
                 async move {
-                    let actor = principal(&*context.host, &call)?;
-                    let service = context.store(&input.store)?;
+                    let caller = caller_of(&*context.host, &call)?;
+                let actor = caller.principal().clone();
+                    let service = context.store(&caller, &input.store)?;
                     let (documents, fingerprint) =
                         service.reindex(&actor).map_err(refusals::store)?;
                     Ok(Reindexed {
@@ -393,8 +398,9 @@ pub(crate) fn contribute(
             move |call: Call, input: StoredDocument| {
                 let context = reset_context.clone();
                 async move {
-                    let actor = principal(&*context.host, &call)?;
-                    let service = context.store(&input.store)?;
+                    let caller = caller_of(&*context.host, &call)?;
+                let actor = caller.principal().clone();
+                    let service = context.store(&caller, &input.store)?;
                     service
                         .reset(
                             &actor,
@@ -415,8 +421,11 @@ struct Context {
 }
 
 impl Context {
-    /// The store `name`.
-    fn store(&self, name: &str) -> Result<CollaborationService, Refusal> {
+    /// The store `name`, which the host readies for `caller`.
+    fn store(&self, caller: &Caller, name: &str) -> Result<CollaborationService, Refusal> {
+        self.host
+            .ready_store(caller, name)
+            .map_err(refusals::unavailable)?;
         self.stores.store(name).ok_or_else(|| {
             refusals::not_found(
                 format!("No store is named \"{name}\"."),

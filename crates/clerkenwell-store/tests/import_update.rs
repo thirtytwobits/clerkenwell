@@ -256,6 +256,7 @@ fn an_acknowledgement_carries_what_the_import_left_accepted() {
             etag: etag(&service),
             accepted_frontier_base64: imported.accepted_frontier_base64,
             missing_update_base64: imported.missing_update_base64,
+            change: imported.change,
         }
     );
 }

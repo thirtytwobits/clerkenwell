@@ -13,11 +13,11 @@ use std::sync::Arc;
 use axum::http::request::Parts;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use clerkenwell_axum::RpcFailure;
-use clerkenwell_events::{ActorKind, Principal};
+use clerkenwell_events::{ActorKind, ChangeEvent, Principal};
 use clerkenwell_session::transport::ProjectionErrorCode;
 use clerkenwell_session::{
-    announce_store_changes, AnnouncementFeed, AuthoringStates, Held, ModificationCounter, Modified,
-    NumberedSnapshot, ProjectionFailure, ProjectionHost, ProjectionRefusal, ProjectionRegistry,
+    AuthoringStates, Caller, Held, ModificationCounter, Modified, NumberedSnapshot,
+    ProjectionFailure, ProjectionHost, ProjectionRefusal, ProjectionRegistry,
     ProjectionSubscription,
 };
 use clerkenwell_store::{
@@ -69,7 +69,6 @@ pub struct NotesServer {
     service: CollaborationService,
     authoring: AuthoringStates,
     modifications: Arc<ModificationCounter>,
-    announcements: Arc<AnnouncementFeed<()>>,
     created: AtomicU64,
 }
 
@@ -82,21 +81,12 @@ impl Default for NotesServer {
             .register(NOTES_STORE, MemoryStorage::default())
             .expect("a new set holds no other store");
         let modifications = Arc::new(ModificationCounter::default());
-        let announcements = Arc::new(AnnouncementFeed::default());
-        announce_store_changes(
-            stores.changes(),
-            &[NOTE_ENTITY],
-            modifications.clone(),
-            announcements.clone(),
-            |_| Some(()),
-        );
         Self {
             service,
             authoring: AuthoringStates::new(stores, GENERATED_COLLABORATION_SPECS, |_, _| {
                 Some(NOTES_STORE.to_owned())
             }),
             modifications,
-            announcements,
             created: AtomicU64::new(1),
         }
     }
@@ -190,7 +180,7 @@ impl ProjectionHost for NotesServer {
 
     fn history_store(
         &self,
-        _principal: &Principal,
+        _caller: &Caller,
         request: &clerkenwell_session::history::WatchRequest,
     ) -> Option<CollaborationService> {
         (request.entity == NOTE_ENTITY && request.store.is_empty()).then(|| self.service.clone())
@@ -198,7 +188,7 @@ impl ProjectionHost for NotesServer {
 
     fn proposal_store(
         &self,
-        _principal: &Principal,
+        _caller: &Caller,
         target: &clerkenwell_session::proposals::ProposalTarget,
         _access: clerkenwell_session::proposals::ProposalAccess,
     ) -> Option<CollaborationService> {
@@ -221,12 +211,14 @@ impl ProjectionHost for NotesServer {
         &self.modifications
     }
 
-    fn announcements(&self) -> Option<&AnnouncementFeed<()>> {
-        Some(&self.announcements)
+    fn describe_stored(&self, event: &ChangeEvent) -> Option<(&'static [&'static str], ())> {
+        const TOUCHES: &[&str] = &[NOTE_ENTITY];
+        (event.data.entity == NOTE_ENTITY).then_some((TOUCHES, ()))
     }
 
     async fn snapshot(
         &self,
+        _caller: &Caller,
         projection: &str,
         params: &Value,
         _held: Option<&String>,
@@ -265,10 +257,11 @@ impl ProjectionHost for NotesServer {
 
     async fn mutate(
         &self,
-        principal: &Principal,
+        caller: &Caller,
         mutation: &str,
         params: Value,
     ) -> Result<Modified<ProjectionTransportMutationResult>, RpcFailure> {
+        let principal = caller.principal();
         let result = match mutation {
             NOTE_CREATE_MUTATION => self
                 .create(principal, decode(params)?)
@@ -299,10 +292,11 @@ impl ProjectionHost for NotesServer {
 
     async fn command(
         &self,
-        principal: &Principal,
+        caller: &Caller,
         command: &str,
         params: Value,
     ) -> Result<Modified<ProjectionTransportCommandResult>, RpcFailure> {
+        let principal = caller.principal();
         if command == NOTE_DELETE_COMMAND {
             let params: NoteDeleteParams = decode(params)?;
             let deleted = self

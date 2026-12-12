@@ -1,7 +1,8 @@
 //! A store is copied into another storage, and the copy is kept by following
 //! the store's change log: the copy holds the store's envelopes and the
 //! journal blocks they name, and a service opened on the copy serves what
-//! the store serves.
+//! the store serves. A store is also copied under another name, and a service
+//! of that name serves the copy.
 
 mod support;
 
@@ -9,12 +10,15 @@ use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 use std::sync::{Arc, Mutex};
 
-use clerkenwell_events::{ActorKind, ChangeCursor, ChangeSegment, Principal, StoreCursor};
+use clerkenwell_events::{
+    ActorKind, ChangeCursor, ChangeEvent, ChangeSegment, Principal, StoreCursor,
+};
 use clerkenwell_store::testing::MemoryStorage;
 use clerkenwell_store::{
     CollaborationAuditQuery, CollaborationAuditRecord, CollaborationDocumentEdit,
-    CollaborationDocumentId, CollaborationService, CollaborationStoragePort, JournalPosition,
-    LoggedChange, ProposalDraft, ProposalStatus, StoreError, StoreResult, StoredEnvelope,
+    CollaborationDocumentId, CollaborationService, CollaborationStoragePort, EnvelopeWrite,
+    LoggedChange, ProposalDraft, ProposalStatus, StoreError, StoreErrorKind, StoreResult,
+    StoredEnvelope,
 };
 use serde_json::json;
 use support::{
@@ -253,8 +257,8 @@ fn a_copy_from_a_cursor_that_is_no_position_in_the_log_is_refused() {
 type BeforeNextWrite = Arc<Mutex<Option<Box<dyn FnOnce() + Send>>>>;
 
 /// A port over a [`MemoryStorage`] that fails every write once it has made
-/// as many as it was allowed: a swap, a removal, or the staging of a journal
-/// block. Before its next write it runs, once, what it was given to run.
+/// as many as it was allowed: a write of envelopes or the staging of a
+/// journal block. Before its next write it runs, once, what it was given to run.
 #[derive(Clone, Default)]
 struct Stopping {
     kept: MemoryStorage,
@@ -313,25 +317,12 @@ impl CollaborationStoragePort for Stopping {
         self.kept.stamp(source)
     }
 
-    fn compare_and_swap(
+    fn compare_and_write(
         &self,
-        document: &CollaborationDocumentId,
-        expected: Option<&str>,
-        bytes: &[u8],
-        changes: &[JournalPosition],
-    ) -> StoreResult<Option<String>> {
+        writes: &[EnvelopeWrite<'_>],
+    ) -> StoreResult<Option<Vec<Option<String>>>> {
         self.write()?;
-        self.kept
-            .compare_and_swap(document, expected, bytes, changes)
-    }
-
-    fn compare_and_remove(
-        &self,
-        document: &CollaborationDocumentId,
-        expected: &str,
-    ) -> StoreResult<bool> {
-        self.write()?;
-        self.kept.compare_and_remove(document, expected)
+        self.kept.compare_and_write(writes)
     }
 
     fn change_log(&self, after: u64, limit: usize) -> StoreResult<Vec<LoggedChange>> {
@@ -575,5 +566,184 @@ async fn a_service_opened_on_a_copy_serves_what_the_store_serves() {
     let mut watch = copied.watch(&document, Some(&first)).expect("a watch");
     for change in &after.history[1..] {
         assert_eq!(watch.next().await.unwrap().as_ref(), Some(change));
+    }
+}
+
+/// The name the tests below copy a store under.
+const ARCHIVE: &str = "archive";
+
+/// A service over `storage` for the store named [`ARCHIVE`].
+fn archive(storage: &MemoryStorage) -> CollaborationService {
+    CollaborationService::new(storage.clone(), PLANS, POLICY, key(), ARCHIVE)
+}
+
+/// `event` as the store named [`ARCHIVE`] journals it.
+fn archived(mut event: ChangeEvent) -> ChangeEvent {
+    event.source = ARCHIVE.into();
+    event
+}
+
+/// The journal `service` holds of the note `resource_id`'s incarnation.
+fn journal(service: &CollaborationService, resource_id: &str) -> Vec<ChangeEvent> {
+    let page = service.history(&note(resource_id), None, None, ALL);
+    page.expect("a journal").records
+}
+
+/// A store copied under another name is served by a service of that name.
+/// The service reads each document's accepted state, attribution and
+/// proposals as the store reads them. It reads each change the store
+/// journalled, at the same place in the document's history, as a change of
+/// its own store: the change names the copy's name as its source and is
+/// otherwise the change the store holds. Its change log names each of those
+/// changes, in the store's order. The store keeps the envelopes it held.
+///
+/// The store holds a note edited twice with an open proposal, a note deleted
+/// and created again, a deleted note and a note edited a dozen times, so the
+/// copy carries a journal of two incarnations, a tombstone and a journal
+/// whose blocks hold skip links, which a read of an early change follows.
+/// The store reset the note `d`, which no copy holds. The service
+/// on the copy then takes an edit: the edit's change follows the changes the
+/// store journalled, and the service reads the journal after the cursor of
+/// the first of them.
+#[test]
+fn a_store_copied_under_another_name_is_served_under_that_name() {
+    let (origin, copy) = (MemoryStorage::default(), MemoryStorage::default());
+    let service = open(&origin);
+    first_round(&service);
+    second_round(&service, &origin);
+    for round in 0..12 {
+        let body = format!("Edit {round}.");
+        edit(&service, "e", &format!("edit {round}"), &body);
+    }
+    let document = note("a");
+    let read = service
+        .read_document(&NOTE_PLAN, &document)
+        .unwrap()
+        .unwrap();
+    let mut proposed = read.document.clone();
+    proposed["body"] = json!("The agent's.");
+    let draft = ProposalDraft {
+        base_frontier_base64: read.accepted_frontier_base64,
+        edited: proposed,
+        intent: Some("suggest a body".into()),
+    };
+    let proposal = service
+        .propose(&document, &agent(), draft, accept)
+        .expect("a proposal");
+    let kept = envelopes(&origin);
+
+    service.copy_as(&copy, ARCHIVE).expect("a copy");
+
+    let copied = archive(&copy);
+    assert_eq!(envelopes(&origin), kept);
+    assert_eq!(
+        copied.summaries("Note").unwrap(),
+        service.summaries("Note").unwrap()
+    );
+    assert_eq!(copied.proposals(&document).unwrap(), [proposal]);
+    for resource_id in ["a", "b", "c", "e"] {
+        let (there, here) = (held(&service, resource_id), held(&copied, resource_id));
+        assert_eq!(
+            here.as_ref().map(|held| (&held.read, &held.attribution)),
+            there.as_ref().map(|held| (&held.read, &held.attribution)),
+            "{resource_id}"
+        );
+        let changes = named(&service, resource_id);
+        assert!(!changes.is_empty(), "{resource_id}");
+        let renamed: Vec<ChangeCursor> = changes
+            .iter()
+            .cloned()
+            .map(|change| ChangeCursor {
+                store: ARCHIVE.into(),
+                ..change
+            })
+            .collect();
+        assert_eq!(named(&copied, resource_id), renamed, "{resource_id}");
+        for (at, as_copied) in changes.iter().zip(&renamed) {
+            let change = service.change(at).expect("a change the store journalled");
+            assert_eq!(
+                copied.change(as_copied).ok(),
+                Some(archived(change)),
+                "{resource_id}: {at:?}"
+            );
+        }
+    }
+    assert!(held(&copied, "d").is_none());
+
+    let journalled: Vec<ChangeEvent> = journal(&service, "a").into_iter().map(archived).collect();
+    assert_eq!(journal(&copied, "a"), journalled);
+    edit(&copied, "a", "on the copy", "Written on the copy.");
+    let after = journal(&copied, "a");
+    assert_eq!(after[..journalled.len()], journalled);
+    assert_eq!(after.len(), journalled.len() + 1);
+    assert_eq!(
+        after.last().map(|change| change.source.as_str()),
+        Some(ARCHIVE)
+    );
+    let first = journalled[0].cursor().expect("a cursor");
+    let rest = copied
+        .history(&document, Some(&first), None, ALL)
+        .expect("the journal after its first change");
+    assert_eq!(rest.records, after[1..]);
+    assert_eq!(envelopes(&origin), kept);
+}
+
+/// A copy under another name refuses a document the target holds, as a
+/// conflict, and the target keeps the envelopes it held.
+///
+/// The store and the target each hold a note `a` of their own making.
+#[test]
+fn a_copy_under_another_name_refuses_a_document_the_target_holds() {
+    let (origin, copy) = (MemoryStorage::default(), MemoryStorage::default());
+    let service = open(&origin);
+    create(&service, "a");
+    edit(&service, "a", "first", "First round.");
+    create(&archive(&copy), "a");
+    let held = envelopes(&copy);
+
+    let refusal = service
+        .copy_as(&copy, ARCHIVE)
+        .expect_err("the target holds the note");
+
+    assert_eq!(refusal.kind, StoreErrorKind::Conflict, "{refusal:?}");
+    assert_eq!(envelopes(&copy), held);
+}
+
+/// A target that a copy under another name stopped in holds no envelope
+/// whose journal it lacks.
+///
+/// The target fails every write after the first `stops` of them, a write
+/// being a swap or the staging of a journal block. For each number of writes
+/// from none upwards, until a copy finishes within that number, the test
+/// builds a store, copies it into a target that stops, and requires of the
+/// target that a service of the copy's name reads the whole journal of every
+/// note the target holds an envelope for.
+#[test]
+fn a_copy_under_another_name_stopped_at_any_write_keeps_no_envelope_without_its_journal() {
+    for stops in 0.. {
+        let origin = MemoryStorage::default();
+        let service = open(&origin);
+        first_round(&service);
+        second_round(&service, &origin);
+        let target = Stopping::after(stops);
+
+        let stopped = service.copy_as(&target, ARCHIVE);
+
+        let reading = archive(&target.kept);
+        for resource_id in NOTES {
+            let document = note(resource_id);
+            let source = target.kept.source(&document);
+            if target.kept.read(&source).unwrap().is_some() {
+                reading
+                    .history(&document, None, None, ALL)
+                    .unwrap_or_else(|error| {
+                        panic!("{resource_id} after {stops} writes: {error:?}")
+                    });
+            }
+        }
+        if stopped.is_ok() {
+            assert!(stops > 4, "a copy in {stops} writes");
+            break;
+        }
     }
 }

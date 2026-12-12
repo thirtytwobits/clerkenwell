@@ -13,18 +13,21 @@
 
 mod announcements;
 mod authoring;
+mod caller;
 pub mod history;
 mod modifications;
 pub mod proposals;
 mod registry;
+pub mod reversals;
 pub mod server;
 mod subscriptions;
 #[cfg(feature = "testing")]
 pub mod testing;
 pub mod transport;
 
-pub use announcements::{announce_store_changes, Announced, AnnouncementFeed};
+pub use announcements::{Announced, AnnouncementFeed};
 pub use authoring::{AuthoringHeld, AuthoringStates, Held};
+pub use caller::{Caller, ConnectionId};
 pub use modifications::{ModificationCounter, Modified, NumberedSnapshot};
 pub use registry::ProjectionRegistry;
 pub use server::{

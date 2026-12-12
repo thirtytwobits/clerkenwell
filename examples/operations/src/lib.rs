@@ -28,12 +28,12 @@ use std::time::Duration;
 
 use clerkenwell_axum::RpcFailure;
 use clerkenwell_doc::CollaborationReplica;
-use clerkenwell_events::Principal;
+use clerkenwell_events::{ChangeEvent, Principal};
 use clerkenwell_schema::CollaborationExchangeMode;
 use clerkenwell_session::transport::ProjectionErrorCode;
 use clerkenwell_session::{
-    announce_store_changes, AnnouncementFeed, AuthoringStates, Held, ModificationCounter, Modified,
-    NumberedSnapshot, ProjectionFailure, ProjectionHost, ProjectionRefusal, ProjectionRegistry,
+    AuthoringStates, Caller, Held, ModificationCounter, Modified, NumberedSnapshot,
+    ProjectionFailure, ProjectionHost, ProjectionRefusal, ProjectionRegistry,
     ProjectionSubscription,
 };
 use clerkenwell_store::testing::MemoryStorage;
@@ -89,6 +89,7 @@ pub const COMMIT_POLICY: CommitPolicy = CommitPolicy {
         None => panic!("attempts are non-zero"),
     },
     backoff: Duration::from_millis(2),
+    proposals: clerkenwell_store::ProposalPolicy::WhenHumanPresent,
 };
 
 static REGISTRY: ProjectionRegistry = ProjectionRegistry::new(
@@ -123,7 +124,6 @@ pub struct Tasks {
     authoring: AuthoringStates,
     modifications: Arc<ModificationCounter>,
     /// Each change to a task, as the store announced it.
-    announcements: Arc<AnnouncementFeed<()>>,
     created: AtomicU64,
     /// The name of the list of tasks, which no document holds.
     name: Mutex<String>,
@@ -169,21 +169,12 @@ impl Tasks {
             .register(TASKS_STORE, storage)
             .expect("a new set holds no other store");
         let modifications = Arc::new(ModificationCounter::default());
-        let announcements = Arc::new(AnnouncementFeed::default());
-        announce_store_changes(
-            stores.changes(),
-            &[model::TASK_ENTITY],
-            modifications.clone(),
-            announcements.clone(),
-            |_| Some(()),
-        );
         Self {
             service,
             authoring: AuthoringStates::new(stores, GENERATED_COLLABORATION_SPECS, |_, _| {
                 Some(TASKS_STORE.to_owned())
             }),
             modifications,
-            announcements,
             created: AtomicU64::new(1),
             name: Mutex::new("Tasks".to_owned()),
         }
@@ -374,9 +365,10 @@ impl ProjectionHost for Tasks {
 
     fn history_store(
         &self,
-        principal: &Principal,
+        caller: &Caller,
         request: &clerkenwell_session::history::WatchRequest,
     ) -> Option<CollaborationService> {
+        let principal = caller.principal();
         (request.entity == TASK.name
             && request.store.is_empty()
             && may_read_task(&principal.id, &request.id))
@@ -385,10 +377,11 @@ impl ProjectionHost for Tasks {
 
     fn proposal_store(
         &self,
-        principal: &Principal,
+        caller: &Caller,
         target: &clerkenwell_session::proposals::ProposalTarget,
         access: clerkenwell_session::proposals::ProposalAccess,
     ) -> Option<CollaborationService> {
+        let principal = caller.principal();
         (target.entity == TASK.name
             && target.store.is_empty()
             && may_read_task(&principal.id, &target.id)
@@ -407,6 +400,29 @@ impl ProjectionHost for Tasks {
         })
     }
 
+    fn reversal_store(
+        &self,
+        caller: &Caller,
+        target: &clerkenwell_session::reversals::RevertTarget,
+    ) -> Option<CollaborationService> {
+        let principal = caller.principal();
+        (target.change.entity == TASK.name
+            && target.store.is_empty()
+            && may_read_task(&principal.id, &target.change.resource_id)
+            && principal.id != "reader")
+            .then(|| self.service.clone())
+    }
+
+    fn validate_reversal(
+        &self,
+        _target: &clerkenwell_session::reversals::RevertTarget,
+        candidate: &CollaborationCandidate<'_>,
+    ) -> Result<(), ProjectionRefusal> {
+        validate(candidate).map_err(|e| {
+            ProjectionRefusal::new(ProjectionErrorCode::ValidationFailed, e.message, e.data)
+        })
+    }
+
     fn authoring_states(&self) -> Option<&AuthoringStates> {
         Some(&self.authoring)
     }
@@ -415,12 +431,14 @@ impl ProjectionHost for Tasks {
         &self.modifications
     }
 
-    fn announcements(&self) -> Option<&AnnouncementFeed<()>> {
-        Some(&self.announcements)
+    fn describe_stored(&self, event: &ChangeEvent) -> Option<(&'static [&'static str], ())> {
+        const TOUCHES: &[&str] = &[model::TASK_ENTITY];
+        (event.data.entity == model::TASK_ENTITY).then_some((TOUCHES, ()))
     }
 
     async fn snapshot(
         &self,
+        _caller: &Caller,
         projection: &str,
         _params: &Value,
         _held: Option<&()>,
@@ -453,10 +471,11 @@ impl ProjectionHost for Tasks {
 
     async fn mutate(
         &self,
-        principal: &Principal,
+        caller: &Caller,
         mutation: &str,
         params: Value,
     ) -> Result<Modified<ProjectionTransportMutationResult>, RpcFailure> {
+        let principal = caller.principal();
         let result = match mutation {
             TASK_CREATE_MUTATION => self
                 .create(principal, decode(params)?)
@@ -488,10 +507,11 @@ impl ProjectionHost for Tasks {
 
     async fn command(
         &self,
-        principal: &Principal,
+        caller: &Caller,
         command: &str,
         params: Value,
     ) -> Result<Modified<ProjectionTransportCommandResult>, RpcFailure> {
+        let principal = caller.principal();
         let result = match command {
             // Each change it made reaches the task list as the store announces it.
             TASK_CLOSE_ALL_COMMAND => {

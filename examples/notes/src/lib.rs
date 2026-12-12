@@ -42,6 +42,7 @@ pub const COMMIT_POLICY: CommitPolicy = CommitPolicy {
         None => panic!("attempts are non-zero"),
     },
     backoff: Duration::from_millis(2),
+    proposals: clerkenwell_store::ProposalPolicy::WhenHumanPresent,
 };
 
 /// The key the example's stores allocate peers from. An application keeps

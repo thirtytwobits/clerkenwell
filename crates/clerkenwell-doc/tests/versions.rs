@@ -1,5 +1,6 @@
 //! A replica reads the version an update reaches, and exports the operations
-//! a peer holding a version lacks.
+//! a peer holding a version lacks, and the operations between two of its
+//! frontiers.
 
 mod support;
 
@@ -109,5 +110,59 @@ fn an_export_since_a_counter_no_operation_reaches_is_refused() {
     assert!(matches!(
         refused,
         CollaborationReplicaError::InvalidVersion { .. }
+    ));
+}
+
+// The operations a replica holds between two of its frontiers bring a
+// replica at the first frontier to the second, and hold no operation from
+// before the first. Two edits are made under two peers, so the export's
+// peers show which edit's operations it holds.
+#[test]
+fn an_export_between_two_frontiers_holds_the_changes_from_one_to_the_other() {
+    let mut replica = seed(NOTE, &wire_document(NOTE));
+    let (first, second) = (peer(), peer());
+    replica.set_peer(first).expect("peer");
+    replica
+        .replace_document(&with(&wire_document(NOTE), "/title", json!("Renamed")))
+        .expect("edit");
+    let before = replica.accepted_frontier_base64();
+    let mut behind = hydrate(NOTE, &replica.export_update_base64().expect("export"));
+    replica.set_peer(second).expect("peer");
+    replica
+        .replace_document(&with(
+            &wire_document(NOTE),
+            "/title",
+            json!("Renamed again"),
+        ))
+        .expect("edit");
+    let after = replica.accepted_frontier_base64();
+
+    let between = replica
+        .export_update_between_base64(&before, &after)
+        .expect("export between");
+
+    assert_eq!(
+        CollaborationReplica::peers_in_update(&between).expect("peers"),
+        vec![second]
+    );
+    behind
+        .adopt_versioned_update_base64(NOTE.schema_version, &between)
+        .expect("adopt");
+    assert_eq!(read(&behind), read(&replica));
+}
+
+// A frontier the replica holds no operation of is refused.
+#[test]
+fn an_export_between_frontiers_refuses_one_the_replica_does_not_hold() {
+    let created = seed(NOTE, &wire_document(NOTE));
+    let unknown = seed(NOTE, &wire_document(NOTE)).accepted_frontier_base64();
+
+    let refused = created
+        .export_update_between_base64(&unknown, &created.accepted_frontier_base64())
+        .expect_err("an unknown frontier");
+
+    assert!(matches!(
+        refused,
+        CollaborationReplicaError::UnknownFrontier
     ));
 }

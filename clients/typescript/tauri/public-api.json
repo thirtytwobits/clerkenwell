@@ -1,0 +1,8 @@
+{
+  ".": [
+    "TAURI_PLUGIN",
+    "TauriChannel",
+    "TauriCore",
+    "tauriFrameTransport"
+  ]
+}

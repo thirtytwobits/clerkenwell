@@ -2,19 +2,28 @@
 
 use clapham::OAuthContext;
 use clerkenwell_axum::RpcFailure;
-use clerkenwell_events::Principal;
 use clerkenwell_schema::GeneratedTransportValue;
-use clerkenwell_session::ProjectionHost;
+use clerkenwell_session::{Caller, ProjectionHost};
 use clerkenwell_store::CollaborationCandidate;
 use serde_json::Value;
 
 use crate::policies::DocumentScope;
 
-/// The application's identity binding and document validation.
+/// The application's identity binding, its stores and its document
+/// validation.
 pub trait OperationsHost: Send + Sync + 'static {
-    /// The principal the verified grant `auth` acts as; `None` refuses the
-    /// call as `unauthenticated`.
-    fn principal(&self, auth: &OAuthContext) -> Option<Principal>;
+    /// The caller the verified grant `auth` acts as: the principal the call
+    /// is made by, and the connection that carries the grant's calls, where
+    /// the application has one. `None` refuses the call as
+    /// `unauthenticated`.
+    fn caller(&self, auth: &OAuthContext) -> Option<Caller>;
+
+    /// Readies the store `store` names for `caller`, before an operation of
+    /// the caller looks the store up. The default readies nothing.
+    fn ready_store(&self, caller: &Caller, store: &str) -> Result<(), Unavailable> {
+        let _ = (caller, store);
+        Ok(())
+    }
 
     /// Judges `candidate`, the document an edit would leave and the document
     /// its store holds, as the application's imports judge it. `scope` names
@@ -34,6 +43,22 @@ pub struct Invalid {
 }
 
 impl Invalid {
+    pub fn new(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            details: None,
+        }
+    }
+}
+
+/// Why the application cannot ready a store, as `store_unavailable`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Unavailable {
+    pub message: String,
+    pub details: Option<Value>,
+}
+
+impl Unavailable {
     pub fn new(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),

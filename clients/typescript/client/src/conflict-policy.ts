@@ -5,8 +5,9 @@
  * evaluator in `clerkenwell-doc` does: `immutable` fields may not change
  * at all, `explicit` fields refuse two different changes to one value, and
  * `merge` and `lastWriterWins` fields always accept. Fields inside a keyed
- * sequence are judged per item, addressed by the item's identity. A field may
- * judge one kind of writer by another policy than its own.
+ * sequence or a tree are judged per item, addressed by the item's identity,
+ * and a move of a tree's item is a change to the member that names its
+ * parent. A field may judge one kind of writer by another policy than its own.
  *
  * An `immutable` field takes the value its creation sets, with its document or
  * with its keyed item. An edit that adds a keyed item sets the item's
@@ -17,11 +18,12 @@
  */
 import { areJsonValuesEqual } from "./json-value-equality.js";
 import { ownMember } from "./members.js";
-import type {
-  CollaborationEntityPlan,
-  CollaborationFieldPlan,
-  CollaborationWriterKind,
-  CollaborationWriterPolicy
+import {
+  holdsKeyedItems,
+  type CollaborationEntityPlan,
+  type CollaborationFieldPlan,
+  type CollaborationWriterKind,
+  type CollaborationWriterPolicy
 } from "./plans.js";
 
 /**
@@ -136,7 +138,7 @@ function collectFieldValues(
   const rest = relative.slice(split + 3);
   const sequencePath = `${declaredPrefix}${sequenceRelative}`;
   const sequence = plan.fields[sequencePath];
-  const identityPath = sequence?.storage.kind === "keyedSequence"
+  const identityPath = sequence !== undefined && holdsKeyedItems(sequence.storage.kind)
     ? sequence.storage.identityPath
     : undefined;
   const items = valueAtPath(scope, sequenceRelative);

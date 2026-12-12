@@ -7,7 +7,7 @@ use clapham::{Bounds, Cancellation, OAuthContext, RecordSink};
 use clerkenwell_events::{ActorKind, Principal};
 use clerkenwell_fs_ops::{Lease, MemoryLock};
 use clerkenwell_ops::{DocumentScope, Invalid, OperationsHost};
-use clerkenwell_session::AuthoringStates;
+use clerkenwell_session::{AuthoringStates, Caller};
 use clerkenwell_store::{CollaborationCandidate, CollaborationStores, CommitPolicy, PeerKey};
 use ops_example::operator;
 use serde_json::json;
@@ -19,8 +19,9 @@ use std::time::Duration;
 struct Host;
 
 impl OperationsHost for Host {
-    fn principal(&self, auth: &OAuthContext) -> Option<Principal> {
-        Some(Principal::new(auth.subject(), ActorKind::Human))
+    fn caller(&self, auth: &OAuthContext) -> Option<Caller> {
+        let principal = Principal::new(auth.subject(), ActorKind::Human);
+        Some(Caller::new(principal, None))
     }
 
     fn validate(
@@ -39,6 +40,7 @@ fn authoring() -> AuthoringStates {
             retained_operations: 8,
             attempts: NonZeroU32::MIN,
             backoff: Duration::ZERO,
+            proposals: clerkenwell_store::ProposalPolicy::WhenHumanPresent,
         },
         PeerKey::new([7; 32]).unwrap(),
     );

@@ -216,6 +216,34 @@
       "validation_failed": -32602
     }
   },
+  "message": {
+    "oneOf": [
+      {
+        "oneOf": [
+          {
+            "$ref": "#/$defs/Response"
+          },
+          {
+            "$ref": "#/$defs/Notification"
+          }
+        ]
+      },
+      {
+        "items": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/Response"
+            },
+            {
+              "$ref": "#/$defs/Notification"
+            }
+          ]
+        },
+        "minItems": 2,
+        "type": "array"
+      }
+    ]
+  },
   "notification": {
     "$ref": "#/$defs/Notification"
   },

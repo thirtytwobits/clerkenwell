@@ -171,9 +171,12 @@ fn removing_a_document_reports_the_version_it_removed() {
     edit(&service, "Edited.");
     let accepted = version(&service);
 
-    let removed = service.delete(&operator(), &note()).expect("delete");
+    let removed = service
+        .delete(&operator(), &note())
+        .expect("delete")
+        .expect("a removal");
 
-    assert_eq!(removed, Some(accepted));
+    assert_eq!(removed.version, Some(accepted));
     assert_eq!(
         service.delete(&operator(), &note()).expect("delete again"),
         None

@@ -141,13 +141,14 @@ impl AuthoringStates {
     }
 
     /// The state of `document` for a client that holds `held`: only the
-    /// operations it lacks, and a new block of peers for `principal`.
+    /// operations it lacks, and a new block of peers for `principal`. `None`
+    /// when the store that keeps `document` holds no such document.
     pub(crate) fn state(
         &self,
         document: &FollowedDocument,
         held: Option<CollaborationHeld<'_>>,
         principal: &Principal,
-    ) -> Result<AuthoringState, ProjectionRefusal> {
+    ) -> Result<Option<AuthoringState>, ProjectionRefusal> {
         let service = self.stores.store(&document.store).ok_or_else(|| {
             ProjectionRefusal::new(
                 ProjectionErrorCode::NotFound,
@@ -158,10 +159,14 @@ impl AuthoringStates {
                 Some(json!({ "store": document.store, "entity": document.id.entity })),
             )
         })?;
-        let read = service
-            .authoring_state(document.plan, &document.id, held)
-            .map_err(ProjectionRefusal::from)?;
-        Ok(read.into_authoring_state(service.allocate_peers(principal, &document.id)))
+        match service.authoring_state(document.plan, &document.id, held) {
+            Ok(read) => {
+                let peers = service.allocate_peers(principal, &document.id);
+                Ok(Some(read.into_authoring_state(peers)))
+            }
+            Err(error) if error.kind == StoreErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error.into()),
+        }
     }
 }
 

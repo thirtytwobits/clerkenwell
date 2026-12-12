@@ -145,6 +145,13 @@ fn the_import_mutations_parameters_convert_to_the_update_they_carry() {
 /// import was made into.
 #[test]
 fn the_import_mutations_result_names_the_note_and_carries_the_acknowledgement() {
+    let change = model::ChangeCursor {
+        store: "notes".to_owned(),
+        entity: "Note".to_owned(),
+        resource_id: "note-1".to_owned(),
+        incarnation: "incarnation".to_owned(),
+        generation: 4,
+    };
     let result = model::ReplicaUpdateResult::acknowledging(
         "note-1".to_owned(),
         CollaborationImportAcknowledgement {
@@ -154,6 +161,7 @@ fn the_import_mutations_result_names_the_note_and_carries_the_acknowledgement() 
             etag: "etag-2".to_owned(),
             accepted_frontier_base64: "accepted".to_owned(),
             missing_update_base64: "missing".to_owned(),
+            change: Some(change.clone()),
         },
     );
     assert_eq!(
@@ -166,6 +174,7 @@ fn the_import_mutations_result_names_the_note_and_carries_the_acknowledgement() 
             etag: "etag-2".to_owned(),
             accepted_frontier_base64: "accepted".to_owned(),
             missing_update_base64: "missing".to_owned(),
+            change: Some(change),
         }
     );
 }

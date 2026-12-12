@@ -1,5 +1,144 @@
 # Changelog
 
+## Unreleased
+
+### Breaking
+
+- A host's `snapshot`, `mutate`, `command`, `history_store`, `proposal_store` and
+  `reversal_store` take the `Caller` that makes the request in place of its principal: the
+  principal, and the connection that carries the request. `run_mutation`, `run_command`,
+  `ProjectionServer::mutate` and `ProjectionServer::command` take a `Caller`, and
+  `ProjectionSubscriptions` holds the caller of its connection.
+- `OperationsHost::caller` maps a grant to the caller its calls are made by, in place of
+  `OperationsHost::principal`. Document and recovery operations declare `store_unavailable`.
+- `CollaborationStoragePort::compare_and_write` writes several envelopes all or none, and an
+  adapter implements it in place of `compare_and_swap` and `compare_and_remove`, which the trait
+  provides through it.
+- A file-backed store's change log holds a line for each write of several envelopes. An earlier
+  release refuses a change log that holds one.
+- `ChangeFeed::listen` and `ChangeFeed::announce` take the events of one change together: a
+  listener hears each change once, with the events of every document it changed.
+- `announce_store_changes` is removed. A host describes each of its stores' changes in
+  `ProjectionHost::describe_stored`, and the server announces the descriptions with the change.
+- The server sends the frames of one request or one publication to a connection as one message, a
+  JSON-RPC batch when there are several. A client takes a batch's frames in order, together, as
+  `@clerkenwell/client` does.
+- `document.revert` reverses the changes of one store as one change of the store. When the
+  reversal of one is refused, each other change of the store is refused as
+  `collaboration_reversal_withheld`.
+- `GeneratedCollaborationStorageKind` holds `Tree` and `TreeParent`, and `@clerkenwell/client`'s
+  `CollaborationStorageKind` holds `"tree"` and `"treeParent"`. Code that matches every storage
+  kind handles the two.
+- `TextBinding` holds `group`. Code that implements the interface provides it.
+- `CollaborationService::delete` returns a `CollaborationDeletion`, which holds the version the
+  deletion removed and the change the store journalled for it.
+- `CollaborationImportResult` and `CollaborationImportAcknowledgement` hold `change`. Code that
+  builds either by hand sets the field, and generated bindings are regenerated. A generated
+  import mutation's result holds `change`, and a definition declares no `$defs.ChangeCursor`.
+- A deletion's tombstone keeps the checkpoint the deletion removed and the principal each of its
+  peers is bound to. An earlier release refuses such a tombstone as corrupt: run one release
+  against a root.
+- `CommitPolicy` holds `proposals`, the proposal policy of each document its service creates.
+  Code that builds a `CommitPolicy` sets the field: `ProposalPolicy::WhenHumanPresent` keeps the
+  policy a document started with in earlier releases.
+- A subscription to the authoring state of a document its store does not hold is accepted:
+  `ProjectionSubscribeAccepted` holds `absent`, no snapshot follows, and the subscription sends
+  the document's state once the store holds the document. An earlier release refuses the
+  subscription as `not_found`. Code that builds a `ProjectionSubscribeAccepted` sets the field.
+  `watchProjection` and `subscribeProjection` give `null` for the document, as after a removal.
+- `resync_all` sends a subscription whose document its store holds no longer the document's
+  removal.
+
+### Added
+
+- Each session of a `ProjectionServer` is carried by a connection of its own, which its requests
+  reach the host on. `ProjectionHost::disconnected` tells the host a session has ended, once every
+  command the session started has run. `ProjectionServer::shut_down` resolves once the host has
+  been told each session ended. `ConnectionId::allocate` gives an application's own
+  connection an id no session has. A `ConnectionId` serialises as a number.
+- `OperationsHost::ready_store` readies a store for the caller of an operation before the
+  operation looks the store up. A store the application cannot ready refuses the operation as
+  `store_unavailable`.
+- `CollaborationService::together` commits what a closure commits as one change of the store: one
+  write of every document the closure changes, kept all or none, whose events the store announces
+  together.
+- `CollaborationService::compare` reports each document whose state differs between a store and a
+  copy of it in another storage: what each side holds of the document, and which holds changes
+  the other lacks. The comparison writes to neither side.
+- `CollaborationService::merge` takes into a store each change a copy of it holds that the store
+  lacks, as a change of the store by the principal that made it. A change the store would refuse
+  from a concurrent writer is taken and then reversed by the merging principal. A document the
+  store deleted and the copy changed is restored first. The `MergeReport` names each document the
+  merge wrote, and each it took nothing of with the reason.
+- `CollaborationReplica::export_update_between_base64` exports the operations a replica holds
+  between two frontiers.
+- `collaboration_merge_conformance!` runs the rules of `clerkenwell_store::conformance::merge`, the
+  comparison and merge of a store with a copy of it, over storages an adapter's harness builds.
+  The memory, file and SQLite adapters run it.
+
+- A collaborative field may be a tree: a keyed sequence whose items each name a parent in a
+  `treeParent` member. A writer moves an item by writing that member, and the items beneath the
+  item move with it. Concurrent moves converge on one tree in which no item is its own ancestor.
+  A document's history reports a move as the edit of the parent member, then the item's place
+  among the items of its parent, and the member's conflict policy judges the move.
+  [`docs/schema-types.md`](docs/schema-types.md) describes the tree.
+- `GeneratedCollaborationStorageKind::holds_keyed_items` tells a keyed sequence or a tree from
+  the other storage kinds.
+- `Conformance::tree_moves` requires Rust and TypeScript replicas to converge on one tree after
+  each language moves its items.
+- `clerkenwell-tauri`, a Tauri plugin that serves a `ProjectionServer`'s text-frame sessions to an
+  application's webviews. `init` takes the server and the principal the application names for
+  each webview. A webview's sessions end when the webview loads a page and when its window is
+  destroyed. An application grants its webviews the plugin's commands with the permission
+  `clerkenwell-tauri:default`.
+- `@clerkenwell/tauri`, whose `tauriFrameTransport` is a `FrameTransport` over the plugin's
+  commands. It takes the application's `@tauri-apps/api/core` module.
+- `@clerkenwell/prosemirror`, whose `textFields` plugin shows text fields in a ProseMirror
+  document. The application names the nodes that show a field, and each line of a field's text
+  is a textblock in its node. The plugin sends the editor's edits to each field's `TextBinding`,
+  makes the changes a binding reports and leaves the selection on its text, and holds the
+  bindings' imports while the editor composes. One document shows any number of fields: an edit
+  that reaches into several changes each and is one undo step. `undo` and `redo` revert the
+  editor's steps through the bindings, and `arrangeFields` marks a transaction that adds, removes
+  or moves field nodes. ProseMirror is a peer dependency.
+- `TextBinding.group` names the undo group the binding's next edit joins by naming it, and is
+  `null` once the group has ended.
+- `CollaborationService::copy_as` copies a store into another storage port as a store of another
+  name. Each change of a document's journal names that store as its source and is otherwise the
+  change the first store holds. A service opened on the target under the name serves the accepted
+  state, journal, attribution and proposals of each document, and journals its own changes after
+  them. The copy stages a journal's blocks before its envelope, and refuses a document the target
+  already holds as a conflict.
+- `@clerkenwell/client`'s `openLiveDocument` keeps a collaborative document's session in an
+  authoring runtime in step with its store over a projection session: it gives the runtime each
+  authoring state its watch delivers, and sends what the session holds unsent as frontier-fenced
+  imports. `LiveDocument.session` is the session's handle, an `AuthoringSessionHandle`,
+  `onAccepted` reports the change the store journalled for each import, and `flush` resolves
+  with whether the store holds everything the session holds.
+  [`docs/architecture.md`](docs/architecture.md#typescript-packages) describes a live document.
+- `CollaborationService::revert` reverses a journalled change as a new change by the principal
+  who asks. The reversal of an edit takes back what the edit changed and keeps what the document
+  has taken since, judged by the field policies as an edit by that principal. The reversal of a
+  creation deletes the document, and the reversal of a deletion restores it. A deletion an
+  earlier release wrote is refused with `collaboration_change_irreversible`.
+  [`docs/architecture.md`](docs/architecture.md#reversal) describes reversal.
+- `CollaborationReplica::prepare_reversal` gives the reversal of the change between two versions
+  as operations that extend the replica's accepted state, and the members whose conflict policy
+  refuses it.
+- The result of an import, a creation, an edit and a deletion names the change the store
+  journalled for it: `CollaborationImportResult::change`, `CollaborationDeletion::change`, and
+  `change` in the results of `clerkenwell.document.create` and `clerkenwell.document.edit`.
+- `clerkenwell_session::reversals` reverses the changes of one request, which may be of several
+  documents in several stores, newest first, and reports what became of each. The Clapham
+  operation `clerkenwell.document.revert` and the session request `document.revert` make the
+  request. A session host grants the request through `ProjectionHost::reversal_store` and
+  validates through `validate_reversal`.
+- `ProjectionClient.documentRevert` makes the session's `document.revert` request.
+- `@clerkenwell/prosemirror` gives each undo step its editor records to the `UndoOrder` in
+  `TextFieldsOptions.order`, and keeps the steps in an order of its own when none is given. An
+  `UndoStep` undoes and redoes its edits. `undo`, `redo` and the browser's undo and redo input
+  ask the order.
+
 ## 0.27.0
 
 ### Breaking

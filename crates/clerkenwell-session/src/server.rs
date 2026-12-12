@@ -25,10 +25,11 @@ use serde_json::{json, Value};
 
 use clerkenwell_events::{ChangeEvent, ChangeKind, Principal};
 use clerkenwell_schema::AuthoringStatePatch;
-use clerkenwell_store::CollaborationHeld;
+use clerkenwell_store::{CollaborationHeld, DocumentPresence};
 
 use crate::announcements::{Announced, AnnouncementFeed};
-use crate::authoring::{AuthoringHeld, AuthoringStates, Held};
+use crate::authoring::{AuthoringHeld, AuthoringStates, FollowedDocument, Held};
+use crate::caller::{Caller, ConnectionId};
 use crate::modifications::{ModificationCounter, Modified, NumberedSnapshot};
 use crate::registry::ProjectionRegistry;
 use crate::subscriptions::{ProjectionSubscription, ProjectionSubscriptions};
@@ -156,19 +157,19 @@ pub trait ProjectionHost: Sync {
         None
     }
 
-    /// The store whose document history this principal may read, including after deletion.
+    /// The store whose document history `caller` may read, including after deletion.
     fn history_store(
         &self,
-        _principal: &Principal,
+        _caller: &Caller,
         _request: &crate::history::WatchRequest,
     ) -> Option<clerkenwell_store::CollaborationService> {
         None
     }
 
-    /// Route an authenticated proposal operation to its store after checking access to the target.
+    /// Route `caller`'s proposal operation to its store after checking access to the target.
     fn proposal_store(
         &self,
-        _principal: &Principal,
+        _caller: &Caller,
         _target: &crate::proposals::ProposalTarget,
         _access: crate::proposals::ProposalAccess,
     ) -> Option<clerkenwell_store::CollaborationService> {
@@ -190,20 +191,61 @@ pub trait ProjectionHost: Sync {
         ))
     }
 
-    /// The feed for changes published by the host or its stores.
+    /// Route `caller`'s reversal of the change `target` names to the store
+    /// that keeps the change's document, after checking the caller's
+    /// principal may write the document.
+    fn reversal_store(
+        &self,
+        _caller: &Caller,
+        _target: &crate::reversals::RevertTarget,
+    ) -> Option<clerkenwell_store::CollaborationService> {
+        None
+    }
+
+    /// Judges `candidate`, the document the reversal of the change `target`
+    /// names would leave and the document its store holds, before the
+    /// reversal is committed.
+    fn validate_reversal(
+        &self,
+        _target: &crate::reversals::RevertTarget,
+        _candidate: &clerkenwell_store::CollaborationCandidate<'_>,
+    ) -> Result<(), ProjectionRefusal> {
+        Err(ProjectionRefusal::new(
+            ProjectionErrorCode::UnsupportedMutation,
+            "Reversal validation is unavailable.",
+            None,
+        ))
+    }
+
+    /// The feed for changes the host announces.
     fn announcements(&self) -> Option<&AnnouncementFeed<Self::Announcement>> {
         None
     }
 
-    /// `projection`'s state for a client that holds `held`, which may carry
-    /// only what that client lacks. The session asks for no authoring state.
+    /// The entities `event`, a change of one of the stores of
+    /// [`Self::authoring_states`], touches and the host's account of it, or
+    /// `None` when the host announces no such change. The server announces
+    /// each, numbered from [`Self::modifications`] on the committing thread,
+    /// together with the authoring states of the change it belongs to.
+    fn describe_stored(
+        &self,
+        event: &ChangeEvent,
+    ) -> Option<(&'static [&'static str], Self::Announcement)> {
+        let _ = event;
+        None
+    }
+
+    /// `projection`'s state for `caller`, a client that holds `held`, which
+    /// may carry only what that client lacks. The session asks for no
+    /// authoring state.
     ///
     /// The snapshot covers every modification through the number it reports.
     /// Read [`Self::modifications`] under the same lock as the data for an
-    /// exact boundary. Store-backed projections using [`crate::announce_store_changes`]
+    /// exact boundary. Store-backed projections whose host describes its stores' changes
     /// read the number before the data and refresh the value on later announcements.
     fn snapshot(
         &self,
+        caller: &Caller,
         projection: &str,
         params: &Value,
         held: Option<&Self::Delivery>,
@@ -217,14 +259,13 @@ pub trait ProjectionHost: Sync {
     /// it.
     fn delivered_by_patch(&self, patch: &Self::Patch) -> Option<Self::Delivery>;
 
-    /// Makes `mutation` as `principal`, the principal the host authenticated
-    /// the request's connection as.
+    /// Makes `mutation` for `caller`.
     /// The result names the number of the modification the mutation saved,
     /// taken from [`Self::modifications`] while holding whatever keeps a
     /// snapshot from reading the data it saves.
     fn mutate(
         &self,
-        principal: &Principal,
+        caller: &Caller,
         mutation: &str,
         params: Value,
     ) -> impl Future<Output = Result<Modified<Self::MutationResult>, Self::Failure>> + Send;
@@ -241,13 +282,12 @@ pub trait ProjectionHost: Sync {
         subscription: &ProjectionSubscription<Held<Self::Delivery>>,
     ) -> impl Future<Output = Option<Self::Patch>> + Send;
 
-    /// Runs `command` as `principal`, the principal the host authenticated
-    /// the request's connection as.
+    /// Runs `command` for `caller`.
     /// The result names the number of the modification the command saved, as
     /// a mutation's does.
     fn command(
         &self,
-        principal: &Principal,
+        caller: &Caller,
         command: &str,
         params: Value,
     ) -> impl Future<Output = Result<Modified<Self::CommandResult>, Self::Failure>> + Send;
@@ -272,6 +312,12 @@ pub trait ProjectionHost: Sync {
         announcement: &Self::Announcement,
         subscription: &ProjectionSubscription<Held<Self::Delivery>>,
     ) -> impl Future<Output = Option<Self::Patch>> + Send;
+
+    /// Called once a session's connection has ended, with no request of the
+    /// session left running.
+    fn disconnected(&self, connection: ConnectionId) {
+        let _ = connection;
+    }
 }
 
 /// A connection's subscriptions, which the session changes one transition at
@@ -418,18 +464,17 @@ pub fn decode_request<F: ProjectionFailure>(
     )
 }
 
-/// Makes `mutation` with `params` as `principal`, the principal the host
-/// authenticated the request as. It reads and changes no subscription: every
+/// Makes `mutation` with `params` for `caller`. It reads and changes no subscription: every
 /// connection publishes the change as an [`Accepted::Mutation`]. A failure
 /// reaches its client described by a [`ProjectionErrorEnvelope`] addressed to
 /// the mutation.
 pub async fn run_mutation<H: ProjectionHost>(
     host: &H,
-    principal: &Principal,
+    caller: &Caller,
     mutation: &str,
     params: Value,
 ) -> Result<Modified<H::MutationResult>, H::Failure> {
-    execute_mutation(host, principal, mutation, params)
+    execute_mutation(host, caller, mutation, params)
         .await
         .map_err(|failure| addressed(failure, ProjectionOperation::Mutate, Some(mutation)))
 }
@@ -445,17 +490,16 @@ pub struct RanCommand<C> {
     pub modification: Option<u64>,
 }
 
-/// Runs the command `request` names as `principal`, the principal the host
-/// authenticated the request's connection as. It reads and changes no
+/// Runs the command `request` names for `caller`. It reads and changes no
 /// subscription. A failure reaches its client described by a
 /// [`ProjectionErrorEnvelope`] addressed to the command.
 pub async fn run_command<H: ProjectionHost>(
     host: &H,
-    principal: &Principal,
+    caller: &Caller,
     request: ProjectionCommandRequest,
 ) -> Result<RanCommand<H::CommandResult>, H::Failure> {
     let name = request.command.clone();
-    execute_command(host, principal, request)
+    execute_command(host, caller, request)
         .await
         .map_err(|failure| addressed(failure, ProjectionOperation::Command, Some(&name)))
 }
@@ -515,8 +559,8 @@ where
         ProjectionRequest::Unsubscribe(request) => unsubscribe::<H, C>(connection, request).await,
         ProjectionRequest::Mutate(request) => mutate(host, connection, request).await,
         ProjectionRequest::Command(request) => {
-            let principal = principal_of(connection).await;
-            match execute_command(host, &principal, request).await {
+            let caller = caller_of(connection).await;
+            match execute_command(host, &caller, request).await {
                 Ok(ran) => reply_to_command(host, connection, ran).await,
                 Err(failure) => Err(failure),
             }
@@ -643,8 +687,10 @@ where
 }
 
 /// Sends every subscription on `connection` a snapshot, as after the
-/// connection missed updates, recording `reason` as why. A subscription whose
-/// snapshot cannot be built keeps the revision it holds.
+/// connection missed updates, recording `reason` as why. A subscription to
+/// the authoring state of a document its store holds no longer is sent the
+/// document's removal. A subscription whose snapshot cannot be built keeps the
+/// revision it holds.
 pub async fn resync_all<H, C>(host: &H, connection: &C, reason: &str) -> Vec<Event<H>>
 where
     H: ProjectionHost,
@@ -666,20 +712,25 @@ where
         })
         .await;
     subscriptions.sort_by_key(|(subscription_id, _, _)| *subscription_id);
-    let principal = principal_of(connection).await;
+    let caller = caller_of(connection).await;
     let mut events = Vec::new();
     for (subscription_id, subscription, base) in subscriptions {
-        let Ok(read) = snapshot_for(
+        let read = snapshot_for(
             host,
-            &principal,
+            &caller,
             &subscription.projection,
             &subscription.params,
             None,
             base.as_deref(),
-        )
-        .await
-        else {
-            continue;
+        );
+        let read = match read.await {
+            Ok(Some(read)) => read,
+            Ok(None) => {
+                let removal = deliver_removal::<H, C>(connection, subscription_id, &subscription);
+                events.extend(removal.await);
+                continue;
+            }
+            Err(_) => continue,
         };
         let reason = reason.to_owned();
         let resynced = connection
@@ -719,7 +770,7 @@ where
         })
         .await;
     subscriptions.sort_by_key(|(subscription_id, _)| *subscription_id);
-    let principal = principal_of(connection).await;
+    let caller = caller_of(connection).await;
     let mut events = Vec::new();
     for (subscription_id, subscription) in subscriptions {
         let Some(Ok(document)) = authoring.follow(&subscription.projection, &subscription.params)
@@ -733,60 +784,87 @@ where
             continue;
         }
         if change.kind == ChangeKind::Deleted {
-            if subscription.delivered.is_none() {
-                continue;
-            }
-            let Ok(patch) =
-                authoring_patch::<H>(&subscription.projection, AuthoringStatePatch::remove())
-            else {
-                continue;
-            };
-            events.extend(
-                connection
-                    .with_subscriptions(move |subscriptions| {
-                        let event = subscriptions.deliver_patch(subscription_id, 0, patch, None)?;
-                        subscriptions.resync_frontiers.remove(&subscription_id);
-                        Some(event)
-                    })
-                    .await,
-            );
+            let removal = deliver_removal::<H, C>(connection, subscription_id, &subscription);
+            events.extend(removal.await);
             continue;
         }
-        let held = subscription.delivered.as_ref().and_then(Held::authoring);
-        let Ok(state) = authoring.state(
+        let delivery = deliver_state::<H, C>(
+            authoring,
+            connection,
+            subscription_id,
+            &subscription,
             &document,
-            held.map(|h| CollaborationHeld::Frontier(&h.frontier)),
-            &principal,
-        ) else {
-            continue;
-        };
-        let replacement_base =
-            (held.is_none() || state.replaces_held).then(|| state.accepted_frontier_base64.clone());
-        let delivered = Held::Authoring(AuthoringHeld::from(&state));
-        let Ok(patch) = authoring_patch::<H>(
-            &subscription.projection,
-            AuthoringStatePatch::replace(state),
-        ) else {
-            continue;
-        };
-        let from_revision = subscription.revision;
-        let delivery = connection
-            .with_subscriptions(move |subscriptions| {
-                let event = subscriptions.deliver_following(
-                    subscription_id,
-                    from_revision,
-                    patch,
-                    delivered,
-                )?;
-                if let Some(base) = replacement_base {
-                    subscriptions.resync_frontiers.insert(subscription_id, base);
-                }
-                Ok::<_, crate::subscriptions::FollowingDelivery>(event)
-            })
-            .await;
-        events.extend(delivery.ok());
+            caller.principal(),
+        );
+        events.extend(delivery.await);
     }
     events
+}
+
+/// The update that tells the client of the subscription `subscription_id` that
+/// the store holds the document the subscription follows no longer. `None`
+/// when the client holds nothing of the document.
+async fn deliver_removal<H, C>(
+    connection: &C,
+    subscription_id: u64,
+    subscription: &ProjectionSubscription<Held<H::Delivery>>,
+) -> Option<Event<H>>
+where
+    H: ProjectionHost,
+    C: ProjectionConnection<H::Patch, Held<H::Delivery>>,
+{
+    subscription.delivered.as_ref()?;
+    let patch = AuthoringStatePatch::remove();
+    let patch = authoring_patch::<H>(&subscription.projection, patch).ok()?;
+    connection
+        .with_subscriptions(move |subscriptions| {
+            let event = subscriptions.deliver_patch(subscription_id, 0, patch, None)?;
+            subscriptions.resync_frontiers.remove(&subscription_id);
+            Some(event)
+        })
+        .await
+}
+
+/// The update that brings the client of the subscription `subscription_id` the
+/// accepted state of `document`, the document the subscription follows: the
+/// operations the client lacks. `None` when the store holds no such document,
+/// and when the client holds the state already.
+async fn deliver_state<H, C>(
+    authoring: &AuthoringStates,
+    connection: &C,
+    subscription_id: u64,
+    subscription: &ProjectionSubscription<Held<H::Delivery>>,
+    document: &FollowedDocument,
+    principal: &Principal,
+) -> Option<Event<H>>
+where
+    H: ProjectionHost,
+    C: ProjectionConnection<H::Patch, Held<H::Delivery>>,
+{
+    let held = subscription.delivered.as_ref().and_then(Held::authoring);
+    let held_frontier = held.map(|h| CollaborationHeld::Frontier(&h.frontier));
+    let state = authoring.state(document, held_frontier, principal).ok()??;
+    let replacement_base =
+        (held.is_none() || state.replaces_held).then(|| state.accepted_frontier_base64.clone());
+    let delivered = Held::Authoring(AuthoringHeld::from(&state));
+    let patch = AuthoringStatePatch::replace(state);
+    let patch = authoring_patch::<H>(&subscription.projection, patch).ok()?;
+    let from_revision = subscription.revision;
+    let delivery = connection
+        .with_subscriptions(move |subscriptions| {
+            let event = subscriptions.deliver_following(
+                subscription_id,
+                from_revision,
+                patch,
+                delivered,
+            )?;
+            if let Some(base) = replacement_base {
+                subscriptions.resync_frontiers.insert(subscription_id, base);
+            }
+            Ok::<_, crate::subscriptions::FollowingDelivery>(event)
+        })
+        .await;
+    delivery.ok()
 }
 
 fn is_authoring<H: ProjectionHost>(host: &H, projection: &str) -> bool {
@@ -794,10 +872,10 @@ fn is_authoring<H: ProjectionHost>(host: &H, projection: &str) -> bool {
         .is_some_and(|authoring| authoring.plan(projection).is_some())
 }
 
-/// The principal the host authenticated `connection` as.
-async fn principal_of<P: Send, D: Send>(connection: &impl ProjectionConnection<P, D>) -> Principal {
+/// The caller that makes `connection`'s requests.
+async fn caller_of<P: Send, D: Send>(connection: &impl ProjectionConnection<P, D>) -> Caller {
     connection
-        .with_subscriptions(|subscriptions| subscriptions.principal().clone())
+        .with_subscriptions(|subscriptions| subscriptions.caller().clone())
         .await
 }
 
@@ -827,15 +905,16 @@ impl<S, D: Serialize> SubscriptionSnapshot<S, D> {
 }
 
 /// A subscription's snapshot for a client that holds `held`, served to
-/// `principal`, and what it leaves the client holding.
+/// `caller`, and what it leaves the client holding. `None` when the
+/// projection is the authoring state of a document its store does not hold.
 async fn snapshot_for<H: ProjectionHost>(
     host: &H,
-    principal: &Principal,
+    caller: &Caller,
     projection: &str,
     params: &Value,
     held: Option<&Held<H::Delivery>>,
     resync_frontier: Option<&str>,
-) -> Result<SubscriptionSnapshot<H::Snapshot, H::Delivery>, H::Failure> {
+) -> Result<Option<SubscriptionSnapshot<H::Snapshot, H::Delivery>>, H::Failure> {
     let authoring = host.authoring_states();
     if let Some(document) = authoring.and_then(|authoring| authoring.follow(projection, params)) {
         let document = document.map_err(H::Failure::refused)?;
@@ -849,9 +928,12 @@ async fn snapshot_for<H: ProjectionHost>(
                         held.and_then(Held::authoring)
                             .map(|h| CollaborationHeld::Frontier(&h.frontier))
                     }),
-                principal,
+                caller.principal(),
             )
             .map_err(H::Failure::refused)?;
+        let Some(state) = state else {
+            return Ok(None);
+        };
         let starting = if state.replaces_held {
             None
         } else {
@@ -867,23 +949,23 @@ async fn snapshot_for<H: ProjectionHost>(
             snapshot: typed::<H, H::Snapshot>(json!({ "projection": projection, "value": state }))?,
             through: 0,
         };
-        return Ok(SubscriptionSnapshot {
+        return Ok(Some(SubscriptionSnapshot {
             snapshot,
             delivered: Some(delivered),
             resync_frontier: Some(base),
-        });
+        }));
     }
     let held = match held {
         Some(Held::Host(held)) => Some(held),
         _ => None,
     };
-    let snapshot = host.snapshot(projection, params, held).await?;
+    let snapshot = host.snapshot(caller, projection, params, held).await?;
     let delivered = host.delivered(&snapshot.snapshot).map(Held::Host);
-    Ok(SubscriptionSnapshot {
+    Ok(Some(SubscriptionSnapshot {
         snapshot,
         delivered,
         resync_frontier: None,
-    })
+    }))
 }
 
 /// `patch` to `projection`, as the host's type for it.
@@ -945,24 +1027,32 @@ where
             serde_json::from_value(held).ok().map(Held::Host)
         }
     });
-    let principal = principal_of(connection).await;
+    let caller = caller_of(connection).await;
     let read = snapshot_for(
         host,
-        &principal,
+        &caller,
         &request.projection,
         &params,
         held.as_ref(),
         None,
     )
     .await?;
-    let presence = host.authoring_states().and_then(|states| {
+    let followed = host.authoring_states().and_then(|states| {
         let document = states.follow(&request.projection, &params)?.ok()?;
+        Some((states, document))
+    });
+    let presence = followed.as_ref().and_then(|(states, document)| {
         states
             .stores()
             .store(&document.store)?
-            .enter_document(&document.id, &principal)
+            .enter_document(&document.id, caller.principal())
     });
     let projection = request.projection;
+    let Some(read) = read else {
+        let (states, document) = followed.expect("only a followed document is absent");
+        return follow_absent::<H, C>(connection, states, &document, projection, params, presence)
+            .await;
+    };
     let (accepted, events) = connection
         .with_subscriptions(move |subscriptions| {
             let (accepted, events) = subscriptions.accept_subscription(
@@ -992,6 +1082,56 @@ where
     })
 }
 
+/// Accepts a subscription to the authoring state of `document`, which its
+/// store does not hold. The subscription sends the document's state once the
+/// store holds it.
+async fn follow_absent<H, C>(
+    connection: &C,
+    states: &AuthoringStates,
+    document: &FollowedDocument,
+    projection: String,
+    params: Value,
+    presence: Option<DocumentPresence>,
+) -> Result<Reply<H>, H::Failure>
+where
+    H: ProjectionHost,
+    C: ProjectionConnection<H::Patch, Held<H::Delivery>>,
+{
+    let caller = caller_of(connection).await;
+    let (accepted, subscription) = connection
+        .with_subscriptions(move |subscriptions| {
+            let accepted = subscriptions.accept_absent(projection, params);
+            if let Some(presence) = presence {
+                subscriptions
+                    .presence
+                    .insert(accepted.subscription_id, presence);
+            }
+            let subscription = subscriptions.get(accepted.subscription_id).cloned();
+            (accepted, subscription)
+        })
+        .await;
+    // A document its store took between the question and the subscription
+    // was announced to no subscription: the reply carries its state.
+    let mut events = Vec::new();
+    if let Some(subscription) = subscription {
+        let id = accepted.subscription_id;
+        let delivery = deliver_state::<H, C>(
+            states,
+            connection,
+            id,
+            &subscription,
+            document,
+            caller.principal(),
+        );
+        events.extend(delivery.await);
+    }
+    Ok(ProjectionReply {
+        result: encode::<H, _>(&accepted)?,
+        events,
+        accepted: None,
+    })
+}
+
 async fn resync<H, C>(
     host: &H,
     connection: &C,
@@ -1014,16 +1154,23 @@ where
         })
         .await
         .ok_or_else(|| subscription_not_found::<H>(subscription_id))?;
-    let principal = principal_of(connection).await;
+    let caller = caller_of(connection).await;
     let read = snapshot_for(
         host,
-        &principal,
+        &caller,
         &subscription.projection,
         &subscription.params,
         None,
         request.authoring_frontier.as_deref().or(base.as_deref()),
     )
-    .await?;
+    .await?
+    .ok_or_else(|| {
+        H::Failure::refused(ProjectionRefusal::new(
+            ProjectionErrorCode::NotFound,
+            format!("The store holds no document for subscription {subscription_id} to follow."),
+            Some(json!({ "subscription_id": subscription_id })),
+        ))
+    })?;
     let (accepted, event) = connection
         .with_subscriptions(move |subscriptions| {
             read.resync(subscriptions, subscription_id, "clientRequested")
@@ -1072,12 +1219,12 @@ where
     H: ProjectionHost,
     C: ProjectionConnection<H::Patch, Held<H::Delivery>>,
 {
-    let principal = principal_of(connection).await;
+    let caller = caller_of(connection).await;
     let mutation = request.mutation;
     let Modified {
         result,
         modification,
-    } = execute_mutation(host, &principal, &mutation, request.params).await?;
+    } = execute_mutation(host, &caller, &mutation, request.params).await?;
     let encoded = encode::<H, _>(&result)?;
     let accepted = Accepted::Mutation {
         mutation,
@@ -1100,7 +1247,7 @@ where
 
 async fn execute_mutation<H: ProjectionHost>(
     host: &H,
-    principal: &Principal,
+    caller: &Caller,
     mutation: &str,
     params: Value,
 ) -> Result<Modified<H::MutationResult>, H::Failure> {
@@ -1111,12 +1258,12 @@ async fn execute_mutation<H: ProjectionHost>(
             Some(json!({ "mutation": mutation })),
         )));
     }
-    host.mutate(principal, mutation, params).await
+    host.mutate(caller, mutation, params).await
 }
 
 async fn execute_command<H: ProjectionHost>(
     host: &H,
-    principal: &Principal,
+    caller: &Caller,
     request: ProjectionCommandRequest,
 ) -> Result<RanCommand<H::CommandResult>, H::Failure> {
     let command = request.command;
@@ -1130,7 +1277,7 @@ async fn execute_command<H: ProjectionHost>(
     let Modified {
         result,
         modification,
-    } = host.command(principal, &command, request.params).await?;
+    } = host.command(caller, &command, request.params).await?;
     Ok(RanCommand {
         command,
         operation_id: request.operation_id,

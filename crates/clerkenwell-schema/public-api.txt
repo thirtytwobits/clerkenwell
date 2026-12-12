@@ -26,6 +26,7 @@ enum clerkenwell_schema::AuthoringStatePatchKind
 derive clerkenwell_schema::AuthoringStatePatchKind: Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize
 variant clerkenwell_schema::AuthoringStatePatchKind::Remove
 variant clerkenwell_schema::AuthoringStatePatchKind::Replace
+use clerkenwell_schema::ChangeCursor = clerkenwell_events::ChangeCursor
 enum clerkenwell_schema::CollaborationExchangeMode
 derive clerkenwell_schema::CollaborationExchangeMode: Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize
 variant clerkenwell_schema::CollaborationExchangeMode::Bootstrap
@@ -33,6 +34,7 @@ variant clerkenwell_schema::CollaborationExchangeMode::Incremental
 struct clerkenwell_schema::CollaborationImportAcknowledgement
 derive clerkenwell_schema::CollaborationImportAcknowledgement: Clone, Debug, Eq, PartialEq
 field clerkenwell_schema::CollaborationImportAcknowledgement::accepted_frontier_base64: String
+field clerkenwell_schema::CollaborationImportAcknowledgement::change: Option<ChangeCursor>
 field clerkenwell_schema::CollaborationImportAcknowledgement::collaboration_schema_version: u32
 field clerkenwell_schema::CollaborationImportAcknowledgement::duplicate: bool
 field clerkenwell_schema::CollaborationImportAcknowledgement::etag: String
@@ -112,6 +114,9 @@ variant clerkenwell_schema::GeneratedCollaborationStorageKind::StructuredDocumen
 variant clerkenwell_schema::GeneratedCollaborationStorageKind::StructuredList
 variant clerkenwell_schema::GeneratedCollaborationStorageKind::StructuredMap
 variant clerkenwell_schema::GeneratedCollaborationStorageKind::Text
+variant clerkenwell_schema::GeneratedCollaborationStorageKind::Tree
+variant clerkenwell_schema::GeneratedCollaborationStorageKind::TreeParent
+const fn clerkenwell_schema::GeneratedCollaborationStorageKind::holds_keyed_items(self) -> bool
 enum clerkenwell_schema::GeneratedCollaborationValueCodec
 derive clerkenwell_schema::GeneratedCollaborationValueCodec: Clone, Copy, Debug, Eq, PartialEq
 variant clerkenwell_schema::GeneratedCollaborationValueCodec::Boolean

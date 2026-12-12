@@ -15,7 +15,7 @@ use clerkenwell_store::{
     CollaborationAttribution, CollaborationAuditQuery, CollaborationAuditRecord,
     CollaborationAuthoringState, CollaborationCandidate, CollaborationDocumentId,
     CollaborationDocumentRead, CollaborationImportRequest, CollaborationService,
-    CollaborationStoragePort, CommitPolicy, ImportFence, JournalPosition, LoggedChange, PeerBlock,
+    CollaborationStoragePort, CommitPolicy, EnvelopeWrite, ImportFence, LoggedChange, PeerBlock,
     PeerKey, StoreChange, StoreResult, StoredEnvelope,
 };
 use serde_json::{json, Value};
@@ -175,6 +175,7 @@ pub const POLICY: CommitPolicy = CommitPolicy {
         None => panic!("attempts are non-zero"),
     },
     backoff: Duration::from_millis(2),
+    proposals: clerkenwell_store::ProposalPolicy::WhenHumanPresent,
 };
 
 /// The note `resource_id` names.
@@ -321,26 +322,36 @@ impl CollaborationStoragePort for Renamed {
         Ok(self.0.stamp(inner)?.map(Self::outer_version))
     }
 
-    fn compare_and_swap(
+    fn compare_and_write(
         &self,
-        document: &CollaborationDocumentId,
-        expected: Option<&str>,
-        bytes: &[u8],
-        changes: &[JournalPosition],
-    ) -> StoreResult<Option<String>> {
-        Ok(self
-            .0
-            .compare_and_swap(document, expected.map(Self::inner_version), bytes, changes)?
-            .map(Self::outer_version))
-    }
-
-    fn compare_and_remove(
-        &self,
-        document: &CollaborationDocumentId,
-        expected: &str,
-    ) -> StoreResult<bool> {
-        self.0
-            .compare_and_remove(document, Self::inner_version(expected))
+        writes: &[EnvelopeWrite<'_>],
+    ) -> StoreResult<Option<Vec<Option<String>>>> {
+        let inner: Vec<EnvelopeWrite<'_>> = writes
+            .iter()
+            .map(|write| match *write {
+                EnvelopeWrite::Keep {
+                    document,
+                    expected,
+                    bytes,
+                    changes,
+                } => EnvelopeWrite::Keep {
+                    document,
+                    expected: expected.map(Self::inner_version),
+                    bytes,
+                    changes,
+                },
+                EnvelopeWrite::Remove { document, expected } => EnvelopeWrite::Remove {
+                    document,
+                    expected: Self::inner_version(expected),
+                },
+            })
+            .collect();
+        Ok(self.0.compare_and_write(&inner)?.map(|versions| {
+            versions
+                .into_iter()
+                .map(|version| version.map(Self::outer_version))
+                .collect()
+        }))
     }
 
     fn change_log(&self, after: u64, limit: usize) -> StoreResult<Vec<LoggedChange>> {

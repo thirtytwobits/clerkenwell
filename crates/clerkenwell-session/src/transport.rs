@@ -72,6 +72,11 @@ pub struct ProjectionSubscribeAccepted {
     /// snapshot follows: it keeps what it holds, at `revision`.
     #[serde(default, skip_serializing_if = "is_false")]
     pub up_to_date: bool,
+    /// The store holds no document for the authoring state to follow, so no
+    /// snapshot follows: the client holds nothing of the document, and the
+    /// subscription sends the document's state once the store holds it.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub absent: bool,
 }
 
 fn is_false(value: &bool) -> bool {

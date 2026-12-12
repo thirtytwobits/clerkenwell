@@ -12,6 +12,7 @@ fn clerkenwell_doc::CollaborationReplica::debug(&self) -> CollaborationReplicaDe
 fn clerkenwell_doc::CollaborationReplica::export_incremental_update_base64(&self, accepted_frontier_base64: &str) -> Result<String, CollaborationReplicaError>
 fn clerkenwell_doc::CollaborationReplica::export_shallow_snapshot_base64(&self, base: Option<&str>) -> Result<String, CollaborationReplicaError>
 fn clerkenwell_doc::CollaborationReplica::export_update_base64(&self) -> Result<String, CollaborationReplicaError>
+fn clerkenwell_doc::CollaborationReplica::export_update_between_base64(&self, before_base64: &str, after_base64: &str) -> Result<String, CollaborationReplicaError>
 fn clerkenwell_doc::CollaborationReplica::export_update_since_version_base64(&self, version: &BTreeMap<u64, u64>) -> Result<String, CollaborationReplicaError>
 fn clerkenwell_doc::CollaborationReplica::from_document(plan: &'static GeneratedCollaborationEntitySpec, document: &Value, peer: u64) -> Result<Self, CollaborationReplicaError>
 fn clerkenwell_doc::CollaborationReplica::from_versioned_update_base64(plan: &'static GeneratedCollaborationEntitySpec, schema_version: u32, update_base64: &str) -> Result<Self, CollaborationReplicaError>
@@ -23,6 +24,7 @@ fn clerkenwell_doc::CollaborationReplica::peers_in_update(update_base64: &str) -
 fn clerkenwell_doc::CollaborationReplica::peers_with_new_operations(&self, update_base64: &str) -> Result<Vec<u64>, CollaborationReplicaError>
 fn clerkenwell_doc::CollaborationReplica::policy_conflicts_for_creation(&self, kind: ActorKind) -> Result<Vec<String>, CollaborationReplicaError>
 fn clerkenwell_doc::CollaborationReplica::policy_conflicts_for_incremental_update(&self, base_frontier_base64: &str, schema_version: u32, update_base64: &str, kind: ActorKind) -> Result<Vec<String>, CollaborationReplicaError>
+fn clerkenwell_doc::CollaborationReplica::prepare_reversal(&self, before_base64: &str, after_base64: &str, kind: ActorKind, peer: u64) -> Result<PreparedReversal, CollaborationReplicaError>
 fn clerkenwell_doc::CollaborationReplica::prepare_text_prefix_at_frontier(&self, field_path: &str, identities: &HashMap<String, String>, frontier_base64: &str, expected_text: &str, prefix: &str, peer: u64) -> Result<String, CollaborationReplicaError>
 fn clerkenwell_doc::CollaborationReplica::prepare_text_replacement_at_frontier(&self, field_path: &str, identities: &HashMap<String, String>, frontier_base64: &str, expected_text: &str, replacement: &str, peer: u64) -> Result<String, CollaborationReplicaError>
 fn clerkenwell_doc::CollaborationReplica::replace_document(&mut self, document: &Value) -> Result<(), CollaborationReplicaError>
@@ -53,6 +55,10 @@ struct clerkenwell_doc::FieldDecision
 derive clerkenwell_doc::FieldDecision: Debug, Default
 field clerkenwell_doc::FieldDecision::conflicts: Vec<String>
 field clerkenwell_doc::FieldDecision::requires_proposal: Vec<String>
+struct clerkenwell_doc::PreparedReversal
+derive clerkenwell_doc::PreparedReversal: Clone, Debug, Eq, PartialEq
+field clerkenwell_doc::PreparedReversal::conflicts: Vec<String>
+field clerkenwell_doc::PreparedReversal::update_base64: Option<String>
 fn clerkenwell_doc::conflicting_field_paths(plan: &GeneratedCollaborationEntitySpec, base: &Value, client: &Value, current: &Value, kind: ActorKind) -> Vec<String>
 fn clerkenwell_doc::creation_conflicting_field_paths(plan: &GeneratedCollaborationEntitySpec, created: &Value, kind: ActorKind) -> Vec<String>
 fn clerkenwell_doc::document_changes(plan: &GeneratedCollaborationEntitySpec, before: Option<&Value>, after: Option<&Value>) -> Result<Vec<ChangeDelta>, CollaborationReplicaError>

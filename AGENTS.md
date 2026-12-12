@@ -18,6 +18,9 @@ configuration. Tests use neutral fixtures (notes, tasks, boards).
 whose tests drive TypeScript replicas by definition. Node is needed only for `clients/` and
 those tests.
 
+On Linux, `clerkenwell-tauri` builds against the development files of GTK 3 and WebKitGTK 4.1:
+`libgtk-3-dev` and `libwebkit2gtk-4.1-dev` on Ubuntu.
+
 ## The Loro version pair
 
 `loro-release.json` records the approved Rust `loro` and npm `loro-crdt` pair: the version

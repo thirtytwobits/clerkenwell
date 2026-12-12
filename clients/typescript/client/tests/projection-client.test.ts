@@ -175,6 +175,34 @@ test("a document watch resumes from the supplied incarnation and generation", as
   assert.deepEqual(await watching, { subscription_id: 3, cursor: after });
 });
 
+// The request carries the changes, the operation id and the intent as given,
+// and the call resolves with what the session reports became of each change.
+test("a reversal names its changes and resolves with what became of each", async () => {
+  const { client, latest } = projectionClient();
+  const made = { store: "notes", entity: "Note", resource_id: "n1", incarnation: "first", generation: 7 };
+  const moved = { store: "boards", entity: "Board", resource_id: "b1", incarnation: "first", generation: 3 };
+  const request = {
+    changes: [{ change: made }, { change: moved, store: { workspace: "w1" } }],
+    operation_id: "undo-1",
+    intent: "Undo"
+  };
+  const reversals = {
+    reversals: [
+      { outcome: "reversed", change: made, by: { ...made, generation: 9 } },
+      { outcome: "refused", change: moved, code: "conflict", message: "The board changed." }
+    ]
+  };
+
+  const reverting = client.documentRevert(request);
+  latest().accept();
+  await settle();
+  assert.equal(latest().request(0).method, "document.revert");
+  assert.deepEqual(latest().request(0).params, request);
+  latest().answer(0, reversals);
+
+  assert.deepEqual(await reverting, reversals);
+});
+
 test("a document watch delivers the proposer and accepting principal", async () => {
   const { client, latest } = projectionClient();
   const connected = client.socket.connect();

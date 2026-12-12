@@ -3,8 +3,8 @@ mod support;
 use clerkenwell_events::{ActorKind, Principal};
 use clerkenwell_store::{
     testing::MemoryStorage, CollaborationCandidate, CollaborationDocumentEdit,
-    CollaborationDocumentId, CollaborationService, ProposalDraft, ProposalPolicy, ProposalStatus,
-    StoreError, StoreResult,
+    CollaborationDocumentId, CollaborationService, CommitPolicy, ProposalDraft, ProposalPolicy,
+    ProposalStatus, StoreError, StoreResult,
 };
 use serde_json::json;
 use std::sync::{Barrier, Mutex};
@@ -278,6 +278,47 @@ fn agent_edits_follow_document_policy_and_live_human_subscriptions() {
     s.set_proposal_policy(&doc, ProposalPolicy::Direct).unwrap();
     let _human = s.enter_document(&doc, &operator());
     edit("Direct").unwrap();
+}
+
+#[test]
+fn a_document_starts_with_the_proposal_policy_of_the_service_that_creates_it() {
+    let storage = MemoryStorage::default();
+    let direct = CommitPolicy {
+        proposals: ProposalPolicy::Direct,
+        ..POLICY
+    };
+    let s = CollaborationService::new(storage.clone(), PLANS, direct, key(), "notes");
+    let doc = CollaborationDocumentId::new("Note", "note-1");
+    let seed = json!({"note_id":"note-1","body":"Seed","etag":""});
+    s.bootstrap(&NOTE_PLAN, &doc, &seed, accept).unwrap();
+    let edit = |s: &CollaborationService, body: &str| {
+        let read = s.read_document(&NOTE_PLAN, &doc).unwrap().unwrap();
+        let mut edited = read.document;
+        edited["body"] = json!(body);
+        let edit = CollaborationDocumentEdit {
+            document: doc.clone(),
+            actor: agent(),
+            edited,
+            etag: read.summary.etag,
+            intent: None,
+            operation_id: body.into(),
+        };
+        s.edit(&NOTE_PLAN, edit, accept)
+    };
+
+    let _human = s.enter_document(&doc, &operator());
+    edit(&s, "Direct").unwrap();
+
+    // The document keeps the policy it started with under a service of another policy.
+    let other = service(storage);
+    let _present = other.enter_document(&doc, &operator());
+    edit(&other, "Still direct").unwrap();
+
+    // A document's own policy replaces the policy the document started with.
+    s.set_proposal_policy(&doc, ProposalPolicy::WhenHumanPresent)
+        .unwrap();
+    let refused = edit(&s, "Blocked").unwrap_err();
+    assert_eq!(refused.data.unwrap()["code"], "proposal_required");
 }
 
 #[test]

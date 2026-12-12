@@ -1,5 +1,5 @@
 # The public API of clerkenwell_ops. Written by `cargo run -p clerkenwell-public-api`.
-# Types named from: clapham, clerkenwell_axum, clerkenwell_events, clerkenwell_schema, clerkenwell_session, clerkenwell_store, serde_json
+# Types named from: clapham, clerkenwell_axum, clerkenwell_schema, clerkenwell_session, clerkenwell_store, serde_json
 
 struct clerkenwell_ops::ContributionError
 derive clerkenwell_ops::ContributionError: Clone, Debug, Eq, PartialEq
@@ -28,12 +28,18 @@ field clerkenwell_ops::Invalid::message: String
 fn clerkenwell_ops::Invalid::new(message: impl Into<String>) -> Self
 const clerkenwell_ops::NAMESPACE: &str
 trait clerkenwell_ops::OperationsHost: Send + Sync + 'static
-fn clerkenwell_ops::OperationsHost::principal(&self, auth: &OAuthContext) -> Option<Principal>
+fn clerkenwell_ops::OperationsHost::caller(&self, auth: &OAuthContext) -> Option<Caller>
+fn clerkenwell_ops::OperationsHost::ready_store(&self, caller: &Caller, store: &str) -> Result<(), Unavailable> { .. }
 fn clerkenwell_ops::OperationsHost::validate(&self, scope: &DocumentScope, candidate: &CollaborationCandidate<'_>) -> Result<(), Invalid>
 const clerkenwell_ops::PROPOSALS_RESOURCE: (&str, &str)
 const clerkenwell_ops::RECOVERY_ADMIN: &str
 const clerkenwell_ops::RECOVERY_READ: &str
 const clerkenwell_ops::RECOVERY_RESET: &str
+struct clerkenwell_ops::Unavailable
+derive clerkenwell_ops::Unavailable: Clone, Debug, PartialEq
+field clerkenwell_ops::Unavailable::details: Option<Value>
+field clerkenwell_ops::Unavailable::message: String
+fn clerkenwell_ops::Unavailable::new(message: impl Into<String>) -> Self
 fn clerkenwell_ops::contribute<A: GeneratedHost>(server: Arc<ProjectionServer<A>>, host: Arc<dyn OperationsHost>) -> Result<Vec<Contribution>, ContributionError>
 fn clerkenwell_ops::contribute_held(authoring: AuthoringStates, host: Arc<dyn OperationsHost>) -> Contribution
 fn clerkenwell_ops::document_policies<F, Fut>(check: F) -> Vec<(String, ResourcePolicy)> where F: Fn(OAuthContext, DocumentScope) -> Fut + Send + Sync + 'static, Fut: Future<Output = Result<(), Forbidden>> + Send + 'static,

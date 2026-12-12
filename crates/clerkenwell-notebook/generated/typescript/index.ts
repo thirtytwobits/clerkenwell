@@ -10,6 +10,7 @@ import type {
   AuthoringPlan,
   AuthoringState,
   AuthoringStatePatch,
+  ChangeCursor,
   CollaborationEntityPlan as ClerkenwellCollaborationEntityPlan,
   CollaborationExchangeMode,
   CollaborationPlanTextFieldPath,
@@ -26,6 +27,7 @@ export type {
   AuthoringPeerBlock,
   AuthoringState,
   AuthoringStatePatch,
+  ChangeCursor,
   CollaborationExchangeMode
 };
 export { resolveCollaborationContainer } from "@clerkenwell/client";
@@ -226,6 +228,21 @@ export type BoardDocument = {
   "name": string;
   "columns": BoardColumn[];
   "archive"?: BoardColumn[];
+};
+
+export type OutlineItem = {
+  "item_id": string;
+  "parent_id"?: string;
+  "text": string;
+  "done": boolean;
+  "note"?: string;
+};
+
+export type OutlineDocument = {
+  "outline_id": string;
+  "etag": string;
+  "title": string;
+  "items": OutlineItem[];
 };
 
 export type BoardKeyParams = {
@@ -499,8 +516,15 @@ export type BoardAuthoringParams = {
   "board_id": string;
 };
 
+/** Names the Outline document an authoring state follows. */
+export type OutlineAuthoringParams = {
+  /** The id of the Outline. */
+  "outline_id": string;
+};
+
 export const NOTE_ENTITY = "Note";
 export const BOARD_ENTITY = "Board";
+export const OUTLINE_ENTITY = "Outline";
 export const TASK_ENTITY = "Task";
 export const WORKSPACE_ENTITY = "Workspace";
 export const ACTIVITY_ENTITY = "Activity";
@@ -516,6 +540,7 @@ export const ACTIVITY_HISTORY_PROJECTION = "activity.history";
 export const SYNC_HEALTH_PROJECTION = "sync.health";
 export const NOTES_AUTHORING_STATE_PROJECTION = "notes.authoringState";
 export const BOARDS_AUTHORING_STATE_PROJECTION = "boards.authoringState";
+export const OUTLINES_AUTHORING_STATE_PROJECTION = "outlines.authoringState";
 
 export const NOTE_CREATE_MUTATION = "note.create";
 export const NOTE_IMPORT_UPDATE_MUTATION = "note.importUpdate";
@@ -526,6 +551,7 @@ export const NOTE_MOVE_TO_BOARD_MUTATION = "note.moveToBoard";
 export const BOARD_CREATE_MUTATION = "board.create";
 export const BOARD_IMPORT_UPDATE_MUTATION = "board.importUpdate";
 export const BOARD_RECONCILE_ARCHIVED_COLUMN_ORDER_MUTATION = "board.reconcileArchivedColumnOrder";
+export const OUTLINE_IMPORT_UPDATE_MUTATION = "outline.importUpdate";
 export const TASK_SAVE_MUTATION = "task.save";
 export const TASK_SCHEDULE_MUTATION = "task.schedule";
 export const TASK_ARCHIVE_MUTATION = "task.archive";
@@ -538,6 +564,7 @@ export const TASK_ARCHIVE_DONE_COMMAND = "task.archiveDone";
 export const ENTITY_NAMES = [
   "Note",
   "Board",
+  "Outline",
   "Task",
   "Workspace",
   "Activity",
@@ -556,6 +583,7 @@ export const PROJECTION_NAMES = [
   "sync.health",
   "notes.authoringState",
   "boards.authoringState",
+  "outlines.authoringState",
 ] as const;
 export type ProjectionName = typeof PROJECTION_NAMES[number];
 
@@ -569,6 +597,7 @@ export const MUTATION_NAMES = [
   "board.create",
   "board.importUpdate",
   "board.reconcileArchivedColumnOrder",
+  "outline.importUpdate",
   "task.save",
   "task.schedule",
   "task.archive",
@@ -594,6 +623,7 @@ export interface ProjectionParamsByName {
   "sync.health": WorkspaceParams;
   "notes.authoringState": NoteAuthoringParams;
   "boards.authoringState": BoardAuthoringParams;
+  "outlines.authoringState": OutlineAuthoringParams;
 }
 
 export interface ProjectionSnapshotByName {
@@ -607,6 +637,7 @@ export interface ProjectionSnapshotByName {
   "sync.health": SyncHealthRecord;
   "notes.authoringState": AuthoringState;
   "boards.authoringState": AuthoringState;
+  "outlines.authoringState": AuthoringState;
 }
 
 export interface ProjectionPatchByName {
@@ -620,6 +651,7 @@ export interface ProjectionPatchByName {
   "sync.health": SyncHealthPatch;
   "notes.authoringState": AuthoringStatePatch;
   "boards.authoringState": AuthoringStatePatch;
+  "outlines.authoringState": AuthoringStatePatch;
 }
 
 export interface MutationParamsByName {
@@ -632,6 +664,7 @@ export interface MutationParamsByName {
   "board.create": BoardCreateParams;
   "board.importUpdate": ReplicaUpdateParams;
   "board.reconcileArchivedColumnOrder": BoardKeyParams;
+  "outline.importUpdate": ReplicaUpdateParams;
   "task.save": TaskSaveParams;
   "task.schedule": TaskScheduleParams;
   "task.archive": TaskKeyParams;
@@ -649,6 +682,7 @@ export interface MutationResultByName {
   "board.create": BoardMutationResult;
   "board.importUpdate": ReplicaUpdateResult;
   "board.reconcileArchivedColumnOrder": BoardMutationResult;
+  "outline.importUpdate": ReplicaUpdateResult;
   "task.save": TaskSaveResult;
   "task.schedule": TaskSaveResult;
   "task.archive": EmptyResult;
@@ -801,6 +835,15 @@ export const PROJECTION_COMPOSITION_PLANS = {
     "dependsOn": [
       "Board"
     ]
+  },
+  "outlines.authoringState": {
+    "strategy": "replaceOrRemove",
+    "snapshotMode": "field",
+    "snapshotField": "state",
+    "removeMode": "nullSnapshot",
+    "dependsOn": [
+      "Outline"
+    ]
   }
 } as const satisfies Record<ProjectionName, ProjectionCompositionPlan>;
 
@@ -832,6 +875,9 @@ export const MUTATION_EFFECT_PLANS = {
   ],
   "board.reconcileArchivedColumnOrder": [
     "Board"
+  ],
+  "outline.importUpdate": [
+    "Outline"
   ],
   "task.save": [
     "Task"
@@ -891,6 +937,17 @@ export const AUTHORING_PLANS = {
       "board.reconcileArchivedColumnOrder",
       "note.moveToBoard"
     ]
+  },
+  "Outline": {
+    "kind": "collaborative",
+    "schemaVersion": 2,
+    "revision": {
+      "kind": "replica"
+    },
+    "mutations": [
+      "outline.importUpdate"
+    ],
+    "planningMutations": []
   },
   "Task": {
     "kind": "optimisticDocument",
@@ -1618,6 +1675,136 @@ export const COLLABORATION_PLANS = {
         "requiredInParent": false
       }
     }
+  },
+  "Outline": {
+    "schemaVersion": 1,
+    "authoringState": {
+      "projection": "outlines.authoringState",
+      "importMutation": "outline.importUpdate"
+    },
+    "rootContainer": "outline",
+    "fields": {
+      "outline_id": {
+        "path": "outline_id",
+        "storage": {
+          "kind": "derivedIdentity"
+        },
+        "value": {
+          "codec": "identity"
+        },
+        "required": true,
+        "conflict": "immutable",
+        "requiredInParent": true
+      },
+      "etag": {
+        "path": "etag",
+        "storage": {
+          "kind": "derivedRevision"
+        },
+        "value": {
+          "codec": "string"
+        },
+        "required": true,
+        "conflict": "immutable",
+        "requiredInParent": true
+      },
+      "title": {
+        "path": "title",
+        "storage": {
+          "kind": "scalar",
+          "container": "outline",
+          "key": "title"
+        },
+        "value": {
+          "codec": "string"
+        },
+        "required": true,
+        "conflict": "explicit",
+        "requiredInParent": true
+      },
+      "items": {
+        "path": "items",
+        "storage": {
+          "kind": "tree",
+          "identityPath": "item_id",
+          "identityVariable": "item_id",
+          "orderContainer": "item_tree",
+          "itemContainerTemplate": "item.{item_id}"
+        },
+        "value": {
+          "codec": "keyedSequence"
+        },
+        "required": true,
+        "conflict": "merge",
+        "requiredInParent": true
+      },
+      "items.*.item_id": {
+        "path": "items.*.item_id",
+        "storage": {
+          "kind": "derivedIdentity",
+          "identityPath": "item_id"
+        },
+        "value": {
+          "codec": "identity"
+        },
+        "required": true,
+        "conflict": "immutable",
+        "requiredInParent": true
+      },
+      "items.*.parent_id": {
+        "path": "items.*.parent_id",
+        "storage": {
+          "kind": "treeParent"
+        },
+        "value": {
+          "codec": "identity"
+        },
+        "required": false,
+        "conflict": "lastWriterWins",
+        "requiredInParent": false
+      },
+      "items.*.text": {
+        "path": "items.*.text",
+        "storage": {
+          "kind": "text",
+          "containerTemplate": "item.{item_id}.text"
+        },
+        "value": {
+          "codec": "string"
+        },
+        "required": true,
+        "conflict": "merge",
+        "requiredInParent": true
+      },
+      "items.*.done": {
+        "path": "items.*.done",
+        "storage": {
+          "kind": "scalar",
+          "containerTemplate": "item.{item_id}",
+          "key": "done"
+        },
+        "value": {
+          "codec": "boolean"
+        },
+        "required": true,
+        "conflict": "lastWriterWins",
+        "requiredInParent": true
+      },
+      "items.*.note": {
+        "path": "items.*.note",
+        "storage": {
+          "kind": "scalar",
+          "containerTemplate": "item.{item_id}",
+          "key": "note"
+        },
+        "value": {
+          "codec": "optionalString"
+        },
+        "required": false,
+        "conflict": "lastWriterWins",
+        "requiredInParent": false
+      }
+    }
   }
 } as const satisfies Record<string, CollaborationEntityPlan>;
 export type CollaborationEntityName = keyof typeof COLLABORATION_PLANS;
@@ -1628,5 +1815,6 @@ export type CollaborationTextFieldPath<TEntity extends CollaborationEntityName> 
 export type CollaborationDocument<TEntity extends CollaborationEntityName> = {
   "Note": CollaborationReplicaDocument<NoteDocument, "note_id" | "etag">;
   "Board": CollaborationReplicaDocument<BoardDocument, "board_id" | "etag">;
+  "Outline": CollaborationReplicaDocument<OutlineDocument, "outline_id" | "etag">;
 }[TEntity];
 

@@ -7,7 +7,7 @@ use clerkenwell_schema::{
 use loro::{Container, LoroDoc, LoroList, LoroMap, LoroValue, ToJson, ValueOrContainer};
 use serde_json::{Map, Value};
 
-use crate::{update_error, CollaborationReplicaError};
+use crate::{tree, update_error, CollaborationReplicaError};
 
 type IdentityContext = HashMap<String, String>;
 
@@ -27,20 +27,16 @@ pub(crate) fn declared_text(
         .filter(|field| field.storage_kind == GeneratedCollaborationStorageKind::Text)
         .ok_or_else(|| invalid_field(field_path, "a declared collaborative text field"))?;
     for sequence in plan.fields.iter().filter(|candidate| {
-        candidate.storage_kind == GeneratedCollaborationStorageKind::KeyedSequence
+        candidate.storage_kind.holds_keyed_items()
             && field_path.starts_with(&format!("{}.*.", candidate.path))
     }) {
         let identity = context
             .get(identity_variable(sequence))
             .ok_or_else(|| invalid_field(field_path, "resolved record identities"))?;
-        let order = resolve_template(
-            sequence.path,
-            sequence
-                .order_container
-                .ok_or_else(|| invalid_field(sequence.path, "an order container"))?,
-            context,
-        )?;
-        if !unique_loro_string_list(&doc.get_list(order.as_str())).contains(identity) {
+        if !item_places(doc, sequence, context)?
+            .iter()
+            .any(|(held, _)| held == identity)
+        {
             return Err(invalid_field(field_path, "an existing record"));
         }
     }
@@ -64,7 +60,7 @@ pub(crate) fn validate_document(
         {
             continue;
         }
-        if field.storage_kind != GeneratedCollaborationStorageKind::KeyedSequence {
+        if !field.storage_kind.holds_keyed_items() {
             validate_declared_value(field, value_at_path(document, field.path))?;
         }
     }
@@ -130,11 +126,11 @@ pub(crate) fn write_document_changes(
     validate_document(plan, next)?;
     for field in plan.fields {
         if field.path.contains(".*.")
+            || field.storage_kind.holds_keyed_items()
             || matches!(
                 field.storage_kind,
                 GeneratedCollaborationStorageKind::DerivedIdentity
                     | GeneratedCollaborationStorageKind::DerivedRevision
-                    | GeneratedCollaborationStorageKind::KeyedSequence
             )
         {
             continue;
@@ -161,9 +157,7 @@ pub(crate) fn materialize_document(
 ) -> Result<Value, CollaborationReplicaError> {
     let mut document = Value::Object(Map::new());
     for field in plan.fields {
-        if field.path.contains(".*.")
-            || field.storage_kind == GeneratedCollaborationStorageKind::KeyedSequence
-        {
+        if field.path.contains(".*.") || field.storage_kind.holds_keyed_items() {
             continue;
         }
         match field.storage_kind {
@@ -213,14 +207,10 @@ fn materialize_sequence(
     sequence: &GeneratedCollaborationFieldSpec,
     context: &IdentityContext,
 ) -> Result<Vec<Value>, CollaborationReplicaError> {
-    let order_template = sequence
-        .order_container
-        .ok_or_else(|| invalid_field(sequence.path, "an order container"))?;
-    let order_container = resolve_template(sequence.path, order_template, context)?;
-    let identities = unique_loro_string_list(&doc.get_list(order_container.as_str()));
+    let places = item_places(doc, sequence, context)?;
     let prefix = format!("{}.*.", sequence.path);
-    let mut items = Vec::with_capacity(identities.len());
-    for identity in identities {
+    let mut items = Vec::with_capacity(places.len());
+    for (identity, parent) in places {
         let mut item = Value::Object(Map::new());
         let mut item_context = context.clone();
         item_context.insert(identity_variable(sequence).to_string(), identity.clone());
@@ -241,6 +231,11 @@ fn materialize_sequence(
                     set_value_at_path(&mut item, item_path, Value::String(value.clone()))?;
                 }
                 GeneratedCollaborationStorageKind::DerivedRevision => {}
+                GeneratedCollaborationStorageKind::TreeParent => {
+                    if let Some(parent) = &parent {
+                        set_value_at_path(&mut item, item_path, Value::String(parent.clone()))?;
+                    }
+                }
                 _ => {
                     if let Some(value) = read_field(doc, field, &item_context)? {
                         if !(is_empty_optional_value(&value)
@@ -383,7 +378,92 @@ fn validate_sequence(
             validate_sequence(plan, item, child, &item_context)?;
         }
     }
+    if sequence.storage_kind == GeneratedCollaborationStorageKind::Tree {
+        validate_tree(sequence, &tree_places(plan, sequence, items)?)?;
+    }
     Ok(())
+}
+
+/// Each parent the items of a tree name is an item of the tree, and no item
+/// is its own ancestor.
+fn validate_tree(
+    tree: &GeneratedCollaborationFieldSpec,
+    places: &[tree::Place],
+) -> Result<(), CollaborationReplicaError> {
+    let parents: HashMap<&str, Option<&str>> = places
+        .iter()
+        .map(|(identity, parent)| (identity.as_str(), parent.as_deref()))
+        .collect();
+    for (identity, _) in places {
+        let mut above = HashSet::from([identity.as_str()]);
+        let mut current = identity.as_str();
+        while let Some(parent) = parents[current] {
+            if !parents.contains_key(parent) {
+                return Err(invalid_field(
+                    tree.path,
+                    "items whose parents are items of the tree",
+                ));
+            }
+            if !above.insert(parent) {
+                return Err(invalid_field(
+                    tree.path,
+                    "items none of which is its own ancestor",
+                ));
+            }
+            current = parent;
+        }
+    }
+    Ok(())
+}
+
+/// The identity of each of a tree's `items` and of the parent the item names,
+/// in the order of `items`.
+fn tree_places(
+    plan: &GeneratedCollaborationEntitySpec,
+    tree: &GeneratedCollaborationFieldSpec,
+    items: &[Value],
+) -> Result<Vec<tree::Place>, CollaborationReplicaError> {
+    let identity_path = tree
+        .identity_path
+        .ok_or_else(|| invalid_field(tree.path, "an identity path"))?;
+    let parent_path = tree_parent_path(plan, tree)
+        .ok_or_else(|| invalid_field(tree.path, "a member that names an item's parent"))?;
+    items
+        .iter()
+        .map(|item| {
+            let identity = value_at_path(item, identity_path)
+                .and_then(Value::as_str)
+                .ok_or_else(|| invalid_field(identity_path, "a string"))?;
+            let parent = match value_at_path(item, parent_path) {
+                None | Some(Value::Null) => None,
+                Some(Value::String(parent)) => Some(parent.clone()),
+                Some(_) => return Err(invalid_field(parent_path, "a string")),
+            };
+            Ok((identity.to_owned(), parent))
+        })
+        .collect()
+}
+
+/// The identity of each item the document holds of `sequence`, in order, and
+/// of the item's parent where `sequence` is a tree.
+fn item_places(
+    doc: &LoroDoc,
+    sequence: &GeneratedCollaborationFieldSpec,
+    context: &IdentityContext,
+) -> Result<Vec<tree::Place>, CollaborationReplicaError> {
+    let order_template = sequence
+        .order_container
+        .ok_or_else(|| invalid_field(sequence.path, "an order container"))?;
+    let order_container = resolve_template(sequence.path, order_template, context)?;
+    Ok(match sequence.storage_kind {
+        GeneratedCollaborationStorageKind::Tree => {
+            tree::places(&doc.get_tree(order_container.as_str()))
+        }
+        _ => unique_loro_string_list(&doc.get_list(order_container.as_str()))
+            .into_iter()
+            .map(|identity| (identity, None))
+            .collect(),
+    })
 }
 
 fn write_sequence_changes(
@@ -423,7 +503,17 @@ fn write_sequence_changes(
             .delete(order_container.as_str())
             .map_err(update_error)?;
     }
-    if previous_order != next_order {
+    if sequence.storage_kind == GeneratedCollaborationStorageKind::Tree {
+        let places = |parent: &Value| {
+            let items = value_at_path(parent, relative_path).and_then(Value::as_array);
+            tree_places(plan, sequence, items.map_or(&[], Vec::as_slice))
+        };
+        let next_places = places(next_parent)?;
+        if places(previous_parent)? != next_places {
+            tree::write(&doc.get_tree(order_container.as_str()), &next_places)
+                .map_err(update_error)?;
+        }
+    } else if previous_order != next_order {
         write_string_list(&doc.get_list(order_container.as_str()), &next_order)
             .map_err(update_error)?;
     }
@@ -439,6 +529,7 @@ fn write_sequence_changes(
                 field.storage_kind,
                 GeneratedCollaborationStorageKind::DerivedIdentity
                     | GeneratedCollaborationStorageKind::DerivedRevision
+                    | GeneratedCollaborationStorageKind::TreeParent
             ) {
                 continue;
             }
@@ -664,7 +755,9 @@ fn write_field_if_changed(
         }
         GeneratedCollaborationStorageKind::DerivedIdentity
         | GeneratedCollaborationStorageKind::DerivedRevision
-        | GeneratedCollaborationStorageKind::KeyedSequence => {}
+        | GeneratedCollaborationStorageKind::KeyedSequence
+        | GeneratedCollaborationStorageKind::Tree
+        | GeneratedCollaborationStorageKind::TreeParent => {}
     }
     Ok(())
 }
@@ -748,7 +841,9 @@ fn read_field(
         }
         GeneratedCollaborationStorageKind::DerivedIdentity
         | GeneratedCollaborationStorageKind::DerivedRevision
-        | GeneratedCollaborationStorageKind::KeyedSequence => None,
+        | GeneratedCollaborationStorageKind::KeyedSequence
+        | GeneratedCollaborationStorageKind::Tree
+        | GeneratedCollaborationStorageKind::TreeParent => None,
     })
 }
 
@@ -759,7 +854,7 @@ fn direct_child_sequences<'a>(
     plan.fields
         .iter()
         .filter(|field| {
-            if field.storage_kind != GeneratedCollaborationStorageKind::KeyedSequence {
+            if !field.storage_kind.holds_keyed_items() {
                 return false;
             }
             match parent_path {
@@ -781,7 +876,7 @@ fn direct_sequence_item_fields<'a>(
     plan.fields
         .iter()
         .filter(|field| {
-            field.storage_kind != GeneratedCollaborationStorageKind::KeyedSequence
+            !field.storage_kind.holds_keyed_items()
                 && field.path.starts_with(&prefix)
                 && !field.path[prefix.len()..].contains(".*.")
         })
@@ -795,7 +890,7 @@ fn parent_sequence_path(
     plan.fields
         .iter()
         .filter(|field| {
-            field.storage_kind == GeneratedCollaborationStorageKind::KeyedSequence
+            field.storage_kind.holds_keyed_items()
                 && sequence_path.starts_with(&format!("{}.*.", field.path))
         })
         .max_by_key(|field| field.path.len())
@@ -811,6 +906,18 @@ fn sequence_relative_path(
     };
     let offset = parent.len() + ".*.".len();
     &sequence.path[offset..]
+}
+
+/// The path, within an item of `tree`, of the member that names the item's
+/// parent. A keyed sequence has none.
+pub(crate) fn tree_parent_path(
+    plan: &GeneratedCollaborationEntitySpec,
+    tree: &GeneratedCollaborationFieldSpec,
+) -> Option<&'static str> {
+    direct_sequence_item_fields(plan, tree)
+        .into_iter()
+        .find(|field| field.storage_kind == GeneratedCollaborationStorageKind::TreeParent)
+        .and_then(|field| field.path.get(tree.path.len() + ".*.".len()..))
 }
 
 fn identity_variable(sequence: &GeneratedCollaborationFieldSpec) -> &'static str {

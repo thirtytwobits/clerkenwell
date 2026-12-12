@@ -18,7 +18,7 @@ unmaintained crates the workspace depends on directly. `.github/workflows/depend
 runs the check daily, on every change to a manifest or the lockfile, and on each tag. Publish a
 draft once that check has passed on its tag.
 
-The main build's release files are both npm tarballs and the documentation archive,
+The main build's release files are the npm tarballs and the documentation archive,
 `clerkenwell-docs-vVERSION.tar.gz`: the README and the documents it links, and each crate's API
 documentation. Publishing a release deploys its archive to GitHub Pages in place of the previous
 release's; publishing a prerelease leaves the site alone. Dispatch **Pages** with a tag to deploy

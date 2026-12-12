@@ -1,6 +1,7 @@
 //! The projection protocol served over WebSocket connections.
 #![cfg(feature = "websocket")]
 
+use std::collections::VecDeque;
 use std::num::NonZeroUsize;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -22,7 +23,12 @@ use protocol::{
 };
 
 type Endpoint = String;
-type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+/// A client's connection, and the frames of a message it has read that the
+/// test has yet to take.
+struct Socket {
+    stream: WebSocketStream<MaybeTlsStream<TcpStream>>,
+    pending: VecDeque<String>,
+}
 
 async fn listen(server: &Arc<ProjectionServer<Counters>>) -> Endpoint {
     serve_with(server, |parts| {
@@ -63,18 +69,27 @@ fn upgrade_as(url: &str, id: &str) -> tokio_tungstenite::tungstenite::handshake:
 }
 
 async fn connect_as(url: &str, id: &str) -> Socket {
-    tokio_tungstenite::connect_async(upgrade_as(url, id))
+    let stream = tokio_tungstenite::connect_async(upgrade_as(url, id))
         .await
         .expect("a connection")
-        .0
+        .0;
+    Socket {
+        stream,
+        pending: VecDeque::new(),
+    }
 }
 
 async fn send_text(socket: &mut Socket, text: String) {
-    socket.send(Message::Text(text.into())).await.expect("send");
+    socket
+        .stream
+        .send(Message::Text(text.into()))
+        .await
+        .expect("send");
 }
 
-async fn read_text(socket: &mut Socket) -> Option<String> {
+async fn read_message(socket: &mut Socket) -> Option<String> {
     match socket
+        .stream
         .next()
         .await
         .expect("a frame before EOF")
@@ -87,7 +102,7 @@ async fn read_text(socket: &mut Socket) -> Option<String> {
 }
 
 async fn disconnect(mut socket: Socket) {
-    socket.close(None).await.expect("close");
+    socket.stream.close(None).await.expect("close");
 }
 
 #[tokio::test]

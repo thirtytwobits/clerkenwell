@@ -101,6 +101,7 @@ const POLICY: CommitPolicy = CommitPolicy {
         None => panic!("attempts are non-zero"),
     },
     backoff: Duration::from_millis(2),
+    proposals: ProposalPolicy::WhenHumanPresent,
 };
 
 /// A validator that accepts every document.
@@ -1001,6 +1002,7 @@ fn a_commit_adding_operations_under_a_peer_bound_to_another_principal_is_refused
                 accepted_update: b"impostor".to_vec(),
                 frontier_before: None,
                 frontier_after: None,
+                restores: None,
             },
             &NOTE_PLAN,
             &Value::Null,

@@ -15,7 +15,8 @@ use clerkenwell_example_operations::operations::{
     configured, configured_as, server, TasksOperations, ACTOR_KIND, AUDIENCE, ISSUER, PRIVATE_TASK,
 };
 use clerkenwell_example_operations::Tasks;
-use clerkenwell_ops::{DocumentScope, Invalid, OperationsHost};
+use clerkenwell_ops::{DocumentScope, Invalid, OperationsHost, Unavailable};
+use clerkenwell_session::{Caller, ConnectionId};
 use clerkenwell_store::CollaborationCandidate;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
@@ -331,8 +332,8 @@ async fn a_creation_is_refused_to_a_grant_without_the_write_scope() {
 struct Recording(Mutex<Vec<(DocumentScope, Option<String>, String)>>);
 
 impl OperationsHost for Recording {
-    fn principal(&self, auth: &OAuthContext) -> Option<Principal> {
-        TasksOperations.principal(auth)
+    fn caller(&self, auth: &OAuthContext) -> Option<Caller> {
+        TasksOperations.caller(auth)
     }
 
     fn validate(
@@ -394,6 +395,92 @@ async fn the_application_judges_a_document_with_its_scope_and_the_document_its_s
             judged(Some("Pack for the trip"), "Take the trip"),
             judged(Some("Pack for the trip"), "Take the trip"),
         ]
+    );
+}
+
+/// An application whose grants' calls are carried by one connection, which
+/// keeps each store it is asked to ready with the caller's principal and
+/// connection, and which readies no store when `unavailable` is set.
+struct Readying {
+    connection: ConnectionId,
+    unavailable: bool,
+    readied: Mutex<Vec<(String, Option<ConnectionId>, String)>>,
+}
+
+impl Readying {
+    fn new(unavailable: bool) -> Self {
+        Self {
+            connection: ConnectionId::allocate(),
+            unavailable,
+            readied: Mutex::default(),
+        }
+    }
+}
+
+impl OperationsHost for Readying {
+    fn caller(&self, auth: &OAuthContext) -> Option<Caller> {
+        let principal = TasksOperations.caller(auth)?.principal().clone();
+        Some(Caller::new(principal, Some(self.connection)))
+    }
+
+    fn ready_store(&self, caller: &Caller, store: &str) -> Result<(), Unavailable> {
+        let principal = caller.principal().id.clone();
+        let readied = (principal, caller.connection(), store.to_owned());
+        self.readied.lock().unwrap().push(readied);
+        if self.unavailable {
+            let mut unavailable = Unavailable::new("The store is closed.");
+            unavailable.details = Some(json!({ "store": store }));
+            return Err(unavailable);
+        }
+        Ok(())
+    }
+
+    fn validate(&self, _: &DocumentScope, _: &CollaborationCandidate<'_>) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
+// A document operation has the application ready the store it reaches, for
+// the caller the grant maps to, before it reads the store.
+#[tokio::test]
+async fn a_document_operation_has_the_application_ready_its_store_for_the_caller() {
+    let application = Arc::new(Readying::new(false));
+    let set = compose(configured_as(server(), application.clone()));
+
+    let read = result(&set, "clerkenwell.document.get", task("task-1")).await;
+
+    assert_eq!(read["document"]["title"], "Write the report");
+    assert_eq!(
+        *application.readied.lock().unwrap(),
+        [(
+            "person".to_owned(),
+            Some(application.connection),
+            clerkenwell_example_operations::TASKS_STORE.to_owned(),
+        )]
+    );
+}
+
+// A store the application cannot ready refuses the operation as
+// store_unavailable, carrying the application's message and details, before
+// the operation runs.
+#[tokio::test]
+async fn a_store_the_application_cannot_ready_is_refused_as_unavailable() {
+    let set = compose(configured_as(server(), Arc::new(Readying::new(true))));
+
+    let refused = refusal(&set, person(), "clerkenwell.document.get", task("task-1")).await;
+
+    assert_eq!(
+        (refused.code.as_str(), refused.category, refused.evidence),
+        (
+            "store_unavailable",
+            Category::Unavailable,
+            Evidence::NotDispatched
+        )
+    );
+    assert_eq!(refused.message, "The store is closed.");
+    assert_eq!(
+        refused.details,
+        Some(json!({ "store": clerkenwell_example_operations::TASKS_STORE }))
     );
 }
 
@@ -748,20 +835,81 @@ async fn a_held_workspace_is_recovered_without_a_server() {
     assert_eq!(verified["id"], "task-1");
 }
 
-type Socket =
-    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+/// A WebSocket connection, and the frames of a message it has read that the
+/// test has yet to take.
+struct Socket {
+    stream: tokio_tungstenite::WebSocketStream<
+        tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+    >,
+    pending: std::collections::VecDeque<Value>,
+}
 
+impl std::ops::Deref for Socket {
+    type Target = tokio_tungstenite::WebSocketStream<
+        tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+    >;
+
+    fn deref(&self) -> &Self::Target {
+        &self.stream
+    }
+}
+
+impl std::ops::DerefMut for Socket {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.stream
+    }
+}
+
+async fn connect(url: String) -> Socket {
+    let (stream, _) = tokio_tungstenite::connect_async(url)
+        .await
+        .expect("a connection");
+    Socket {
+        stream,
+        pending: Default::default(),
+    }
+}
+
+/// The frames of `message`, in order: the frames of a batch, or the message
+/// itself.
+fn frames(message: &str) -> Vec<Value> {
+    match serde_json::from_str(message).expect("a JSON message") {
+        Value::Array(frames) => frames,
+        frame => vec![frame],
+    }
+}
+
+/// The next frame `socket` receives, taking the frames of a batch in turn.
 async fn next(socket: &mut Socket) -> Value {
-    loop {
-        let message = tokio::time::timeout(Duration::from_secs(5), socket.next())
+    while socket.pending.is_empty() {
+        let message = tokio::time::timeout(Duration::from_secs(5), socket.stream.next())
             .await
-            .expect("a frame in time")
+            .expect("a message in time")
             .expect("an open connection")
-            .expect("a frame");
+            .expect("a message");
         if let Message::Text(text) = message {
-            return serde_json::from_str(text.as_str()).expect("a JSON frame");
+            socket.pending.extend(frames(text.as_str()));
         }
     }
+    socket.pending.pop_front().expect("a frame")
+}
+
+/// The next `count` frames a session sends on `rx`, taking the frames of a
+/// batch in turn.
+async fn session_frames(
+    rx: &mut futures_channel::mpsc::Receiver<String>,
+    count: usize,
+) -> Vec<Value> {
+    let mut taken = Vec::new();
+    while taken.len() < count {
+        let message = tokio::time::timeout(Duration::from_secs(5), rx.next())
+            .await
+            .expect("a message in time")
+            .expect("an open session");
+        taken.extend(frames(&message));
+    }
+    assert_eq!(taken.len(), count, "{taken:?}");
+    taken
 }
 
 async fn subscribe(socket: &mut Socket, id: u64, projection: &str, params: Value) {
@@ -795,9 +943,7 @@ async fn a_subscriber_takes_the_change_of_an_edit_and_of_a_mutation_made_through
         .expect("a listener");
     let address = listener.local_addr().expect("an address");
     tokio::spawn(async move { axum::serve(listener, router).await });
-    let (mut socket, _) = tokio_tungstenite::connect_async(format!("ws://{address}/projections"))
-        .await
-        .expect("a connection");
+    let mut socket = connect(format!("ws://{address}/projections")).await;
     subscribe(&mut socket, 1, "tasks.list", json!({})).await;
     subscribe(
         &mut socket,
@@ -913,9 +1059,7 @@ async fn history_watch_and_blame_deliver_the_same_accepted_record() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     tokio::spawn(async move { axum::serve(listener, router).await });
-    let (mut socket, _) = tokio_tungstenite::connect_async(format!("ws://{address}/events"))
-        .await
-        .unwrap();
+    let mut socket = connect(format!("ws://{address}/events")).await;
     let request = |id, params: Value| {
         Message::Text(
             json!({"jsonrpc":"2.0","id":id,"method":"document.watch","params":params})
@@ -953,14 +1097,7 @@ async fn history_watch_and_blame_deliver_the_same_accepted_record() {
     tx.send(request(3, input.clone()).into_text().unwrap().to_string())
         .await
         .unwrap();
-    let mut ipc = Vec::new();
-    for _ in 0..3 {
-        let text = tokio::time::timeout(Duration::from_secs(5), rx.next())
-            .await
-            .unwrap()
-            .unwrap();
-        ipc.push(serde_json::from_str::<Value>(&text).unwrap());
-    }
+    let ipc = session_frames(&mut rx, 3).await;
     assert_eq!(ipc[0]["result"]["cursor"], after);
     assert_eq!(&ipc[1]["params"]["event"], terminal);
     assert_eq!(ipc[2]["params"]["kind"], "end");
@@ -1022,9 +1159,7 @@ async fn a_session_reviewer_observes_and_accepts_a_clapham_agents_proposal() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     tokio::spawn(async move { axum::serve(listener, router).await });
-    let (mut socket, _) = tokio_tungstenite::connect_async(format!("ws://{address}/events"))
-        .await
-        .unwrap();
+    let mut socket = connect(format!("ws://{address}/events")).await;
     let rpc = |id: u32, method: &str, params: Value| {
         Message::Text(
             json!({"jsonrpc":"2.0","id":id,"method":method,"params":params})
@@ -1102,19 +1237,255 @@ async fn a_session_reviewer_observes_and_accepts_a_clapham_agents_proposal() {
     call(&set,agent(),"clerkenwell.document.edit",json!({"entity":"Task","id":"task-1","operation_id":"direct-after","etag":read["etag"],"document":edited})).await.unwrap();
 }
 
+/// Sets the title of the task `id` as `auth`, and returns the change the
+/// store journalled for the edit.
+async fn retitle(set: &ComposedSet, auth: OAuthContext, id: &str, title: &str) -> Value {
+    let read = call(set, auth.clone(), "clerkenwell.document.get", task(id))
+        .await
+        .expect("the task")
+        .result
+        .expect("a result");
+    let mut edit = task(id);
+    edit["operation_id"] = json!(format!("retitle-{title}"));
+    edit["etag"] = read["etag"].clone();
+    edit["document"] = read["document"].clone();
+    edit["document"]["title"] = json!(title);
+    let edited = call(set, auth, "clerkenwell.document.edit", edit)
+        .await
+        .expect("the edit")
+        .result
+        .expect("a result");
+    assert!(edited["change"].is_object(), "an edit names its change");
+    edited["change"].clone()
+}
+
+/// The title the store holds for the task `id`.
+async fn title(set: &ComposedSet, id: &str) -> Value {
+    result(set, "clerkenwell.document.get", task(id)).await["document"]["title"].clone()
+}
+
+/// A reversal of `changes`, each of a task in the tasks' one store.
+fn revert(operation_id: &str, changes: &[&Value]) -> Value {
+    let changes: Vec<Value> = changes
+        .iter()
+        .map(|change| json!({ "change": change }))
+        .collect();
+    json!({ "operation_id": operation_id, "changes": changes })
+}
+
+// One reversal names an edit of each of two tasks. Both tasks read as they
+// did before the edits. The result reports each change as reversed, in the
+// order the request names them, with the change its reversal was journalled
+// as.
+#[tokio::test]
+async fn a_reversal_reverses_changes_of_several_documents_and_reports_each() {
+    let set = composed(server());
+    let originals = [title(&set, "task-1").await, title(&set, "task-2").await];
+    let first = retitle(&set, person(), "task-1", "Renamed").await;
+    let second = retitle(&set, person(), "task-2", "Reread").await;
+
+    let request = revert("undo", &[&first, &second]);
+    let reverted = result(&set, "clerkenwell.document.revert", request).await;
+
+    assert_eq!(
+        [title(&set, "task-1").await, title(&set, "task-2").await],
+        originals
+    );
+    let reversals = reverted["reversals"].as_array().expect("reversals");
+    assert_eq!(reversals.len(), 2);
+    for (reversal, change) in reversals.iter().zip([&first, &second]) {
+        assert_eq!(reversal["outcome"], "reversed");
+        assert_eq!(&reversal["change"], change);
+        assert_eq!(reversal["by"]["resource_id"], change["resource_id"]);
+        assert_ne!(&reversal["by"], change);
+    }
+}
+
+// A reversal names a task's creation and then an edit of the task. The edit
+// is reversed first, while the task is stored, then the creation, which
+// deletes the task.
+#[tokio::test]
+async fn the_changes_of_a_reversal_are_reversed_newest_first() {
+    let set = composed(server());
+    let create = creation("task-trip", "plan", "Plan the trip");
+    let created = result(&set, "clerkenwell.document.create", create).await;
+    let edit = retitle(&set, person(), "task-trip", "Pack for the trip").await;
+
+    let request = revert("undo", &[&created["change"], &edit]);
+    let reverted = result(&set, "clerkenwell.document.revert", request).await;
+
+    let reversals = reverted["reversals"].as_array().expect("reversals");
+    assert!(reversals
+        .iter()
+        .all(|reversal| reversal["outcome"] == "reversed"));
+    let read = refusal(
+        &set,
+        person(),
+        "clerkenwell.document.get",
+        task("task-trip"),
+    )
+    .await;
+    assert_eq!(read.code, "collaboration_document_not_found");
+}
+
+// A change the store does not reverse is reported as refused, with the code
+// of its refusal, and the other change of its store is withheld: neither
+// task is reversed. The refused change names a generation its task's journal
+// does not hold.
+#[tokio::test]
+async fn a_refused_reversal_withholds_the_other_changes_of_its_store() {
+    let set = composed(server());
+    let edit = retitle(&set, person(), "task-1", "Renamed").await;
+    let mut unheld = retitle(&set, person(), "task-2", "Reread").await;
+    unheld["generation"] = json!(99);
+
+    let request = revert("undo", &[&edit, &unheld]);
+    let reverted = result(&set, "clerkenwell.document.revert", request).await;
+
+    assert_eq!(reverted["reversals"][0]["outcome"], "refused");
+    assert_eq!(
+        reverted["reversals"][0]["code"],
+        "collaboration_reversal_withheld"
+    );
+    assert_eq!(reverted["reversals"][1]["outcome"], "refused");
+    assert_eq!(reverted["reversals"][1]["code"], "history_unavailable");
+    assert_eq!(reverted["reversals"][1]["change"], unheld);
+    assert_eq!(title(&set, "task-1").await, "Renamed");
+    assert_eq!(title(&set, "task-2").await, "Reread");
+}
+
+// A reversal that names a change of a document the grant may not reach is
+// refused as forbidden before it runs: the change of the document the grant
+// may reach is not reversed.
+#[tokio::test]
+async fn a_reversal_that_names_a_document_the_grant_may_not_reach_is_refused_whole() {
+    let set = composed(server());
+    let edit = retitle(&set, person(), "task-1", "Renamed").await;
+    let owner = grant("owner", EVERY_SCOPE);
+    let private = retitle(&set, owner, PRIVATE_TASK, "Replanned").await;
+
+    let request = revert("undo", &[&edit, &private]);
+    let refused = refusal(&set, person(), "clerkenwell.document.revert", request).await;
+
+    assert_eq!(refused.code, "forbidden");
+    assert_eq!(title(&set, "task-1").await, "Renamed");
+}
+
+// A reversal sent again under its operation id reports the changes the first
+// was journalled as.
+#[tokio::test]
+async fn a_retried_reversal_reports_the_changes_the_first_made() {
+    let set = composed(server());
+    let edit = retitle(&set, person(), "task-1", "Renamed").await;
+    let request = revert("undo", &[&edit]);
+
+    let first = result(&set, "clerkenwell.document.revert", request.clone()).await;
+    let retried = result(&set, "clerkenwell.document.revert", request).await;
+
+    assert_eq!(first["reversals"][0]["outcome"], "reversed");
+    assert_eq!(retried, first);
+}
+
+// A reversal with a blank operation id is refused whole, and reverses
+// nothing.
+#[tokio::test]
+async fn a_reversal_without_an_operation_id_is_refused() {
+    let set = composed(server());
+    let edit = retitle(&set, person(), "task-1", "Renamed").await;
+
+    let request = revert(" ", &[&edit]);
+    let refused = refusal(&set, person(), "clerkenwell.document.revert", request).await;
+
+    assert_eq!(refused.code, "invalid_collaboration_operation_id");
+    assert_eq!(title(&set, "task-1").await, "Renamed");
+}
+
+// The application judges the document a reversal would leave, with the scope
+// of the change's document and the document its store holds. A reversal the
+// application refuses is reported as refused, and its change stays.
+#[tokio::test]
+async fn the_application_judges_the_document_a_reversal_would_leave() {
+    let application = Arc::new(Recording::default());
+    let set = compose(configured_as(server(), application.clone()));
+    let original = title(&set, "task-1").await;
+    let edit = retitle(&set, person(), "task-1", "Renamed").await;
+
+    let request = revert("undo", &[&edit]);
+    result(&set, "clerkenwell.document.revert", request).await;
+
+    let scope = DocumentScope {
+        entity: "Task".to_owned(),
+        id: Some("task-1".to_owned()),
+        store: BTreeMap::new(),
+    };
+    let original = original.as_str().expect("a title").to_owned();
+    assert_eq!(
+        application.0.lock().unwrap().last(),
+        Some(&(scope, Some("Renamed".to_owned()), original))
+    );
+}
+
+// A session reverses a change of a document its principal may reach, and
+// reports a change of a document the host does not route for the principal
+// as refused.
+#[tokio::test]
+async fn a_session_reverses_changes_and_reports_an_unreachable_document_as_refused() {
+    let server = server();
+    let set = composed(server.clone());
+    let original = title(&set, "task-1").await;
+    let edit = retitle(&set, person(), "task-1", "Renamed").await;
+    let owner = grant("owner", EVERY_SCOPE);
+    let private = retitle(&set, owner, PRIVATE_TASK, "Replanned").await;
+    let (mut tx, incoming) = futures_channel::mpsc::channel(4);
+    let (out, mut rx) = futures_channel::mpsc::channel(4);
+    let driver = tokio::spawn(
+        server
+            .try_serve_frames(
+                incoming.map(Ok::<_, std::convert::Infallible>),
+                out,
+                Principal::new("person", ActorKind::Human),
+            )
+            .unwrap(),
+    );
+
+    let request = revert("undo", &[&edit, &private]);
+    let reverted = frame_request(&mut tx, &mut rx, "document.revert", request).await;
+
+    assert_eq!(reverted["reversals"][0]["outcome"], "reversed");
+    assert_eq!(reverted["reversals"][0]["change"], edit);
+    assert_eq!(reverted["reversals"][1]["outcome"], "refused");
+    assert_eq!(reverted["reversals"][1]["code"], "not_found");
+    assert_eq!(title(&set, "task-1").await, original);
+    drop(tx);
+    driver.await.unwrap();
+}
+
+/// Sends a request on a session and returns its result and the `then`
+/// frames the session sends after its response.
+async fn frame_exchange(
+    tx: &mut futures_channel::mpsc::Sender<String>,
+    rx: &mut futures_channel::mpsc::Receiver<String>,
+    method: &str,
+    params: Value,
+    then: usize,
+) -> (Value, Vec<Value>) {
+    tx.send(json!({"jsonrpc":"2.0","id":1,"method":method,"params":params}).to_string())
+        .await
+        .unwrap();
+    let mut frames = session_frames(rx, 1 + then).await;
+    let reply = frames.remove(0);
+    assert_eq!(reply["id"], 1, "{reply}");
+    assert!(reply["error"].is_null(), "{reply}");
+    (reply["result"].clone(), frames)
+}
+
 async fn frame_request(
     tx: &mut futures_channel::mpsc::Sender<String>,
     rx: &mut futures_channel::mpsc::Receiver<String>,
     method: &str,
     params: Value,
 ) -> Value {
-    tx.send(json!({"jsonrpc":"2.0","id":1,"method":method,"params":params}).to_string())
-        .await
-        .unwrap();
-    let reply: Value = serde_json::from_str(&rx.next().await.unwrap()).unwrap();
-    assert_eq!(reply["id"], 1, "{reply}");
-    assert!(reply["error"].is_null(), "{reply}");
-    reply["result"].clone()
+    frame_exchange(tx, rx, method, params, 0).await.0
 }
 
 #[tokio::test]
@@ -1211,8 +1582,15 @@ async fn authoring_presence_ends_on_unsubscribe_and_disconnect() {
     }
     let subscribe = json!({"projection":"tasks.authoringState","params":{"task_id":"task-1"}});
     for unsubscribe in [true, false] {
-        let sub = frame_request(&mut tx, &mut rx, "projection.subscribe", subscribe.clone()).await;
-        let snapshot: Value = serde_json::from_str(&rx.next().await.unwrap()).unwrap();
+        let (sub, then) = frame_exchange(
+            &mut tx,
+            &mut rx,
+            "projection.subscribe",
+            subscribe.clone(),
+            1,
+        )
+        .await;
+        let snapshot = &then[0];
         assert_eq!(snapshot["params"]["kind"], "snapshot");
         assert_eq!(
             agent_edit(&set, "Present").await.unwrap_err().code,

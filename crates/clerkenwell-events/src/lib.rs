@@ -184,7 +184,8 @@ impl ChangeEvent {
     }
 }
 
-/// A member name, positional index or stable keyed-sequence identity.
+/// A member name, positional index or the stable identity of an item of a
+/// keyed sequence or a tree.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ChangeSegment {
@@ -221,20 +222,27 @@ pub enum ChangeOperation {
         delete: usize,
         insert: Vec<serde_json::Value>,
     },
+    /// Adds the item the path names. `index` is the item's place in its keyed
+    /// sequence or, in a tree, among the items of the parent `value` names.
     InsertItem {
         index: usize,
         value: serde_json::Value,
     },
+    /// Moves the item the path names. `index` is the item's place in its
+    /// keyed sequence or, in a tree, among the items of its parent, which an
+    /// earlier edit of the item's parent member names when the move is
+    /// beneath another parent.
     MoveItem {
         index: usize,
     },
 }
 
-type Listener = Arc<dyn Fn(&ChangeEvent) + Send + Sync>;
+type Listener = Arc<dyn Fn(&[ChangeEvent]) + Send + Sync>;
 
-/// The in-process feed a store announces its changes on. Every listener hears
-/// every announcement. Commits that race may be announced out of generation
-/// order, so a listener orders one document's events by generation.
+/// The in-process feed a store announces its changes on: each change as the
+/// events of the documents it changed, together. Every listener hears every
+/// announcement. Commits that race may be announced out of generation order,
+/// so a listener orders one document's events by generation.
 #[derive(Default)]
 pub struct ChangeFeed {
     listeners: RwLock<Vec<Listener>>,
@@ -244,7 +252,7 @@ impl ChangeFeed {
     /// Adds `listener`, which hears every change announced from now on. A
     /// listener runs on the committing thread, so it hands work off rather
     /// than doing it.
-    pub fn listen(&self, listener: impl Fn(&ChangeEvent) + Send + Sync + 'static) {
+    pub fn listen(&self, listener: impl Fn(&[ChangeEvent]) + Send + Sync + 'static) {
         self.listeners
             .write()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -260,15 +268,15 @@ impl ChangeFeed {
             .is_empty()
     }
 
-    /// Tells every listener about `event`.
-    pub fn announce(&self, event: &ChangeEvent) {
+    /// Tells every listener about `change`, the events of one change.
+    pub fn announce(&self, change: &[ChangeEvent]) {
         let listeners = self
             .listeners
             .read()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .clone();
         for listener in listeners {
-            listener(event);
+            listener(change);
         }
     }
 }

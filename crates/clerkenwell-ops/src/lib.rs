@@ -1,13 +1,15 @@
 //! Clerkenwell's operations, contributed to Clapham.
 //!
 //! The `clerkenwell` namespace creates, reads and edits an application's
-//! collaborative documents and recovers its stores' documents. The
+//! collaborative documents, reverses their changes, and recovers its stores'
+//! documents. The
 //! namespace of the application's definition holds one operation per
 //! projection, mutation and command it declares, run by its server.
 //!
 //! Every operation runs under the caller's verified OAuth grant, as the
-//! principal [`OperationsHost::principal`] maps it to; no operation takes a
-//! principal as a parameter. Each document operation names a resource policy
+//! caller [`OperationsHost::caller`] maps it to; no operation takes a
+//! principal as a parameter. An operation that reaches a store first has
+//! [`OperationsHost::ready_store`] ready it for the caller. Each document operation names a resource policy
 //! of its own name, which [`document_policies`] makes from the application's
 //! per-document check and the application registers on its
 //! `clapham::Configuration`. A composition that registers none is refused.
@@ -24,15 +26,15 @@ mod policies;
 mod proposals;
 mod recovery;
 mod refusals;
+mod reversals;
 
 use std::sync::Arc;
 
 use clapham::{Call, Contribution, Refusal};
 use clerkenwell_axum::ProjectionServer;
-use clerkenwell_events::Principal;
-use clerkenwell_session::AuthoringStates;
+use clerkenwell_session::{AuthoringStates, Caller};
 
-pub use host::{GeneratedHost, Invalid, OperationsHost};
+pub use host::{GeneratedHost, Invalid, OperationsHost, Unavailable};
 pub use policies::{document_policies, DocumentScope, Forbidden};
 
 /// The namespace of Clerkenwell's document and recovery operations.
@@ -40,7 +42,8 @@ pub const NAMESPACE: &str = "clerkenwell";
 
 /// The scope a grant needs to list and read documents.
 pub const DOCUMENTS_READ: &str = "clerkenwell:documents.read";
-/// The scope a grant needs to create and edit documents.
+/// The scope a grant needs to create and edit documents, and to reverse
+/// their changes.
 pub const DOCUMENTS_WRITE: &str = "clerkenwell:documents.write";
 /// The scope a grant needs to list stores, verify, export and audit
 /// documents.
@@ -117,8 +120,8 @@ pub fn contribute_held(authoring: AuthoringStates, host: Arc<dyn OperationsHost>
     )
 }
 
-/// The principal `call`'s grant acts as.
-fn principal(host: &dyn OperationsHost, call: &Call) -> Result<Principal, Refusal> {
-    host.principal(&call.auth)
+/// The caller `call`'s grant acts as.
+fn caller_of(host: &dyn OperationsHost, call: &Call) -> Result<Caller, Refusal> {
+    host.caller(&call.auth)
         .ok_or_else(refusals::unauthenticated)
 }

@@ -637,6 +637,128 @@
         "name": "Note",
         "rootContainer": "note",
         "schemaVersion": 1
+      },
+      {
+        "authoringState": {
+          "importMutation": "outline.importUpdate",
+          "projection": "outlines.authoringState"
+        },
+        "fields": [
+          {
+            "conflict": "immutable",
+            "path": "etag",
+            "required": true,
+            "storage": {
+              "kind": "derivedRevision"
+            },
+            "value": {
+              "codec": "string"
+            }
+          },
+          {
+            "conflict": "merge",
+            "path": "items",
+            "required": true,
+            "storage": {
+              "identityPath": "item_id",
+              "identityVariable": "item_id",
+              "itemContainerTemplate": "item.{item_id}",
+              "kind": "tree",
+              "orderContainer": "item_tree"
+            },
+            "value": {
+              "codec": "keyedSequence"
+            }
+          },
+          {
+            "conflict": "lastWriterWins",
+            "path": "items.*.done",
+            "required": true,
+            "storage": {
+              "containerTemplate": "item.{item_id}",
+              "key": "done",
+              "kind": "scalar"
+            },
+            "value": {
+              "codec": "boolean"
+            }
+          },
+          {
+            "conflict": "immutable",
+            "path": "items.*.item_id",
+            "required": true,
+            "storage": {
+              "identityPath": "item_id",
+              "kind": "derivedIdentity"
+            },
+            "value": {
+              "codec": "identity"
+            }
+          },
+          {
+            "conflict": "lastWriterWins",
+            "path": "items.*.note",
+            "required": false,
+            "storage": {
+              "containerTemplate": "item.{item_id}",
+              "key": "note",
+              "kind": "scalar"
+            },
+            "value": {
+              "codec": "optionalString"
+            }
+          },
+          {
+            "conflict": "lastWriterWins",
+            "path": "items.*.parent_id",
+            "required": false,
+            "storage": {
+              "kind": "treeParent"
+            },
+            "value": {
+              "codec": "identity"
+            }
+          },
+          {
+            "conflict": "merge",
+            "path": "items.*.text",
+            "required": true,
+            "storage": {
+              "containerTemplate": "item.{item_id}.text",
+              "kind": "text"
+            },
+            "value": {
+              "codec": "string"
+            }
+          },
+          {
+            "conflict": "immutable",
+            "path": "outline_id",
+            "required": true,
+            "storage": {
+              "kind": "derivedIdentity"
+            },
+            "value": {
+              "codec": "identity"
+            }
+          },
+          {
+            "conflict": "explicit",
+            "path": "title",
+            "required": true,
+            "storage": {
+              "container": "outline",
+              "key": "title",
+              "kind": "scalar"
+            },
+            "value": {
+              "codec": "string"
+            }
+          }
+        ],
+        "name": "Outline",
+        "rootContainer": "outline",
+        "schemaVersion": 1
       }
     ],
     "version": 1
@@ -1108,6 +1230,37 @@
       "required": [
         "board_id",
         "etag"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "description": "A change a store journalled: a position in one incarnation of a document.",
+      "name": "ChangeCursor",
+      "properties": {
+        "entity": {
+          "type": "string"
+        },
+        "generation": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "incarnation": {
+          "type": "string"
+        },
+        "resource_id": {
+          "type": "string"
+        },
+        "store": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "store",
+        "entity",
+        "resource_id",
+        "incarnation",
+        "generation"
       ],
       "type": "object"
     },
@@ -1700,6 +1853,76 @@
         "note_id",
         "title",
         "pinned"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "description": "Names the Outline document an authoring state follows.",
+      "name": "OutlineAuthoringParams",
+      "properties": {
+        "outline_id": {
+          "description": "The id of the Outline.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "outline_id"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "name": "OutlineDocument",
+      "properties": {
+        "etag": {
+          "type": "string"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/OutlineItem"
+          },
+          "type": "array"
+        },
+        "outline_id": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "outline_id",
+        "etag",
+        "title",
+        "items"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "name": "OutlineItem",
+      "properties": {
+        "done": {
+          "type": "boolean"
+        },
+        "item_id": {
+          "type": "string"
+        },
+        "note": {
+          "type": "string"
+        },
+        "parent_id": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "item_id",
+        "text",
+        "done"
       ],
       "type": "object"
     },
@@ -2540,6 +2763,20 @@
     },
     {
       "authoring": {
+        "kind": "collaborative",
+        "planningMutations": []
+      },
+      "id": "outline_id",
+      "name": "Outline",
+      "revision": {
+        "kind": "replica"
+      },
+      "schema": {
+        "$ref": "#/$defs/OutlineDocument"
+      }
+    },
+    {
+      "authoring": {
         "kind": "commandOwned",
         "planningMutations": []
       },
@@ -2703,6 +2940,19 @@
       },
       "touches": [
         "Note"
+      ]
+    },
+    {
+      "description": "Imports operations a replica of an outline wrote, under the peers allocated to its writer.",
+      "name": "outline.importUpdate",
+      "params": {
+        "$ref": "#/$defs/ReplicaUpdateParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ReplicaUpdateResult"
+      },
+      "touches": [
+        "Outline"
       ]
     },
     {
@@ -2913,6 +3163,28 @@
       },
       "snapshot": {
         "$ref": "#/$defs/NotesListSnapshot"
+      }
+    },
+    {
+      "dependsOn": [
+        "Outline"
+      ],
+      "description": "The accepted state of one Outline document, for keeping a replica of it.",
+      "materialization": {
+        "removeMode": "nullSnapshot",
+        "snapshotField": "state",
+        "snapshotMode": "field",
+        "strategy": "replaceOrRemove"
+      },
+      "name": "outlines.authoringState",
+      "params": {
+        "$ref": "#/$defs/OutlineAuthoringParams"
+      },
+      "patch": {
+        "$ref": "#/$defs/AuthoringStatePatch"
+      },
+      "snapshot": {
+        "$ref": "#/$defs/AuthoringState"
       }
     },
     {

@@ -15,7 +15,9 @@ export type CollaborationStorageKind =
   | "structuredDocument"
   | "derivedIdentity"
   | "derivedRevision"
-  | "keyedSequence";
+  | "keyedSequence"
+  | "tree"
+  | "treeParent";
 
 export type CollaborationValueCodec =
   | "integer"
@@ -29,6 +31,14 @@ export type CollaborationValueCodec =
   | "structuredJson"
   | "identity"
   | "keyedSequence";
+
+/**
+ * Whether a field of `kind` holds items under their identities: a keyed
+ * sequence or a tree.
+ */
+export function holdsKeyedItems(kind: CollaborationStorageKind): boolean {
+  return kind === "keyedSequence" || kind === "tree";
+}
 
 export type CollaborationConflictPolicy =
   | "immutable"
@@ -63,7 +73,7 @@ export interface CollaborationFieldStorage {
 }
 
 export interface CollaborationFieldPlan {
-  /** Dotted wire path; `*` stands for one item of the enclosing keyed sequence. */
+  /** Dotted wire path; `*` stands for one item of the enclosing keyed sequence or tree. */
   readonly path: string;
   readonly storage: CollaborationFieldStorage;
   readonly value: {

@@ -4,8 +4,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use clapham::{Call, Category, Contribution, Effect, Locality, Refusal, TypedOperation};
+use clerkenwell_events::ChangeCursor;
 use clerkenwell_schema::GeneratedCollaborationEntitySpec;
-use clerkenwell_session::AuthoringStates;
+use clerkenwell_session::{AuthoringStates, Caller};
 use clerkenwell_store::{
     CollaborationDocumentCreation, CollaborationDocumentEdit, CollaborationDocumentId,
     CollaborationDocumentRead, CollaborationDocumentSummary, CollaborationImportResult,
@@ -18,7 +19,7 @@ use serde_json::{json, Map, Value};
 use crate::host::{Invalid, OperationsHost};
 use crate::policies::DocumentScope;
 use crate::refusals::{self, CALLER_REFUSALS, STORE_REFUSALS, VALIDATION_FAILED};
-use crate::{principal, DOCUMENTS_READ, DOCUMENTS_WRITE};
+use crate::{caller_of, DOCUMENTS_READ, DOCUMENTS_WRITE};
 
 /// The documents of one entity.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -246,6 +247,10 @@ pub(crate) struct Created {
     pub accepted_frontier_base64: String,
     /// Whether the call was a retry of a creation already accepted.
     pub duplicate: bool,
+    /// The change the store journalled for the creation, as a reversal
+    /// names it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub change: Option<ChangeCursor>,
 }
 
 impl From<CollaborationImportResult> for Created {
@@ -257,6 +262,7 @@ impl From<CollaborationImportResult> for Created {
             version: imported.version.into(),
             accepted_frontier_base64: imported.accepted_frontier_base64,
             duplicate: imported.duplicate,
+            change: imported.change,
         }
     }
 }
@@ -273,6 +279,10 @@ pub(crate) struct Edited {
     pub accepted_frontier_base64: String,
     /// Whether the call was a retry of an edit already accepted.
     pub duplicate: bool,
+    /// The change the store journalled for the edit, as a reversal names
+    /// it. An edit that changed nothing has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub change: Option<ChangeCursor>,
 }
 
 impl From<CollaborationImportResult> for Edited {
@@ -284,6 +294,7 @@ impl From<CollaborationImportResult> for Edited {
             version: imported.version.into(),
             accepted_frontier_base64: imported.accepted_frontier_base64,
             duplicate: imported.duplicate,
+            change: imported.change,
         }
     }
 }
@@ -347,6 +358,7 @@ pub(crate) fn contribute(
 ) -> Contribution {
     let contribution = crate::proposals::contribute(contribution, &authoring, &host);
     let contribution = crate::history::contribute(contribution, &authoring, &host);
+    let contribution = crate::reversals::contribute(contribution, &authoring, &host);
     let authoring = Arc::new(authoring);
     let (list_authoring, list_host) = (authoring.clone(), host.clone());
     let (get_authoring, get_host) = (authoring.clone(), host.clone());
@@ -364,8 +376,8 @@ pub(crate) fn contribute(
             move |call: Call, input: ListInput| {
                 let (authoring, host) = (list_authoring.clone(), list_host.clone());
                 async move {
-                    principal(&*host, &call)?;
-                    let (plan, service) = store(&authoring, &input.entity, &input.store)?;
+                    let caller = caller_of(&*host, &call)?;
+                    let (plan, service) = store(&authoring, &*host, &caller, &input.entity, &input.store)?;
                     let summaries = service.summaries(plan.name).map_err(refusals::store)?;
                     Ok(Documents {
                         documents: summaries.into_iter().map(DocumentSummary::from).collect(),
@@ -383,8 +395,8 @@ pub(crate) fn contribute(
             move |call: Call, input: GetInput| {
                 let (authoring, host) = (get_authoring.clone(), get_host.clone());
                 async move {
-                    principal(&*host, &call)?;
-                    let (plan, service, document) = located(&authoring, &input.entity, &input.id, &input.store)?;
+                    let caller = caller_of(&*host, &call)?;
+                    let (plan, service, document) = located(&authoring, &*host, &caller, &input.entity, &input.id, &input.store)?;
                     let read = service
                         .read_document(plan, &document)
                         .map_err(refusals::store)?
@@ -404,8 +416,9 @@ pub(crate) fn contribute(
             move |call: Call, input: CreateInput| {
                 let (authoring, host) = (create_authoring.clone(), create_host.clone());
                 async move {
-                    let actor = principal(&*host, &call)?;
-                    let (plan, service) = store(&authoring, &input.entity, &input.store)?;
+                    let caller = caller_of(&*host, &call)?;
+                let actor = caller.principal().clone();
+                    let (plan, service) = store(&authoring, &*host, &caller, &input.entity, &input.store)?;
                     creatable(plan, &input.id)?;
                     let scope = input.scope();
                     let created = service.create(
@@ -434,8 +447,9 @@ pub(crate) fn contribute(
             move |call: Call, input: EditInput| {
                 let (authoring, host) = (edit_authoring.clone(), edit_host.clone());
                 async move {
-                    let actor = principal(&*host, &call)?;
-                    let (plan, service, document) = located(&authoring, &input.entity, &input.id, &input.store)?;
+                    let caller = caller_of(&*host, &call)?;
+                let actor = caller.principal().clone();
+                    let (plan, service, document) = located(&authoring, &*host, &caller, &input.entity, &input.id, &input.store)?;
                     let scope = input.scope();
                     let edited = service.edit(
                         plan,
@@ -468,8 +482,9 @@ pub(crate) fn contribute(
             move |call: Call, input: EditTextInput| {
                 let (authoring, host) = (text_authoring.clone(), text_host.clone());
                 async move {
-                    let actor = principal(&*host, &call)?;
-                    let (plan, service, document) = located(&authoring, &input.entity, &input.id, &input.store)?;
+                    let caller = caller_of(&*host, &call)?;
+                let actor = caller.principal().clone();
+                    let (plan, service, document) = located(&authoring, &*host, &caller, &input.entity, &input.id, &input.store)?;
                     let scope = input.scope();
                     let edited = service.edit_text(
                         plan,
@@ -493,9 +508,12 @@ pub(crate) fn contribute(
 }
 
 /// The plan of `entity` and the store that keeps its documents, chosen by
-/// `store`, the store parameters the entity declares.
+/// `store`, the store parameters the entity declares, which `host` readies
+/// for `caller`.
 fn store(
     authoring: &AuthoringStates,
+    host: &dyn OperationsHost,
+    caller: &Caller,
     entity: &str,
     store: &BTreeMap<String, String>,
 ) -> Result<
@@ -522,15 +540,18 @@ fn store(
         .iter()
         .map(|(name, value)| (name.clone(), Value::String(value.clone())))
         .collect();
-    let service = authoring
+    let absent = || {
+        refusals::not_found(
+            format!("No store keeps {entity} documents with these store parameters."),
+            json!({ "entity": entity }),
+        )
+    };
+    let name = authoring
         .route(entity, &Value::Object(params))
-        .and_then(|name| authoring.stores().store(&name))
-        .ok_or_else(|| {
-            refusals::not_found(
-                format!("No store keeps {entity} documents with these store parameters."),
-                json!({ "entity": entity }),
-            )
-        })?;
+        .ok_or_else(absent)?;
+    host.ready_store(caller, &name)
+        .map_err(refusals::unavailable)?;
+    let service = authoring.stores().store(&name).ok_or_else(absent)?;
     Ok((plan, service))
 }
 
@@ -538,6 +559,8 @@ fn store(
 /// document.
 pub(crate) fn located(
     authoring: &AuthoringStates,
+    host: &dyn OperationsHost,
+    caller: &Caller,
     entity: &str,
     id: &str,
     store_params: &BTreeMap<String, String>,
@@ -549,7 +572,7 @@ pub(crate) fn located(
     ),
     Refusal,
 > {
-    let (plan, service) = store(authoring, entity, store_params)?;
+    let (plan, service) = store(authoring, host, caller, entity, store_params)?;
     let document = CollaborationDocumentId::new(plan.name, id);
     if plan.authoring_document.is_some_and(|only| only != id) {
         return Err(absent(&document));

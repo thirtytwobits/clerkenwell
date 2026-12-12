@@ -1,7 +1,8 @@
 //! The property test: random sequences of operations, run against an adapter
 //! and against the reference model, comparing how every write ends and what
 //! every read returns. The sequences include swaps and removals over stale,
-//! removed and unknown versions, swaps that log no change, one or several,
+//! removed and unknown versions, writes of several envelopes that keep and
+//! remove them, swaps that log no change, one or several,
 //! history blocks offered under the digest of other bytes, and evidence
 //! preserved again under a label already used.
 //!
@@ -10,7 +11,9 @@
 
 use super::model::Model;
 use super::{digest, position, recovery, refusal, Fixture, Harness, NOTE, NO_VERSION, TASK};
-use crate::{CollaborationAuditQuery, CollaborationDocumentId, JournalPosition, StoreResult};
+use crate::{
+    CollaborationAuditQuery, CollaborationDocumentId, EnvelopeWrite, JournalPosition, StoreResult,
+};
 use rand::rngs::SmallRng;
 use rand::{Rng, SeedableRng};
 use std::collections::HashMap;
@@ -61,6 +64,16 @@ pub fn the_port_agrees_with_the_reference_model(harness: &dyn Harness) {
 fn name(document: &CollaborationDocumentId) -> String {
     format!("{}/{}", document.entity, document.resource_id)
 }
+
+/// One document's part of a write of several: the document, the version the
+/// part expects, the bytes it keeps (`None`: it removes the envelope) and the
+/// changes it logs.
+type Part = (
+    CollaborationDocumentId,
+    Option<String>,
+    Option<Vec<u8>>,
+    Vec<JournalPosition>,
+);
 
 struct Run<'a> {
     fixture: Fixture<'a>,
@@ -128,7 +141,8 @@ impl<'a> Run<'a> {
 
     fn step(&mut self) {
         let document = self.document();
-        match self.rng.random_range(0..44) {
+        match self.rng.random_range(0..48) {
+            44..=47 => self.write_several(),
             40..=43 => self.read_log(),
             0..=11 => self.swap(&document),
             12..=13 => self.remove(&document),
@@ -220,18 +234,7 @@ impl<'a> Run<'a> {
             &changes,
         ));
         match (stands, given) {
-            (true, Some(version)) => {
-                let named = self
-                    .named
-                    .entry((document.clone(), version.clone()))
-                    .or_insert_with(|| bytes.clone());
-                if *named != bytes {
-                    self.fail(format!("version {version:?} names two envelopes"));
-                }
-                self.versions.push(version.clone());
-                self.model.keep(document, version, bytes);
-                self.model.log(document, &changes);
-            }
+            (true, Some(version)) => self.kept(document, version, bytes, &changes),
             (false, None) => {}
             (true, None) => self.fail("the swap over the stored version was refused"),
             (false, Some(version)) => self.fail(format!(
@@ -239,6 +242,111 @@ impl<'a> Run<'a> {
             )),
         }
         self.compare_envelope(document);
+        self.compare_log(0, usize::MAX);
+    }
+
+    /// Takes `bytes` as kept for `document` under `version`, logging
+    /// `changes`, once no other bytes of the document were given `version`.
+    fn kept(
+        &mut self,
+        document: &CollaborationDocumentId,
+        version: String,
+        bytes: Vec<u8>,
+        changes: &[JournalPosition],
+    ) {
+        let named = self
+            .named
+            .entry((document.clone(), version.clone()))
+            .or_insert_with(|| bytes.clone());
+        if *named != bytes {
+            self.fail(format!("version {version:?} names two envelopes"));
+        }
+        self.versions.push(version.clone());
+        self.model.keep(document, version, bytes);
+        self.model.log(document, changes);
+    }
+
+    /// Writes two or three documents at once, each kept or removed over the
+    /// version a write expects.
+    fn write_several(&mut self) {
+        let count = self.rng.random_range(2..=3);
+        let mut documents: Vec<CollaborationDocumentId> = Vec::new();
+        while documents.len() < count {
+            let document = self.document();
+            if !documents.contains(&document) {
+                documents.push(document);
+            }
+        }
+        let parts: Vec<Part> = documents
+            .into_iter()
+            .map(|document| {
+                let expected = self.expected(&document);
+                if self.rng.random_bool(0.25) {
+                    let expected = expected.unwrap_or_else(|| NO_VERSION.to_owned());
+                    (document, Some(expected), None, Vec::new())
+                } else {
+                    let bytes = self.bytes();
+                    (document, expected, Some(bytes), self.changes())
+                }
+            })
+            .collect();
+        self.note(format!(
+            "write {}",
+            parts
+                .iter()
+                .map(|(document, expected, bytes, changes)| match bytes {
+                    Some(bytes) => format!(
+                        "{} over {expected:?} to {bytes:?}, logging {changes:?}",
+                        name(document)
+                    ),
+                    None => format!("removal of {} at {expected:?}", name(document)),
+                })
+                .collect::<Vec<_>>()
+                .join("; ")
+        ));
+        let writes: Vec<EnvelopeWrite<'_>> = parts
+            .iter()
+            .map(|(document, expected, bytes, changes)| match bytes {
+                Some(bytes) => EnvelopeWrite::Keep {
+                    document,
+                    expected: expected.as_deref(),
+                    bytes,
+                    changes,
+                },
+                None => EnvelopeWrite::Remove {
+                    document,
+                    expected: expected.as_deref().unwrap_or(NO_VERSION),
+                },
+            })
+            .collect();
+        let stands = parts
+            .iter()
+            .all(|(document, expected, _, _)| self.model.stands(document, expected.as_deref()));
+        let given = self.ok(self.fixture.port.compare_and_write(&writes));
+        drop(writes);
+        match (stands, given) {
+            (true, Some(versions)) if versions.len() == parts.len() => {
+                for ((document, _, bytes, changes), version) in parts.iter().zip(versions) {
+                    match (bytes, version) {
+                        (Some(bytes), Some(version)) => {
+                            self.kept(document, version, bytes.clone(), changes);
+                        }
+                        (None, None) => self.model.remove(document),
+                        (Some(_), None) => self.fail("a kept envelope was given no version"),
+                        (None, Some(_)) => self.fail("a removed envelope was given a version"),
+                    }
+                }
+            }
+            (true, Some(_)) => {
+                self.fail("the write answered a version for each of fewer or more writes")
+            }
+            (false, None) => {}
+            (true, None) => self.fail("the write over the stored versions was refused"),
+            (false, Some(_)) => self.fail("a write over a version that is not stored was kept"),
+        }
+        for (document, _, _, _) in &parts {
+            self.compare_envelope(document);
+        }
         self.compare_log(0, usize::MAX);
     }
 

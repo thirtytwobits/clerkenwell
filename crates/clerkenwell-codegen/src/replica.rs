@@ -100,7 +100,7 @@ fn fieldless_objects(
             format!("{prefix}.{member}")
         };
         if let Some(field) = fields.iter().find(|field| field.path == path) {
-            if field.storage_kind() == "keyedSequence" {
+            if field.holds_keyed_items() {
                 let sequence = dereference(definition, member_schema)?;
                 if let Some(items) = has_type(sequence, "array")
                     .then(|| object_at(sequence, "items"))
