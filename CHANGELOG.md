@@ -53,7 +53,8 @@
 
 - Each session of a `ProjectionServer` is carried by a connection of its own, which its requests
   reach the host on. `ProjectionHost::disconnected` tells the host a session has ended, once every
-  command the session started has run. `ConnectionId::allocate` gives an application's own
+  command the session started has run. `ProjectionServer::shut_down` resolves once the host has
+  been told each session ended. `ConnectionId::allocate` gives an application's own
   connection an id no session has. A `ConnectionId` serialises as a number.
 - `OperationsHost::ready_store` readies a store for the caller of an operation before the
   operation looks the store up. A store the application cannot ready refuses the operation as
