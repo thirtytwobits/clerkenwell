@@ -29,6 +29,14 @@ fn clerkenwell_session::AuthoringStates::new(stores: CollaborationStores, plans:
 fn clerkenwell_session::AuthoringStates::plan(&self, projection: &str) -> Option<&'static GeneratedCollaborationEntitySpec>
 fn clerkenwell_session::AuthoringStates::route(&self, entity: &str, store_params: &Value) -> Option<String>
 fn clerkenwell_session::AuthoringStates::stores(&self) -> &CollaborationStores
+struct clerkenwell_session::Caller { .. }
+derive clerkenwell_session::Caller: Clone, Debug, Eq, PartialEq
+fn clerkenwell_session::Caller::connection(&self) -> Option<ConnectionId>
+fn clerkenwell_session::Caller::new(principal: Principal, connection: Option<ConnectionId>) -> Self
+fn clerkenwell_session::Caller::principal(&self) -> &Principal
+struct clerkenwell_session::ConnectionId { .. }
+derive clerkenwell_session::ConnectionId: Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize
+fn clerkenwell_session::ConnectionId::allocate() -> Self
 enum clerkenwell_session::FollowingDelivery
 derive clerkenwell_session::FollowingDelivery: Clone, Copy, Debug, Eq, PartialEq
 variant clerkenwell_session::FollowingDelivery::AlreadyHeld
@@ -67,19 +75,20 @@ type clerkenwell_session::ProjectionHost::Snapshot: Serialize + DeserializeOwned
 fn clerkenwell_session::ProjectionHost::announcement_patch(&self, announcement: &Self::Announcement, subscription: &ProjectionSubscription<Held<Self::Delivery>>) -> impl Future<Output = Option<Self::Patch>> + Send
 fn clerkenwell_session::ProjectionHost::announcements(&self) -> Option<&AnnouncementFeed<Self::Announcement>> { .. }
 fn clerkenwell_session::ProjectionHost::authoring_states(&self) -> Option<&AuthoringStates> { .. }
-fn clerkenwell_session::ProjectionHost::command(&self, principal: &Principal, command: &str, params: Value) -> impl Future<Output = Result<Modified<Self::CommandResult>, Self::Failure>> + Send
+fn clerkenwell_session::ProjectionHost::command(&self, caller: &Caller, command: &str, params: Value) -> impl Future<Output = Result<Modified<Self::CommandResult>, Self::Failure>> + Send
 fn clerkenwell_session::ProjectionHost::command_patch(&self, command: &str, result: &Self::CommandResult, subscription: &ProjectionSubscription<Held<Self::Delivery>>) -> impl Future<Output = Option<Self::Patch>> + Send
 fn clerkenwell_session::ProjectionHost::delivered(&self, snapshot: &Self::Snapshot) -> Option<Self::Delivery>
 fn clerkenwell_session::ProjectionHost::delivered_by_patch(&self, patch: &Self::Patch) -> Option<Self::Delivery>
 fn clerkenwell_session::ProjectionHost::describe_stored(&self, event: &ChangeEvent) -> Option<(&'static [&'static str], Self::Announcement)> { .. }
-fn clerkenwell_session::ProjectionHost::history_store(&self, _principal: &Principal, _request: &crate::history::WatchRequest) -> Option<clerkenwell_store::CollaborationService> { .. }
+fn clerkenwell_session::ProjectionHost::disconnected(&self, connection: ConnectionId) { .. }
+fn clerkenwell_session::ProjectionHost::history_store(&self, _caller: &Caller, _request: &crate::history::WatchRequest) -> Option<clerkenwell_store::CollaborationService> { .. }
 fn clerkenwell_session::ProjectionHost::modifications(&self) -> &ModificationCounter
-fn clerkenwell_session::ProjectionHost::mutate(&self, principal: &Principal, mutation: &str, params: Value) -> impl Future<Output = Result<Modified<Self::MutationResult>, Self::Failure>> + Send
+fn clerkenwell_session::ProjectionHost::mutate(&self, caller: &Caller, mutation: &str, params: Value) -> impl Future<Output = Result<Modified<Self::MutationResult>, Self::Failure>> + Send
 fn clerkenwell_session::ProjectionHost::mutation_patch(&self, mutation: &str, result: &Self::MutationResult, subscription: &ProjectionSubscription<Held<Self::Delivery>>) -> impl Future<Output = Option<Self::Patch>> + Send
-fn clerkenwell_session::ProjectionHost::proposal_store(&self, _principal: &Principal, _target: &crate::proposals::ProposalTarget, _access: crate::proposals::ProposalAccess) -> Option<clerkenwell_store::CollaborationService> { .. }
+fn clerkenwell_session::ProjectionHost::proposal_store(&self, _caller: &Caller, _target: &crate::proposals::ProposalTarget, _access: crate::proposals::ProposalAccess) -> Option<clerkenwell_store::CollaborationService> { .. }
 fn clerkenwell_session::ProjectionHost::registry(&self) -> &ProjectionRegistry
-fn clerkenwell_session::ProjectionHost::reversal_store(&self, _principal: &Principal, _target: &crate::reversals::RevertTarget) -> Option<clerkenwell_store::CollaborationService> { .. }
-fn clerkenwell_session::ProjectionHost::snapshot(&self, projection: &str, params: &Value, held: Option<&Self::Delivery>) -> impl Future<Output = Result<NumberedSnapshot<Self::Snapshot>, Self::Failure>> + Send
+fn clerkenwell_session::ProjectionHost::reversal_store(&self, _caller: &Caller, _target: &crate::reversals::RevertTarget) -> Option<clerkenwell_store::CollaborationService> { .. }
+fn clerkenwell_session::ProjectionHost::snapshot(&self, caller: &Caller, projection: &str, params: &Value, held: Option<&Self::Delivery>) -> impl Future<Output = Result<NumberedSnapshot<Self::Snapshot>, Self::Failure>> + Send
 fn clerkenwell_session::ProjectionHost::validate_proposal(&self, _target: &crate::proposals::ProposalTarget, _candidate: &clerkenwell_store::CollaborationCandidate<'_>) -> Result<(), ProjectionRefusal> { .. }
 fn clerkenwell_session::ProjectionHost::validate_reversal(&self, _target: &crate::reversals::RevertTarget, _candidate: &clerkenwell_store::CollaborationCandidate<'_>) -> Result<(), ProjectionRefusal> { .. }
 struct clerkenwell_session::ProjectionRefusal
@@ -152,6 +161,7 @@ derive clerkenwell_session::ProjectionSubscriptions: Debug
 impl<P, D: PartialEq + Serialize> fn clerkenwell_session::ProjectionSubscriptions::accept_absent(&mut self, projection: String, params: Value) -> ProjectionSubscribeAccepted
 impl<P, D: PartialEq + Serialize> fn clerkenwell_session::ProjectionSubscriptions::accept_subscription<S>(&mut self, projection: String, params: Value, held: Option<D>, snapshot: NumberedSnapshot<S>, delivered: Option<D>) -> (ProjectionSubscribeAccepted, Vec<ProjectionTransportEvent<S, P>>,)
 impl<P, D> fn clerkenwell_session::ProjectionSubscriptions::all(&self) -> &HashMap<u64, ProjectionSubscription<D>>
+impl<P, D> fn clerkenwell_session::ProjectionSubscriptions::caller(&self) -> &Caller
 impl<P, D> fn clerkenwell_session::ProjectionSubscriptions::change_revision(&self, publishes: bool) -> u64
 impl<P, D> fn clerkenwell_session::ProjectionSubscriptions::current_revision(&self) -> u64
 impl<P, D: PartialEq + Serialize> fn clerkenwell_session::ProjectionSubscriptions::deliver_following<S>(&mut self, subscription_id: u64, from_revision: u64, patch: P, delivered: D) -> Result<ProjectionTransportEvent<S, P>, FollowingDelivery>
@@ -159,8 +169,7 @@ impl<P, D: Serialize> fn clerkenwell_session::ProjectionSubscriptions::deliver_p
 impl<P, D> fn clerkenwell_session::ProjectionSubscriptions::diagnostics(&self) -> ProjectionRuntimeDiagnostics
 impl<P, D> fn clerkenwell_session::ProjectionSubscriptions::get(&self, subscription_id: u64) -> Option<&ProjectionSubscription<D>>
 impl<P, D> fn clerkenwell_session::ProjectionSubscriptions::insert(&mut self, projection: String, params: Value, revision: u64, through: u64) -> u64
-impl<P, D> fn clerkenwell_session::ProjectionSubscriptions::new(principal: Principal) -> Self
-impl<P, D> fn clerkenwell_session::ProjectionSubscriptions::principal(&self) -> &Principal
+impl<P, D> fn clerkenwell_session::ProjectionSubscriptions::new(caller: Caller) -> Self
 impl<P, D> fn clerkenwell_session::ProjectionSubscriptions::record_delivery(&mut self, subscription_id: u64, revision: u64, delivered: Option<D>)
 impl<P, D> fn clerkenwell_session::ProjectionSubscriptions::record_dropped_updates(&mut self, count: u64)
 impl<P, D> fn clerkenwell_session::ProjectionSubscriptions::record_mutation(&mut self, latency: Duration, rejection: Option<&str>)
@@ -265,8 +274,8 @@ field clerkenwell_session::reversals::RevertTarget::change: ChangeCursor
 fn clerkenwell_session::reversals::RevertTarget::document(&self) -> CollaborationDocumentId
 field clerkenwell_session::reversals::RevertTarget::store: BTreeMap<String, String>
 fn clerkenwell_session::reversals::revert<E: From<StoreError>>(request: &RevertRequest, actor: &Principal, store: impl Fn(&RevertTarget) -> Result<CollaborationService, E>, validate: impl Fn(&RevertTarget, &CollaborationCandidate<'_>) -> Result<(), E>, refused: impl Fn(E) -> (String, String, Option<Value>)) -> Result<Reversals, E>
-async fn clerkenwell_session::run_command<H: ProjectionHost>(host: &H, principal: &Principal, request: ProjectionCommandRequest) -> Result<RanCommand<H::CommandResult>, H::Failure>
-async fn clerkenwell_session::run_mutation<H: ProjectionHost>(host: &H, principal: &Principal, mutation: &str, params: Value) -> Result<Modified<H::MutationResult>, H::Failure>
+async fn clerkenwell_session::run_command<H: ProjectionHost>(host: &H, caller: &Caller, request: ProjectionCommandRequest) -> Result<RanCommand<H::CommandResult>, H::Failure>
+async fn clerkenwell_session::run_mutation<H: ProjectionHost>(host: &H, caller: &Caller, mutation: &str, params: Value) -> Result<Modified<H::MutationResult>, H::Failure>
 async fn clerkenwell_session::serve<H, C>(host: &H, connection: &C, request: ProjectionRequest) -> Result<Reply<H>, H::Failure> where H: ProjectionHost, C: ProjectionConnection<H::Patch, Held<H::Delivery>>,
 async fn clerkenwell_session::serve_request<H, C>(host: &H, connection: &C, method: &str, params: Option<Value>) -> Option<Result<Reply<H>, H::Failure>> where H: ProjectionHost, C: ProjectionConnection<H::Patch, Held<H::Delivery>>,
 enum clerkenwell_session::server::Accepted<M, C>
@@ -290,19 +299,20 @@ type clerkenwell_session::server::ProjectionHost::Snapshot: Serialize + Deserial
 fn clerkenwell_session::server::ProjectionHost::announcement_patch(&self, announcement: &Self::Announcement, subscription: &ProjectionSubscription<Held<Self::Delivery>>) -> impl Future<Output = Option<Self::Patch>> + Send
 fn clerkenwell_session::server::ProjectionHost::announcements(&self) -> Option<&AnnouncementFeed<Self::Announcement>> { .. }
 fn clerkenwell_session::server::ProjectionHost::authoring_states(&self) -> Option<&AuthoringStates> { .. }
-fn clerkenwell_session::server::ProjectionHost::command(&self, principal: &Principal, command: &str, params: Value) -> impl Future<Output = Result<Modified<Self::CommandResult>, Self::Failure>> + Send
+fn clerkenwell_session::server::ProjectionHost::command(&self, caller: &Caller, command: &str, params: Value) -> impl Future<Output = Result<Modified<Self::CommandResult>, Self::Failure>> + Send
 fn clerkenwell_session::server::ProjectionHost::command_patch(&self, command: &str, result: &Self::CommandResult, subscription: &ProjectionSubscription<Held<Self::Delivery>>) -> impl Future<Output = Option<Self::Patch>> + Send
 fn clerkenwell_session::server::ProjectionHost::delivered(&self, snapshot: &Self::Snapshot) -> Option<Self::Delivery>
 fn clerkenwell_session::server::ProjectionHost::delivered_by_patch(&self, patch: &Self::Patch) -> Option<Self::Delivery>
 fn clerkenwell_session::server::ProjectionHost::describe_stored(&self, event: &ChangeEvent) -> Option<(&'static [&'static str], Self::Announcement)> { .. }
-fn clerkenwell_session::server::ProjectionHost::history_store(&self, _principal: &Principal, _request: &crate::history::WatchRequest) -> Option<clerkenwell_store::CollaborationService> { .. }
+fn clerkenwell_session::server::ProjectionHost::disconnected(&self, connection: ConnectionId) { .. }
+fn clerkenwell_session::server::ProjectionHost::history_store(&self, _caller: &Caller, _request: &crate::history::WatchRequest) -> Option<clerkenwell_store::CollaborationService> { .. }
 fn clerkenwell_session::server::ProjectionHost::modifications(&self) -> &ModificationCounter
-fn clerkenwell_session::server::ProjectionHost::mutate(&self, principal: &Principal, mutation: &str, params: Value) -> impl Future<Output = Result<Modified<Self::MutationResult>, Self::Failure>> + Send
+fn clerkenwell_session::server::ProjectionHost::mutate(&self, caller: &Caller, mutation: &str, params: Value) -> impl Future<Output = Result<Modified<Self::MutationResult>, Self::Failure>> + Send
 fn clerkenwell_session::server::ProjectionHost::mutation_patch(&self, mutation: &str, result: &Self::MutationResult, subscription: &ProjectionSubscription<Held<Self::Delivery>>) -> impl Future<Output = Option<Self::Patch>> + Send
-fn clerkenwell_session::server::ProjectionHost::proposal_store(&self, _principal: &Principal, _target: &crate::proposals::ProposalTarget, _access: crate::proposals::ProposalAccess) -> Option<clerkenwell_store::CollaborationService> { .. }
+fn clerkenwell_session::server::ProjectionHost::proposal_store(&self, _caller: &Caller, _target: &crate::proposals::ProposalTarget, _access: crate::proposals::ProposalAccess) -> Option<clerkenwell_store::CollaborationService> { .. }
 fn clerkenwell_session::server::ProjectionHost::registry(&self) -> &ProjectionRegistry
-fn clerkenwell_session::server::ProjectionHost::reversal_store(&self, _principal: &Principal, _target: &crate::reversals::RevertTarget) -> Option<clerkenwell_store::CollaborationService> { .. }
-fn clerkenwell_session::server::ProjectionHost::snapshot(&self, projection: &str, params: &Value, held: Option<&Self::Delivery>) -> impl Future<Output = Result<NumberedSnapshot<Self::Snapshot>, Self::Failure>> + Send
+fn clerkenwell_session::server::ProjectionHost::reversal_store(&self, _caller: &Caller, _target: &crate::reversals::RevertTarget) -> Option<clerkenwell_store::CollaborationService> { .. }
+fn clerkenwell_session::server::ProjectionHost::snapshot(&self, caller: &Caller, projection: &str, params: &Value, held: Option<&Self::Delivery>) -> impl Future<Output = Result<NumberedSnapshot<Self::Snapshot>, Self::Failure>> + Send
 fn clerkenwell_session::server::ProjectionHost::validate_proposal(&self, _target: &crate::proposals::ProposalTarget, _candidate: &clerkenwell_store::CollaborationCandidate<'_>) -> Result<(), ProjectionRefusal> { .. }
 fn clerkenwell_session::server::ProjectionHost::validate_reversal(&self, _target: &crate::reversals::RevertTarget, _candidate: &clerkenwell_store::CollaborationCandidate<'_>) -> Result<(), ProjectionRefusal> { .. }
 struct clerkenwell_session::server::ProjectionRefusal
@@ -335,8 +345,8 @@ async fn clerkenwell_session::server::deliver_change<H, C>(host: &H, connection:
 async fn clerkenwell_session::server::publish<H, C>(host: &H, connection: &C, accepted: &Change<H>) -> (u64, Vec<Event<H>>) where H: ProjectionHost, C: ProjectionConnection<H::Patch, Held<H::Delivery>>,
 async fn clerkenwell_session::server::publish_command<H, C>(host: &H, connection: &C, ran: &RanCommand<H::CommandResult>) -> (u64, Vec<Event<H>>) where H: ProjectionHost, C: ProjectionConnection<H::Patch, Held<H::Delivery>>,
 async fn clerkenwell_session::server::resync_all<H, C>(host: &H, connection: &C, reason: &str) -> Vec<Event<H>> where H: ProjectionHost, C: ProjectionConnection<H::Patch, Held<H::Delivery>>,
-async fn clerkenwell_session::server::run_command<H: ProjectionHost>(host: &H, principal: &Principal, request: ProjectionCommandRequest) -> Result<RanCommand<H::CommandResult>, H::Failure>
-async fn clerkenwell_session::server::run_mutation<H: ProjectionHost>(host: &H, principal: &Principal, mutation: &str, params: Value) -> Result<Modified<H::MutationResult>, H::Failure>
+async fn clerkenwell_session::server::run_command<H: ProjectionHost>(host: &H, caller: &Caller, request: ProjectionCommandRequest) -> Result<RanCommand<H::CommandResult>, H::Failure>
+async fn clerkenwell_session::server::run_mutation<H: ProjectionHost>(host: &H, caller: &Caller, mutation: &str, params: Value) -> Result<Modified<H::MutationResult>, H::Failure>
 async fn clerkenwell_session::server::serve<H, C>(host: &H, connection: &C, request: ProjectionRequest) -> Result<Reply<H>, H::Failure> where H: ProjectionHost, C: ProjectionConnection<H::Patch, Held<H::Delivery>>,
 async fn clerkenwell_session::server::serve_request<H, C>(host: &H, connection: &C, method: &str, params: Option<Value>) -> Option<Result<Reply<H>, H::Failure>> where H: ProjectionHost, C: ProjectionConnection<H::Patch, Held<H::Delivery>>,
 #[cfg(feature = "testing")] const clerkenwell_session::testing::WIRE_PROTOCOL_RECORD: &str

@@ -13,6 +13,7 @@
 
 mod announcements;
 mod authoring;
+mod caller;
 pub mod history;
 mod modifications;
 pub mod proposals;
@@ -26,6 +27,7 @@ pub mod transport;
 
 pub use announcements::{Announced, AnnouncementFeed};
 pub use authoring::{AuthoringHeld, AuthoringStates, Held};
+pub use caller::{Caller, ConnectionId};
 pub use modifications::{ModificationCounter, Modified, NumberedSnapshot};
 pub use registry::ProjectionRegistry;
 pub use server::{

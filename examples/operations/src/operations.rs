@@ -12,6 +12,7 @@ use clapham::{Configuration, Exposure, OAuthContext};
 use clerkenwell_axum::ProjectionServer;
 use clerkenwell_events::{ActorKind, Principal};
 use clerkenwell_ops::{document_policies, DocumentScope, Forbidden, Invalid, OperationsHost};
+use clerkenwell_session::Caller;
 use clerkenwell_store::CollaborationCandidate;
 
 use crate::{validate, Tasks, COMMAND_LIMIT, PUBLICATION_WINDOW};
@@ -39,14 +40,14 @@ pub const SEEDED: &[(&str, &str)] = &[
 pub struct TasksOperations;
 
 impl OperationsHost for TasksOperations {
-    fn principal(&self, auth: &OAuthContext) -> Option<Principal> {
+    fn caller(&self, auth: &OAuthContext) -> Option<Caller> {
         let kind = match auth.claim(ACTOR_KIND)?.as_str()? {
             "human" => ActorKind::Human,
             "agent" => ActorKind::Agent,
             "service" => ActorKind::Service,
             _ => return None,
         };
-        Some(Principal::new(auth.subject(), kind))
+        Some(Caller::new(Principal::new(auth.subject(), kind), None))
     }
 
     fn validate(

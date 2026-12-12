@@ -20,10 +20,10 @@ use clerkenwell_session::transport::{
 };
 use clerkenwell_session::{
     command_reply, decode_request, deliver_announcement, publish, publish_command, resync_all,
-    run_command, serve, serve_request, Accepted, Announced, Held, ModificationCounter, Modified,
-    NumberedSnapshot, ProjectionFailure, ProjectionHost, ProjectionRefusal, ProjectionRegistry,
-    ProjectionReply, ProjectionRequest, ProjectionSubscription, ProjectionSubscriptions,
-    RanCommand,
+    run_command, serve, serve_request, Accepted, Announced, Caller, ConnectionId, Held,
+    ModificationCounter, Modified, NumberedSnapshot, ProjectionFailure, ProjectionHost,
+    ProjectionRefusal, ProjectionRegistry, ProjectionReply, ProjectionRequest,
+    ProjectionSubscription, ProjectionSubscriptions, RanCommand,
 };
 use serde_json::{json, Value};
 
@@ -156,9 +156,9 @@ struct Notes {
 
 /// The connection the host authenticated as `id`.
 fn connection(id: &str) -> Mutex<ProjectionSubscriptions<Value, Held<String>>> {
-    Mutex::new(ProjectionSubscriptions::new(Principal::new(
-        id,
-        ActorKind::Human,
+    Mutex::new(ProjectionSubscriptions::new(Caller::new(
+        Principal::new(id, ActorKind::Human),
+        None,
     )))
 }
 
@@ -233,6 +233,7 @@ impl ProjectionHost for Notes {
 
     fn snapshot(
         &self,
+        _caller: &Caller,
         projection: &str,
         _params: &Value,
         _held: Option<&String>,
@@ -258,10 +259,11 @@ impl ProjectionHost for Notes {
 
     fn mutate(
         &self,
-        principal: &Principal,
+        caller: &Caller,
         mutation: &str,
         params: Value,
     ) -> impl Future<Output = Result<Modified<Value>, Failure>> + Send {
+        let principal = caller.principal();
         *self.mutations_run.lock().expect("count") += 1;
         self.mutated_by
             .lock()
@@ -309,10 +311,11 @@ impl ProjectionHost for Notes {
 
     fn command(
         &self,
-        principal: &Principal,
+        caller: &Caller,
         command: &str,
         _params: Value,
     ) -> impl Future<Output = Result<Modified<Value>, Failure>> + Send {
+        let principal = caller.principal();
         self.commanded_by
             .lock()
             .expect("principals")
@@ -784,9 +787,9 @@ fn mutations_and_their_refusals_are_counted() {
 
 #[test]
 fn a_patch_starts_from_the_revision_its_client_holds_when_it_is_delivered() {
-    let mut subscriptions = ProjectionSubscriptions::<Value, Held<String>>::new(Principal::new(
-        "other",
-        ActorKind::Human,
+    let mut subscriptions = ProjectionSubscriptions::<Value, Held<String>>::new(Caller::new(
+        Principal::new("other", ActorKind::Human),
+        None,
     ));
     let subscription_id = subscriptions.insert("notes.list".to_owned(), json!({}), 5, 0);
 
@@ -1118,7 +1121,7 @@ fn a_command_runs_without_touching_a_subscription_and_is_answered_once_run() {
 
     let ran = block_on(run_command(
         &host,
-        &writer,
+        &Caller::new(writer.clone(), None),
         ProjectionCommandRequest {
             command: "note.archive".to_owned(),
             operation_id: Some("archive-op".to_owned()),
@@ -1157,7 +1160,7 @@ fn a_command_published_on_another_connection_patches_the_subscriptions_it_affect
     let (notes, _) = subscribe(&host, "notes.list", None);
     let ran = block_on(run_command(
         &host,
-        &Principal::new("other", ActorKind::Human),
+        &Caller::new(Principal::new("other", ActorKind::Human), None),
         ProjectionCommandRequest {
             command: "note.archive".to_owned(),
             operation_id: None,
@@ -1182,7 +1185,7 @@ fn a_command_run_apart_from_its_connection_is_refused_addressed_to_it() {
 
     let failure = block_on(run_command(
         &host,
-        &Principal::new("writer", ActorKind::Human),
+        &Caller::new(Principal::new("writer", ActorKind::Human), None),
         ProjectionCommandRequest {
             command: "note.explode".to_owned(),
             operation_id: None,
@@ -1296,7 +1299,7 @@ fn successive_announcements_patch_a_subscription_in_the_order_they_were_made() {
 fn ran(host: &Notes, command: &str) -> RanCommand<Value> {
     block_on(run_command(
         host,
-        &Principal::new("writer", ActorKind::Human),
+        &Caller::new(Principal::new("writer", ActorKind::Human), None),
         ProjectionCommandRequest {
             command: command.to_owned(),
             operation_id: None,
@@ -1446,4 +1449,21 @@ fn a_change_that_saved_no_modification_sends_no_update() {
     assert!(events.is_empty(), "{events:?}");
     assert_eq!(revision, notes.revision);
     assert!(host.command_patches_asked().is_empty());
+}
+
+// A connection id is written as a number and read back as the id it was, and
+// two connections' ids are written apart.
+#[test]
+fn a_connection_id_is_carried_as_a_number() {
+    let (one, other) = (ConnectionId::allocate(), ConnectionId::allocate());
+
+    let written = serde_json::to_value(one).expect("the id is written");
+    let read: ConnectionId = serde_json::from_value(written.clone()).expect("the id is read");
+
+    assert!(written.is_u64(), "{written}");
+    assert_eq!(read, one);
+    assert_ne!(
+        serde_json::to_value(other).expect("the id is written"),
+        written
+    );
 }

@@ -17,7 +17,7 @@ use serde_json::{json, Map, Value};
 
 use crate::host::{GeneratedHost, OperationsHost};
 use crate::refusals::{self, host_refusals, CALLER_REFUSALS};
-use crate::{principal, ContributionError};
+use crate::{caller_of, ContributionError};
 
 /// What a generated operation runs.
 #[derive(Clone, Copy)]
@@ -207,14 +207,14 @@ impl<A: GeneratedHost> Generated<A> {
     }
 
     async fn run(&self, call: Call) -> Result<Outcome, Refusal> {
-        let actor = principal(&*self.host, &call)?;
+        let caller = caller_of(&*self.host, &call)?;
         let name = self.name;
         let (field, modification, value) = match self.entry {
             Entry::Projection => {
                 let numbered = self
                     .server
                     .application()
-                    .snapshot(name, &call.input, None)
+                    .snapshot(&caller, name, &call.input, None)
                     .await
                     .map_err(refusals::host)?;
                 let value = numbered
@@ -226,7 +226,7 @@ impl<A: GeneratedHost> Generated<A> {
             Entry::Mutation => {
                 let made = self
                     .server
-                    .mutate(&actor, name, call.input, |result| result.value())
+                    .mutate(&caller, name, call.input, |result| result.value())
                     .await
                     .map_err(refusals::host)?;
                 ("result", made.modification, made.result)
@@ -234,7 +234,7 @@ impl<A: GeneratedHost> Generated<A> {
             Entry::Command => {
                 let running = self
                     .server
-                    .command(&actor, name, call.input, |result| result.value());
+                    .command(&caller, name, call.input, |result| result.value());
                 let cancelled = call.cancel.cancelled();
                 futures_util::pin_mut!(running, cancelled);
                 match select(running, cancelled).await {

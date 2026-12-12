@@ -25,7 +25,7 @@ use clerkenwell_session::transport::{
 };
 use clerkenwell_session::{
     deliver_announcement, deliver_change, resync_all, serve, Announced, AnnouncementFeed,
-    AuthoringHeld, AuthoringStates, Held, ModificationCounter, Modified, NumberedSnapshot,
+    AuthoringHeld, AuthoringStates, Caller, Held, ModificationCounter, Modified, NumberedSnapshot,
     ProjectionFailure, ProjectionHost, ProjectionRefusal, ProjectionRegistry, ProjectionRequest,
     ProjectionSubscription, ProjectionSubscriptions,
 };
@@ -227,7 +227,7 @@ fn client() -> Principal {
 }
 
 fn subscriptions_of_a_client() -> Subscriptions {
-    Mutex::new(ProjectionSubscriptions::new(client()))
+    Mutex::new(ProjectionSubscriptions::new(Caller::new(client(), None)))
 }
 
 /// Notes and the catalogue in a workspace store, and drafts in a store per session.
@@ -411,6 +411,7 @@ impl ProjectionHost for Library {
 
     async fn snapshot(
         &self,
+        _caller: &Caller,
         projection: &str,
         params: &Value,
         _held: Option<&()>,
@@ -439,7 +440,7 @@ impl ProjectionHost for Library {
 
     async fn mutate(
         &self,
-        _principal: &Principal,
+        _caller: &Caller,
         _mutation: &str,
         _params: Value,
     ) -> Result<Modified<Value>, Failure> {
@@ -465,7 +466,7 @@ impl ProjectionHost for Library {
 
     async fn command(
         &self,
-        _principal: &Principal,
+        _caller: &Caller,
         command: &str,
         _params: Value,
     ) -> Result<Modified<Value>, Failure> {

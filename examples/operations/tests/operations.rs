@@ -15,7 +15,8 @@ use clerkenwell_example_operations::operations::{
     configured, configured_as, server, TasksOperations, ACTOR_KIND, AUDIENCE, ISSUER, PRIVATE_TASK,
 };
 use clerkenwell_example_operations::Tasks;
-use clerkenwell_ops::{DocumentScope, Invalid, OperationsHost};
+use clerkenwell_ops::{DocumentScope, Invalid, OperationsHost, Unavailable};
+use clerkenwell_session::{Caller, ConnectionId};
 use clerkenwell_store::CollaborationCandidate;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
@@ -331,8 +332,8 @@ async fn a_creation_is_refused_to_a_grant_without_the_write_scope() {
 struct Recording(Mutex<Vec<(DocumentScope, Option<String>, String)>>);
 
 impl OperationsHost for Recording {
-    fn principal(&self, auth: &OAuthContext) -> Option<Principal> {
-        TasksOperations.principal(auth)
+    fn caller(&self, auth: &OAuthContext) -> Option<Caller> {
+        TasksOperations.caller(auth)
     }
 
     fn validate(
@@ -394,6 +395,92 @@ async fn the_application_judges_a_document_with_its_scope_and_the_document_its_s
             judged(Some("Pack for the trip"), "Take the trip"),
             judged(Some("Pack for the trip"), "Take the trip"),
         ]
+    );
+}
+
+/// An application whose grants' calls are carried by one connection, which
+/// keeps each store it is asked to ready with the caller's principal and
+/// connection, and which readies no store when `unavailable` is set.
+struct Readying {
+    connection: ConnectionId,
+    unavailable: bool,
+    readied: Mutex<Vec<(String, Option<ConnectionId>, String)>>,
+}
+
+impl Readying {
+    fn new(unavailable: bool) -> Self {
+        Self {
+            connection: ConnectionId::allocate(),
+            unavailable,
+            readied: Mutex::default(),
+        }
+    }
+}
+
+impl OperationsHost for Readying {
+    fn caller(&self, auth: &OAuthContext) -> Option<Caller> {
+        let principal = TasksOperations.caller(auth)?.principal().clone();
+        Some(Caller::new(principal, Some(self.connection)))
+    }
+
+    fn ready_store(&self, caller: &Caller, store: &str) -> Result<(), Unavailable> {
+        let principal = caller.principal().id.clone();
+        let readied = (principal, caller.connection(), store.to_owned());
+        self.readied.lock().unwrap().push(readied);
+        if self.unavailable {
+            let mut unavailable = Unavailable::new("The store is closed.");
+            unavailable.details = Some(json!({ "store": store }));
+            return Err(unavailable);
+        }
+        Ok(())
+    }
+
+    fn validate(&self, _: &DocumentScope, _: &CollaborationCandidate<'_>) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
+// A document operation has the application ready the store it reaches, for
+// the caller the grant maps to, before it reads the store.
+#[tokio::test]
+async fn a_document_operation_has_the_application_ready_its_store_for_the_caller() {
+    let application = Arc::new(Readying::new(false));
+    let set = compose(configured_as(server(), application.clone()));
+
+    let read = result(&set, "clerkenwell.document.get", task("task-1")).await;
+
+    assert_eq!(read["document"]["title"], "Write the report");
+    assert_eq!(
+        *application.readied.lock().unwrap(),
+        [(
+            "person".to_owned(),
+            Some(application.connection),
+            clerkenwell_example_operations::TASKS_STORE.to_owned(),
+        )]
+    );
+}
+
+// A store the application cannot ready refuses the operation as
+// store_unavailable, carrying the application's message and details, before
+// the operation runs.
+#[tokio::test]
+async fn a_store_the_application_cannot_ready_is_refused_as_unavailable() {
+    let set = compose(configured_as(server(), Arc::new(Readying::new(true))));
+
+    let refused = refusal(&set, person(), "clerkenwell.document.get", task("task-1")).await;
+
+    assert_eq!(
+        (refused.code.as_str(), refused.category, refused.evidence),
+        (
+            "store_unavailable",
+            Category::Unavailable,
+            Evidence::NotDispatched
+        )
+    );
+    assert_eq!(refused.message, "The store is closed.");
+    assert_eq!(
+        refused.details,
+        Some(json!({ "store": clerkenwell_example_operations::TASKS_STORE }))
     );
 }
 

@@ -12,11 +12,11 @@ use clerkenwell_schema::{
 };
 use clerkenwell_session::transport::ProjectionErrorCode;
 use clerkenwell_session::{
-    AnnouncementFeed, Held, ModificationCounter, Modified, NumberedSnapshot, ProjectionFailure,
-    ProjectionHost, ProjectionRegistry, ProjectionSubscription,
+    AnnouncementFeed, Caller, ConnectionId, Held, ModificationCounter, Modified, NumberedSnapshot,
+    ProjectionFailure, ProjectionHost, ProjectionRegistry, ProjectionSubscription,
 };
 use serde_json::{json, Value};
-use tokio::sync::Semaphore;
+use tokio::sync::{Notify, Semaphore};
 
 use super::{connect_as, disconnect, listen, read_message, send_text, Endpoint, Socket};
 
@@ -74,7 +74,9 @@ static REGISTRY: ProjectionRegistry =
 
 /// Counters by id, a projection whose snapshot waits to be released, gates a
 /// command waits at until the test opens them, and the feed the counters
-/// announce each value a count reaches on.
+/// announce each value a count reaches on. The counters keep the connection
+/// of each command's caller, in the order the commands start, and each
+/// connection the server says has ended.
 pub(super) struct Counters {
     values: Mutex<HashMap<String, u64>>,
     released: Semaphore,
@@ -82,6 +84,9 @@ pub(super) struct Counters {
     announcements: AnnouncementFeed<Value>,
     /// Numbered while the values' lock is held, as each value is saved.
     modifications: ModificationCounter,
+    callers: Mutex<Vec<Option<ConnectionId>>>,
+    ended: Mutex<Vec<ConnectionId>>,
+    ending: Notify,
 }
 
 impl Default for Counters {
@@ -92,11 +97,31 @@ impl Default for Counters {
             gates: Mutex::default(),
             announcements: AnnouncementFeed::default(),
             modifications: ModificationCounter::default(),
+            callers: Mutex::default(),
+            ended: Mutex::default(),
+            ending: Notify::new(),
         }
     }
 }
 
 impl Counters {
+    /// The connection of each command's caller, in the order the commands
+    /// started.
+    pub(super) fn callers(&self) -> Vec<Option<ConnectionId>> {
+        self.callers.lock().expect("callers").clone()
+    }
+
+    /// Each connection the server has said ended, in order.
+    pub(super) fn ended(&self) -> Vec<ConnectionId> {
+        self.ended.lock().expect("ended").clone()
+    }
+
+    /// Returns once the server has said a connection ended since the last
+    /// return.
+    pub(super) async fn connection_ended(&self) {
+        self.ending.notified().await;
+    }
+
     /// The gate `name`, closed until it is opened.
     fn gate(&self, name: &str) -> Arc<Semaphore> {
         Arc::clone(
@@ -151,6 +176,7 @@ impl ProjectionHost for Counters {
 
     async fn snapshot(
         &self,
+        _caller: &Caller,
         projection: &str,
         params: &Value,
         _held: Option<&()>,
@@ -180,10 +206,11 @@ impl ProjectionHost for Counters {
 
     async fn mutate(
         &self,
-        principal: &Principal,
+        caller: &Caller,
         _mutation: &str,
         params: Value,
     ) -> Result<Modified<Value>, RpcFailure> {
+        let principal = caller.principal();
         assert!(params.get("panic").is_none(), "the mutation panicked");
         if let Some(details) = params.get("refuse") {
             return Err(RpcFailure::new(
@@ -215,10 +242,15 @@ impl ProjectionHost for Counters {
 
     async fn command(
         &self,
-        principal: &Principal,
+        caller: &Caller,
         command: &str,
         params: Value,
     ) -> Result<Modified<Value>, RpcFailure> {
+        let principal = caller.principal();
+        self.callers
+            .lock()
+            .expect("callers")
+            .push(caller.connection());
         if let Some(gate) = params["gate"].as_str() {
             let _opened = self.gate(gate).acquire_owned().await.expect("the gate");
         }
@@ -270,6 +302,11 @@ impl ProjectionHost for Counters {
     ) -> Option<Value> {
         (subscription.params["counter_id"] == announcement["counter_id"])
             .then(|| json!({ "value": announcement["value"] }))
+    }
+
+    fn disconnected(&self, connection: ConnectionId) {
+        self.ended.lock().expect("ended").push(connection);
+        self.ending.notify_one();
     }
 }
 
@@ -459,6 +496,40 @@ async fn each_request_is_made_as_the_principal_its_connection_authenticated_as()
 
     assert_eq!(increment(&mut alice, 1, "a").await["result"]["by"], "alice");
     assert_eq!(increment(&mut bob, 1, "a").await["result"]["by"], "bob");
+}
+
+// Every command a connection requests reaches the host with that
+// connection, and each connection has a connection of its own.
+#[tokio::test]
+async fn each_command_reaches_the_host_on_the_connection_that_requested_it() {
+    let (url, server) = start(8).await;
+    let mut alice = connect_as(&url, "alice").await;
+    let mut bob = connect_as(&url, "bob").await;
+
+    reset(&mut alice, 1, "a").await;
+    reset(&mut alice, 2, "a").await;
+    reset(&mut bob, 1, "a").await;
+
+    let callers = server.application().callers();
+    let [Some(first), Some(second), Some(third)] = callers[..] else {
+        panic!("a command reached the host on no connection: {callers:?}");
+    };
+    assert_eq!(first, second);
+    assert_ne!(first, third);
+}
+
+// The host is told once that a connection has ended, naming the connection
+// its commands reached the host on.
+#[tokio::test]
+async fn the_host_is_told_once_a_connection_has_ended() {
+    let (url, server) = start(8).await;
+    let mut socket = connect(&url).await;
+    reset(&mut socket, 1, "a").await;
+    disconnect(socket).await;
+
+    server.application().connection_ended().await;
+    let connection = server.application().callers()[0].expect("a connection");
+    assert_eq!(server.application().ended(), [connection]);
 }
 
 #[tokio::test]
@@ -1240,8 +1311,8 @@ async fn a_request_whose_host_panics_is_refused_and_its_connection_serves_on() {
     assert_eq!(served["result"]["counter_id"], "a");
 }
 
-fn operator() -> Principal {
-    Principal::new("operator", ActorKind::Service)
+fn operator() -> Caller {
+    Caller::new(Principal::new("operator", ActorKind::Service), None)
 }
 
 /// A connection subscribed to counter `counter`, once its snapshot has
