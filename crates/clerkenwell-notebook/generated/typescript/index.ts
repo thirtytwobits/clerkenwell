@@ -516,6 +516,7 @@ export type NoteExcerptRange =
   "from": number;
   /** The UTF-16 offset after the range's last character. */
   "to": number;
+  /** The range's value. */
   "value": TextClass;
 }
   | {
@@ -524,6 +525,7 @@ export type NoteExcerptRange =
   "from": number;
   /** The UTF-16 offset after the range's last character. */
   "to": number;
+  /** The range's value. */
   "value": TextClass;
 };
 
@@ -533,6 +535,7 @@ export type NoteExcerptLine =
   "name": "kind";
   /** The index of the line, the first line's 0. */
   "line": number;
+  /** The line's value. */
   "value": TextClass;
 };
 
@@ -542,6 +545,7 @@ export type NoteExcerptEmbed =
   "name": "attachment";
   /** The UTF-16 offset of the value's U+FFFC. */
   "at": number;
+  /** The embedded value. */
   "value": Attachment;
 };
 

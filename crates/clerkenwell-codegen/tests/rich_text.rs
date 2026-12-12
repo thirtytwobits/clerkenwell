@@ -50,7 +50,8 @@ fn declared(definition: &clerkenwell_codegen::Definition, name: &str) -> Json {
 
 // The generator declares a rich text field's value under the name its
 // `value.schema` gives: the text, and an array of each kind of mark the field
-// declares, whose items are a union tagged by the mark's name.
+// declares, whose items are a union tagged by the mark's name. Each member of
+// a mark is documented.
 #[test]
 fn the_generator_declares_a_rich_text_fields_value() {
     let definition = validate(rich_summary(RICH_SUMMARY)).expect("valid");
@@ -89,6 +90,23 @@ fn the_generator_declares_a_rich_text_fields_value() {
             .and_then(Json::as_str),
         Some("A link to another note.")
     );
+    for (union, member) in [
+        ("NoteSummaryTextRange", "link"),
+        ("NoteSummaryTextLine", "kind"),
+        ("NoteSummaryTextEmbed", "figure"),
+    ] {
+        let variant = declared(&definition, union);
+        let properties = variant
+            .pointer(&format!("/oneOf/{member}/properties"))
+            .and_then(Json::as_object)
+            .unwrap_or_else(|| panic!("{union}.{member} has members"));
+        for (name, property) in properties.iter() {
+            assert!(
+                property.get("description").and_then(Json::as_str).is_some(),
+                "{union}.{member}.{name} is documented"
+            );
+        }
+    }
 }
 
 // A rich text field that declares no line values or embedded values has no

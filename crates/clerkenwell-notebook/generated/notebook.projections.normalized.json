@@ -1658,7 +1658,8 @@
               "type": "integer"
             },
             "value": {
-              "$ref": "#/$defs/Attachment"
+              "$ref": "#/$defs/Attachment",
+              "description": "The embedded value."
             }
           },
           "required": [
@@ -1685,7 +1686,8 @@
               "type": "integer"
             },
             "value": {
-              "$ref": "#/$defs/TextClass"
+              "$ref": "#/$defs/TextClass",
+              "description": "The line's value."
             }
           },
           "required": [
@@ -1717,7 +1719,8 @@
               "type": "integer"
             },
             "value": {
-              "$ref": "#/$defs/TextClass"
+              "$ref": "#/$defs/TextClass",
+              "description": "The range's value."
             }
           },
           "required": [
@@ -1742,7 +1745,8 @@
               "type": "integer"
             },
             "value": {
-              "$ref": "#/$defs/TextClass"
+              "$ref": "#/$defs/TextClass",
+              "description": "The range's value."
             }
           },
           "required": [

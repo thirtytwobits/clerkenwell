@@ -998,6 +998,7 @@ pub enum NoteExcerptRange {
         /// The UTF-16 offset after the range's last character.
         #[schemars(transform = SchemaConstraint::new("", "minimum", SchemaConstraintValue::Integer(0)))]
         to: i64,
+        /// The range's value.
         value: TextClass,
     },
     /// A run of the text that links to another note.
@@ -1009,6 +1010,7 @@ pub enum NoteExcerptRange {
         /// The UTF-16 offset after the range's last character.
         #[schemars(transform = SchemaConstraint::new("", "minimum", SchemaConstraintValue::Integer(0)))]
         to: i64,
+        /// The range's value.
         value: TextClass,
     },
 }
@@ -1023,6 +1025,7 @@ pub enum NoteExcerptLine {
         /// The index of the line, the first line's 0.
         #[schemars(transform = SchemaConstraint::new("", "minimum", SchemaConstraintValue::Integer(0)))]
         line: i64,
+        /// The line's value.
         value: TextClass,
     },
 }
@@ -1037,6 +1040,7 @@ pub enum NoteExcerptEmbed {
         /// The UTF-16 offset of the value's U+FFFC.
         #[schemars(transform = SchemaConstraint::new("", "minimum", SchemaConstraintValue::Integer(0)))]
         at: i64,
+        /// The embedded value.
         value: Attachment,
     },
 }
