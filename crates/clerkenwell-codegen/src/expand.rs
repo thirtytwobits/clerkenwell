@@ -154,6 +154,7 @@ pub(crate) fn expand(mut document: Object) -> Result<(Object, Vec<GeneratedImpor
         parse(COLLABORATION_EXCHANGE_MODE_SCHEMA),
     );
     defs.insert(CHANGE_CURSOR, parse(CHANGE_CURSOR_SCHEMA));
+    rich_text_types(&document, &mut defs)?;
 
     let entities = section(&document, "entities");
     let mut projections = section(&document, "projections");
@@ -226,6 +227,203 @@ pub(crate) fn expand(mut document: Object) -> Result<(Object, Vec<GeneratedImpor
     document.insert("$defs", defs.into());
     document.insert("projections", projections.into());
     Ok((document, imports))
+}
+
+/// Declares in `defs` the value of each rich text field of `document`'s
+/// collaborative entities: the type its `value.schema` names, and a union of
+/// the ranges, of the line values and of the embedded values it declares,
+/// named after that type.
+fn rich_text_types(document: &Object, defs: &mut Object) -> Result<()> {
+    let Some(entities) = document
+        .get("collaboration")
+        .and_then(|collaboration| collaboration.get("entities"))
+        .and_then(Json::as_object)
+    else {
+        return Ok(());
+    };
+    let declared = section(document, "entities");
+    let mut declarers: Vec<(String, String)> = Vec::new();
+    for (entity, collaboration) in entities.iter() {
+        // The semantic checks refuse a collaboration entry for an unknown entity.
+        if !declared.contains_key(entity) {
+            continue;
+        }
+        let Some(fields) = collaboration.get("fields").and_then(Json::as_object) else {
+            continue;
+        };
+        for (path, field) in fields.iter() {
+            let Some(value) = field.get("value").and_then(Json::as_object) else {
+                continue;
+            };
+            if value.get("codec").and_then(Json::as_str) != Some("richText") {
+                continue;
+            }
+            let context = format!("collaboration.entities.{entity}.fields.{path}.value");
+            let Some(name) = value
+                .get("schema")
+                .and_then(|schema| schema.get("$ref"))
+                .and_then(Json::as_str)
+                .and_then(|reference| reference.strip_prefix("#/$defs/"))
+            else {
+                return refuse(format!(
+                    "{context}.schema names the type the generator declares for the field's value."
+                ));
+            };
+            if let Some((_, other)) = declarers.iter().find(|(type_name, _)| type_name == name) {
+                return refuse(format!(
+                    "{context}.schema names {name}, which is the value of the rich text field at {other}."
+                ));
+            }
+            declarers.push((name.to_owned(), context.clone()));
+            let mut properties = Object::from_iter([(
+                "text",
+                schema(
+                    "The characters. U+FFFC stands at the place of each embedded value.",
+                    [("type", "string".into())],
+                ),
+            )]);
+            let marks = [
+                (
+                    "ranges",
+                    "Range",
+                    "The ranges over the text.",
+                    "A range over the text: a run of its characters that carries a value.",
+                ),
+                (
+                    "lines",
+                    "Line",
+                    "The values of the text's lines.",
+                    "A value of one line of the text.",
+                ),
+                (
+                    "embeds",
+                    "Embed",
+                    "The values embedded in the text.",
+                    "A value embedded in the text, at the place of a U+FFFC.",
+                ),
+            ];
+            for (member, suffix, held, description) in marks {
+                let Some(declarations) = value.get(member).and_then(Json::as_object) else {
+                    continue;
+                };
+                let union = format!("{name}{suffix}");
+                properties.insert(
+                    member,
+                    schema(
+                        held,
+                        [
+                            ("type", "array".into()),
+                            (
+                                "items",
+                                Object::from_iter([("$ref", format!("#/$defs/{union}").into())])
+                                    .into(),
+                            ),
+                        ],
+                    ),
+                );
+                let variants: Object = declarations
+                    .iter()
+                    .map(|(tag, declaration)| (tag, mark_variant(member, tag, declaration)))
+                    .collect();
+                declare(
+                    defs,
+                    &context,
+                    &union,
+                    schema(
+                        description,
+                        [
+                            ("type", "object".into()),
+                            ("discriminator", "name".into()),
+                            ("oneOf", variants.into()),
+                        ],
+                    ),
+                )?;
+            }
+            let text = schema(
+                &format!(
+                    "The text of {entity}'s `{path}`, with what it holds beside its characters."
+                ),
+                [
+                    ("type", "object".into()),
+                    ("additionalProperties", false.into()),
+                    ("required", vec!["text"].into()),
+                    ("properties", properties.into()),
+                ],
+            );
+            declare(defs, &context, name, text)?;
+        }
+    }
+    Ok(())
+}
+
+/// The variant of a rich text field's `member` union for the name `tag`,
+/// whose `declaration` gives its value's schema.
+fn mark_variant(member: &str, tag: &str, declaration: &Json) -> Json {
+    let offset = |description: &str| {
+        schema(
+            description,
+            [("type", "integer".into()), ("minimum", 0.0.into())],
+        )
+    };
+    let mut properties = Object::new();
+    let mut required = vec!["value"];
+    match member {
+        "ranges" => {
+            properties.insert(
+                "from",
+                offset("The UTF-16 offset of the range's first character."),
+            );
+            properties.insert(
+                "to",
+                offset("The UTF-16 offset after the range's last character."),
+            );
+            required.extend(["from", "to"]);
+        }
+        "lines" => {
+            properties.insert("line", offset("The index of the line, the first line's 0."));
+            required.push("line");
+        }
+        _ => {
+            properties.insert("at", offset("The UTF-16 offset of the value's U+FFFC."));
+            required.push("at");
+        }
+    }
+    properties.insert(
+        "value",
+        declaration.get("value").cloned().unwrap_or(Json::Null),
+    );
+    let description = declaration
+        .get("description")
+        .and_then(Json::as_str)
+        .map_or_else(|| format!("Named `{tag}`."), str::to_owned);
+    schema(
+        &description,
+        [
+            ("type", "object".into()),
+            ("additionalProperties", false.into()),
+            ("required", required.into()),
+            ("properties", properties.into()),
+        ],
+    )
+}
+
+/// A schema of `members` and `description`.
+fn schema<const N: usize>(description: &str, members: [(&str, Json); N]) -> Json {
+    let mut schema = Object::from_iter(members);
+    schema.insert("description", description.into());
+    schema.into()
+}
+
+/// Declares `schema` as `defs`' entry `name`, which the definition must not
+/// declare itself.
+fn declare(defs: &mut Object, context: &str, name: &str, schema: Json) -> Result<()> {
+    if defs.contains_key(name) {
+        return refuse(format!(
+            "$defs.{name} is the value of the rich text field at {context}; the generator declares it."
+        ));
+    }
+    defs.insert(name, schema);
+    Ok(())
 }
 
 /// An object schema requiring every one of `names` as a string: the

@@ -66,3 +66,8 @@ fn both_languages_judge_concurrent_edits_alike_against_conflict_policy() {
 fn every_document_typescript_materialises_is_a_value_of_its_generated_document_type() {
     Conformance::start(&bindings()).document_types();
 }
+
+#[test]
+fn each_language_reads_the_marks_of_a_rich_text_the_other_wrote() {
+    Conformance::start(&bindings()).rich_text();
+}

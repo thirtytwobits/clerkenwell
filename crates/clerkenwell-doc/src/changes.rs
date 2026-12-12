@@ -3,6 +3,7 @@ use crate::CollaborationReplicaError;
 use clerkenwell_events::{ChangeDelta, ChangeOperation as Op, ChangeSegment as Segment};
 use clerkenwell_schema::{
     GeneratedCollaborationEntitySpec, GeneratedCollaborationStorageKind as Kind,
+    GeneratedCollaborationValueCodec as Codec,
 };
 use serde_json::Value;
 use similar::{
@@ -58,10 +59,11 @@ fn visit(
     let field = field_at(path);
     let text = field.is_some_and(|f| f.storage_kind == Kind::Text)
         || path.split_last().is_some_and(|(last, parent)| {
-            matches!(last,Segment::Field(name) if name=="value")
-                && field_at(parent).is_some_and(|f| {
-                    f.codec == clerkenwell_schema::GeneratedCollaborationValueCodec::PropertyText
-                })
+            let member = |codec, member: &str| {
+                matches!(last, Segment::Field(name) if name == member)
+                    && field_at(parent).is_some_and(|f| f.codec == codec)
+            };
+            member(Codec::PropertyText, "value") || member(Codec::RichText, "text")
         });
     let op = match (before, after) {
         (Some(Value::Object(a)), Some(Value::Object(b))) => {

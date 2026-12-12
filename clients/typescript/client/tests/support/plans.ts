@@ -616,3 +616,49 @@ export function valueAt(document: unknown, path: string): unknown {
   }
   return current;
 }
+
+/** A note whose body is a rich text: ranges of two names, a line value and an embedded value. */
+export const RICH_NOTE_PLAN = {
+  schemaVersion: 1,
+  authoringState: { projection: "notes.authoringState", importMutation: "note.importUpdate" },
+  rootContainer: "note",
+  fields: {
+    note_id: {
+      path: "note_id",
+      storage: { kind: "scalar", container: "note", key: "note_id" },
+      value: { codec: "string" },
+      required: true,
+      requiredInParent: true,
+      conflict: "immutable"
+    },
+    body: {
+      path: "body",
+      storage: { kind: "text", container: "body" },
+      value: {
+        codec: "richText",
+        schema: { $ref: "#/$defs/NoteBody" },
+        ranges: {
+          class: { value: { type: "string" }, expand: "end" },
+          link: { value: { type: "string" }, expand: "none" }
+        },
+        lines: { kind: { value: { type: "string" } } },
+        embeds: { figure: { value: {} } }
+      },
+      required: true,
+      requiredInParent: true,
+      conflict: "merge"
+    }
+  }
+} as const satisfies CollaborationEntityPlan;
+
+export interface RichNoteBody {
+  readonly text: string;
+  readonly ranges?: readonly { name: string; value: string; from: number; to: number }[];
+  readonly lines?: readonly { name: string; line: number; value: unknown }[];
+  readonly embeds?: readonly { name: string; at: number; value: unknown }[];
+}
+
+export interface RichNote {
+  readonly note_id: string;
+  readonly body: RichNoteBody;
+}

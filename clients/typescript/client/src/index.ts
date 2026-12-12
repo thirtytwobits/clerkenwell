@@ -163,7 +163,17 @@ export {
 } from "./materialize.js";
 
 // Text binding.
-export type { TextBinding, TextBindingChange, TextEdit, TextSelection } from "./text-binding.js";
+export type {
+  TextBinding,
+  TextBindingChange,
+  TextEdit,
+  TextEmbed,
+  TextLineValue,
+  TextMarkEdit,
+  TextMarks,
+  TextRange,
+  TextSelection
+} from "./text-binding.js";
 export { validateTextEdits } from "./text-binding.js";
 
 export { changeCursor, type ChangeCursor, type ChangeDelta, type ChangeSegment, type DocumentChange, type DocumentReversal, type DocumentReversals, type DocumentRevertRequest, type DocumentRevertTarget, type DocumentWatchRequest, type DocumentWatchUpdate } from "./document-history.js";

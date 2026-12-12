@@ -30,6 +30,12 @@
   `CollaborationStorageKind` holds `"tree"` and `"treeParent"`. Code that matches every storage
   kind handles the two.
 - `TextBinding` holds `group`. Code that implements the interface provides it.
+- `TextBinding` holds `holdsMarks` and `readMarks`, and `TextBindingChange` holds
+  `marksChanged`. Code that implements the interface provides them.
+- `GeneratedCollaborationValueCodec` holds `RichText`, `@clerkenwell/client`'s
+  `CollaborationValueCodec` holds `"richText"`, and `GeneratedCollaborationFieldSpec` holds
+  `rich_text`. Code that matches every codec handles it, and code that builds a field spec by hand
+  sets `rich_text`.
 - `CollaborationService::delete` returns a `CollaborationDeletion`, which holds the version the
   deletion removed and the change the store journalled for it.
 - `CollaborationImportResult` and `CollaborationImportAcknowledgement` hold `change`. Code that
@@ -138,6 +144,19 @@
   `TextFieldsOptions.order`, and keeps the steps in an order of its own when none is given. An
   `UndoStep` undoes and redoes its edits. `undo`, `redo` and the browser's undo and redo input
   ask the order.
+- A text field may be a rich text, of the `richText` codec: ranges over its text, each a name
+  and a string value, values of its lines and values embedded in it at U+FFFC characters, each of
+  a name the field declares. Each stays with the text it is in as writers edit, and two writers'
+  marks merge. The store, a document's JSON, history and blame carry them, and the field's
+  conflict policy judges a change to them. `TextBinding.readMarks` reads them, and an edit's
+  `marks` sets and clears them in the transaction of its text changes; undo and redo cover them.
+  [`docs/schema-types.md`](docs/schema-types.md#collaborative-fields-and-imports) describes rich
+  text.
+- `@clerkenwell/prosemirror` shows a rich text field's ranges, line values and embedded values
+  through the `TextMarksView` in `TextFieldsOptions.marks`, and sends the editor's changes of
+  them to the field. A paste drops each U+FFFC of the text it inserts.
+- `Conformance::rich_text` requires Rust and TypeScript replicas to read the marks of a rich text
+  the other wrote, and to converge on a range one sets while the other edits its text.
 
 ## 0.27.0
 

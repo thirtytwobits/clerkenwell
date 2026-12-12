@@ -1071,3 +1071,119 @@ fn inspection_and_reindex_count_a_corrupt_tombstone_alongside_live_documents() {
     assert_eq!(service.reindex(&operator()).unwrap().0, entries.len());
     assert_eq!(storage.read(&source).unwrap().unwrap().bytes, bytes);
 }
+
+// One edit gives a note's excerpt, a rich text, its text and an embedded
+// value; a second gives it a range and a line value and replaces the embedded
+// value, leaving the text as it was. A service opened on the same storage
+// afterwards reads the excerpt as the second edit left it. History reports
+// the second edit as a change to the excerpt's ranges, line values and
+// embedded values, and to nothing else but the document's etag, and blame for
+// each of them names the second edit and blame for the text the first.
+#[test]
+fn a_rich_text_reads_back_from_a_reopened_store_and_history_and_blame_report_a_change_to_its_marks()
+{
+    use clerkenwell_events::ChangeSegment::{Field, Index};
+    use clerkenwell_notebook::{GENERATED_COLLABORATION_SPECS, NOTE_COLLABORATION_SPEC as NOTE};
+    use clerkenwell_store::CollaborationDocumentEdit;
+    use std::collections::BTreeSet;
+    use std::num::NonZeroUsize;
+
+    let storage = MemoryStorage::default();
+    let open = || {
+        CollaborationService::new(
+            storage.clone(),
+            GENERATED_COLLABORATION_SPECS,
+            POLICY,
+            key(),
+            "notes",
+        )
+    };
+    let service = open();
+    let doc = CollaborationDocumentId::new(NOTE.name, "note-1");
+    let fixtures: Value = serde_json::from_str(include_str!(
+        "../../clerkenwell-notebook/generated/notebook.collaboration.fixtures.json"
+    ))
+    .unwrap();
+    let seed = fixtures["entities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entity| entity["entity"] == "Note")
+        .unwrap()["wireDocument"]
+        .clone();
+    service.bootstrap(&NOTE, &doc, &seed, accept).unwrap();
+    let attachment = |file_name: &str| {
+        json!({
+            "file_name": file_name, "size_bytes": 1, "uploadedBy": "writer",
+            "preview": {"mime_type": "image/png"}
+        })
+    };
+    let edit = |operation_id: &str, excerpt: Value| {
+        let mut read = service.read_document(&NOTE, &doc).unwrap().unwrap();
+        read.document["excerpt"] = excerpt;
+        service
+            .edit(
+                &NOTE,
+                CollaborationDocumentEdit {
+                    document: doc.clone(),
+                    edited: read.document,
+                    etag: read.summary.etag,
+                    actor: writer(),
+                    operation_id: operation_id.into(),
+                    intent: None,
+                },
+                accept,
+            )
+            .unwrap()
+    };
+    let text = "Rain\u{FFFC} fell.\nAll night.";
+    let written = edit(
+        "write",
+        json!({"text": text, "embeds": [{"name": "attachment", "at": 4, "value": attachment("rain.png")}]}),
+    );
+    let excerpt = json!({
+        "text": text,
+        "ranges": [{"name": "class", "value": "emphasis", "from": 0, "to": 4}],
+        "lines": [{"name": "kind", "line": 1, "value": "quotation"}],
+        "embeds": [{"name": "attachment", "at": 4, "value": attachment("storm.png")}]
+    });
+    let marked = edit("mark", excerpt.clone());
+    drop(service);
+
+    let service = open();
+    let read = service.read_document(&NOTE, &doc).unwrap().unwrap();
+    assert_eq!(read.document["excerpt"], excerpt);
+    let history = service
+        .history(&doc, None, None, NonZeroUsize::MAX)
+        .unwrap();
+    let change = history
+        .records
+        .iter()
+        .find(|change| change.data.operation_id.as_deref() == Some("mark"))
+        .unwrap();
+    let excerpt = Field("excerpt".into());
+    let changed: BTreeSet<_> = change
+        .data
+        .diff
+        .iter()
+        .filter_map(|delta| match &delta.path[..] {
+            [first, Field(member), ..] if *first == excerpt => Some(member.as_str()),
+            [Field(etag)] if etag == "etag" => None,
+            path => panic!("the edit changed {path:?}"),
+        })
+        .collect();
+    assert_eq!(changed, BTreeSet::from(["embeds", "lines", "ranges"]));
+    for (member, generation) in [
+        ("ranges", marked.generation),
+        ("lines", marked.generation),
+        ("embeds", marked.generation),
+        ("text", written.generation),
+    ] {
+        let mut path = vec![excerpt.clone(), Field(member.into())];
+        if member != "text" {
+            path.push(Index(0));
+        }
+        let blamed = service.blame(&doc, &path, None).unwrap().unwrap();
+        assert_eq!(blamed.generation, Some(generation), "{member}");
+    }
+}

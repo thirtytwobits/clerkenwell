@@ -11,9 +11,9 @@ pub use clerkenwell_schema::{
     GeneratedCollaborationFieldSpec, GeneratedCollaborationStorageKind,
     GeneratedCollaborationValueCodec, GeneratedCommandSpec, GeneratedEntityAuthoringSpec,
     GeneratedMaterializationPlan, GeneratedMutationSpec, GeneratedProjectionSpec,
-    GeneratedRemoveMode, GeneratedSnapshotMode, GeneratedTransportValue, GeneratedWriterConflict,
-    GeneratedWriterPolicy, OtherMembers, RecordConstraints, RecordMembers, SchemaConstraint,
-    SchemaConstraintValue,
+    GeneratedRangeExpand, GeneratedRangeSpec, GeneratedRemoveMode, GeneratedRichTextSpec,
+    GeneratedSnapshotMode, GeneratedTransportValue, GeneratedWriterConflict, GeneratedWriterPolicy,
+    OtherMembers, RecordConstraints, RecordMembers, SchemaConstraint, SchemaConstraintValue,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
@@ -365,6 +365,8 @@ pub struct NoteDocument {
     pub body: MimeValue,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub summary: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub excerpt: Option<NoteExcerpt>,
     pub tags: Vec<String>,
     pub pinned: bool,
     #[schemars(transform = SchemaConstraint::new("", "minimum", SchemaConstraintValue::Integer(0)))]
@@ -388,6 +390,9 @@ pub struct NoteDocument {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cover_image: Option<NoteCoverImage>,
 }
+
+/// What a piece of a note's text is.
+pub type TextClass = String;
 
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -978,6 +983,79 @@ pub struct TaskArchiveDoneResult {
 pub struct NotePreviewResult {
     #[schemars(transform = SchemaConstraint::new("", "minimum", SchemaConstraintValue::Integer(0)))]
     pub word_count: i64,
+}
+
+/// A range over the text: a run of its characters that carries a value.
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema, PartialEq)]
+#[serde(tag = "name", deny_unknown_fields)]
+pub enum NoteExcerptRange {
+    /// Named `class`.
+    #[serde(rename = "class")]
+    Class {
+        /// The UTF-16 offset of the range's first character.
+        #[schemars(transform = SchemaConstraint::new("", "minimum", SchemaConstraintValue::Integer(0)))]
+        from: i64,
+        /// The UTF-16 offset after the range's last character.
+        #[schemars(transform = SchemaConstraint::new("", "minimum", SchemaConstraintValue::Integer(0)))]
+        to: i64,
+        value: TextClass,
+    },
+    /// A run of the text that links to another note.
+    #[serde(rename = "link")]
+    Link {
+        /// The UTF-16 offset of the range's first character.
+        #[schemars(transform = SchemaConstraint::new("", "minimum", SchemaConstraintValue::Integer(0)))]
+        from: i64,
+        /// The UTF-16 offset after the range's last character.
+        #[schemars(transform = SchemaConstraint::new("", "minimum", SchemaConstraintValue::Integer(0)))]
+        to: i64,
+        value: TextClass,
+    },
+}
+
+/// A value of one line of the text.
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema, PartialEq)]
+#[serde(tag = "name", deny_unknown_fields)]
+pub enum NoteExcerptLine {
+    /// Named `kind`.
+    #[serde(rename = "kind")]
+    Kind {
+        /// The index of the line, the first line's 0.
+        #[schemars(transform = SchemaConstraint::new("", "minimum", SchemaConstraintValue::Integer(0)))]
+        line: i64,
+        value: TextClass,
+    },
+}
+
+/// A value embedded in the text, at the place of a U+FFFC.
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema, PartialEq)]
+#[serde(tag = "name", deny_unknown_fields)]
+pub enum NoteExcerptEmbed {
+    /// Named `attachment`.
+    #[serde(rename = "attachment")]
+    Attachment {
+        /// The UTF-16 offset of the value's U+FFFC.
+        #[schemars(transform = SchemaConstraint::new("", "minimum", SchemaConstraintValue::Integer(0)))]
+        at: i64,
+        value: Attachment,
+    },
+}
+
+/// The text of Note's `excerpt`, with what it holds beside its characters.
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct NoteExcerpt {
+    /// The characters. U+FFFC stands at the place of each embedded value.
+    pub text: String,
+    /// The ranges over the text.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ranges: Option<Vec<NoteExcerptRange>>,
+    /// The values of the text's lines.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lines: Option<Vec<NoteExcerptLine>>,
+    /// The values embedded in the text.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub embeds: Option<Vec<NoteExcerptEmbed>>,
 }
 
 /// Names the Note document an authoring state follows.
@@ -2118,6 +2196,7 @@ pub static NOTE_COLLABORATION_FIELDS: &[GeneratedCollaborationFieldSpec] = &[
         metadata_key: None,
         codec: GeneratedCollaborationValueCodec::Identity,
         value_schema: None,
+        rich_text: None,
         required: true,
         required_in_parent: true,
         conflict: GeneratedCollaborationConflict::Immutable,
@@ -2138,6 +2217,7 @@ pub static NOTE_COLLABORATION_FIELDS: &[GeneratedCollaborationFieldSpec] = &[
         metadata_key: None,
         codec: GeneratedCollaborationValueCodec::String,
         value_schema: None,
+        rich_text: None,
         required: true,
         required_in_parent: true,
         conflict: GeneratedCollaborationConflict::Immutable,
@@ -2158,6 +2238,7 @@ pub static NOTE_COLLABORATION_FIELDS: &[GeneratedCollaborationFieldSpec] = &[
         metadata_key: None,
         codec: GeneratedCollaborationValueCodec::String,
         value_schema: None,
+        rich_text: None,
         required: true,
         required_in_parent: true,
         conflict: GeneratedCollaborationConflict::Explicit,
@@ -2178,6 +2259,7 @@ pub static NOTE_COLLABORATION_FIELDS: &[GeneratedCollaborationFieldSpec] = &[
         metadata_key: Some("body.$mime"),
         codec: GeneratedCollaborationValueCodec::PropertyText,
         value_schema: None,
+        rich_text: None,
         required: true,
         required_in_parent: true,
         conflict: GeneratedCollaborationConflict::Merge,
@@ -2198,6 +2280,41 @@ pub static NOTE_COLLABORATION_FIELDS: &[GeneratedCollaborationFieldSpec] = &[
         metadata_key: None,
         codec: GeneratedCollaborationValueCodec::OptionalString,
         value_schema: None,
+        rich_text: None,
+        required: false,
+        required_in_parent: false,
+        conflict: GeneratedCollaborationConflict::Merge,
+        writers: &[],
+    },
+    GeneratedCollaborationFieldSpec {
+        path: "excerpt",
+        storage_kind: GeneratedCollaborationStorageKind::Text,
+        container: Some("excerpt"),
+        container_template: None,
+        key: None,
+        identity_path: None,
+        identity_variable: None,
+        order_container: None,
+        item_container_template: None,
+        metadata_container: None,
+        metadata_container_template: None,
+        metadata_key: None,
+        codec: GeneratedCollaborationValueCodec::RichText,
+        value_schema: Some("#/$defs/NoteExcerpt"),
+        rich_text: Some(&GeneratedRichTextSpec {
+            ranges: &[
+                GeneratedRangeSpec {
+                    name: "class",
+                    expand: GeneratedRangeExpand::End,
+                },
+                GeneratedRangeSpec {
+                    name: "link",
+                    expand: GeneratedRangeExpand::None,
+                },
+            ],
+            lines: &["kind"],
+            embeds: &["attachment"],
+        }),
         required: false,
         required_in_parent: false,
         conflict: GeneratedCollaborationConflict::Merge,
@@ -2218,6 +2335,7 @@ pub static NOTE_COLLABORATION_FIELDS: &[GeneratedCollaborationFieldSpec] = &[
         metadata_key: None,
         codec: GeneratedCollaborationValueCodec::StringList,
         value_schema: None,
+        rich_text: None,
         required: true,
         required_in_parent: true,
         conflict: GeneratedCollaborationConflict::Merge,
@@ -2238,6 +2356,7 @@ pub static NOTE_COLLABORATION_FIELDS: &[GeneratedCollaborationFieldSpec] = &[
         metadata_key: None,
         codec: GeneratedCollaborationValueCodec::Boolean,
         value_schema: None,
+        rich_text: None,
         required: true,
         required_in_parent: true,
         conflict: GeneratedCollaborationConflict::LastWriterWins,
@@ -2258,6 +2377,7 @@ pub static NOTE_COLLABORATION_FIELDS: &[GeneratedCollaborationFieldSpec] = &[
         metadata_key: None,
         codec: GeneratedCollaborationValueCodec::Integer,
         value_schema: None,
+        rich_text: None,
         required: true,
         required_in_parent: true,
         conflict: GeneratedCollaborationConflict::Explicit,
@@ -2278,6 +2398,7 @@ pub static NOTE_COLLABORATION_FIELDS: &[GeneratedCollaborationFieldSpec] = &[
         metadata_key: None,
         codec: GeneratedCollaborationValueCodec::Number,
         value_schema: None,
+        rich_text: None,
         required: true,
         required_in_parent: true,
         conflict: GeneratedCollaborationConflict::LastWriterWins,
@@ -2298,6 +2419,7 @@ pub static NOTE_COLLABORATION_FIELDS: &[GeneratedCollaborationFieldSpec] = &[
         metadata_key: None,
         codec: GeneratedCollaborationValueCodec::OptionalNumber,
         value_schema: None,
+        rich_text: None,
         required: false,
         required_in_parent: false,
         conflict: GeneratedCollaborationConflict::LastWriterWins,
@@ -2318,6 +2440,7 @@ pub static NOTE_COLLABORATION_FIELDS: &[GeneratedCollaborationFieldSpec] = &[
         metadata_key: None,
         codec: GeneratedCollaborationValueCodec::String,
         value_schema: None,
+        rich_text: None,
         required: true,
         required_in_parent: true,
         conflict: GeneratedCollaborationConflict::Explicit,
@@ -2341,6 +2464,7 @@ pub static NOTE_COLLABORATION_FIELDS: &[GeneratedCollaborationFieldSpec] = &[
         metadata_key: None,
         codec: GeneratedCollaborationValueCodec::String,
         value_schema: None,
+        rich_text: None,
         required: true,
         required_in_parent: true,
         conflict: GeneratedCollaborationConflict::Immutable,
@@ -2361,6 +2485,7 @@ pub static NOTE_COLLABORATION_FIELDS: &[GeneratedCollaborationFieldSpec] = &[
         metadata_key: None,
         codec: GeneratedCollaborationValueCodec::OptionalString,
         value_schema: None,
+        rich_text: None,
         required: false,
         required_in_parent: false,
         conflict: GeneratedCollaborationConflict::Explicit,
@@ -2381,6 +2506,7 @@ pub static NOTE_COLLABORATION_FIELDS: &[GeneratedCollaborationFieldSpec] = &[
         metadata_key: None,
         codec: GeneratedCollaborationValueCodec::StructuredJson,
         value_schema: Some("#/$defs/Attachment"),
+        rich_text: None,
         required: true,
         required_in_parent: true,
         conflict: GeneratedCollaborationConflict::Merge,
@@ -2401,6 +2527,7 @@ pub static NOTE_COLLABORATION_FIELDS: &[GeneratedCollaborationFieldSpec] = &[
         metadata_key: None,
         codec: GeneratedCollaborationValueCodec::StructuredJson,
         value_schema: Some("#/$defs/NoteProperties"),
+        rich_text: None,
         required: true,
         required_in_parent: true,
         conflict: GeneratedCollaborationConflict::Merge,
@@ -2421,6 +2548,7 @@ pub static NOTE_COLLABORATION_FIELDS: &[GeneratedCollaborationFieldSpec] = &[
         metadata_key: None,
         codec: GeneratedCollaborationValueCodec::StructuredJson,
         value_schema: Some("#/$defs/NoteLayout"),
+        rich_text: None,
         required: true,
         required_in_parent: true,
         conflict: GeneratedCollaborationConflict::Merge,
@@ -2441,6 +2569,7 @@ pub static NOTE_COLLABORATION_FIELDS: &[GeneratedCollaborationFieldSpec] = &[
         metadata_key: None,
         codec: GeneratedCollaborationValueCodec::StructuredJson,
         value_schema: Some("#/$defs/NoteExtras"),
+        rich_text: None,
         required: true,
         required_in_parent: true,
         conflict: GeneratedCollaborationConflict::LastWriterWins,
@@ -2461,6 +2590,7 @@ pub static NOTE_COLLABORATION_FIELDS: &[GeneratedCollaborationFieldSpec] = &[
         metadata_key: None,
         codec: GeneratedCollaborationValueCodec::StructuredJson,
         value_schema: Some("#/$defs/NoteAppearance"),
+        rich_text: None,
         required: true,
         required_in_parent: true,
         conflict: GeneratedCollaborationConflict::Merge,
@@ -2481,6 +2611,7 @@ pub static NOTE_COLLABORATION_FIELDS: &[GeneratedCollaborationFieldSpec] = &[
         metadata_key: None,
         codec: GeneratedCollaborationValueCodec::String,
         value_schema: None,
+        rich_text: None,
         required: true,
         required_in_parent: true,
         conflict: GeneratedCollaborationConflict::Explicit,
@@ -2501,6 +2632,7 @@ pub static NOTE_COLLABORATION_FIELDS: &[GeneratedCollaborationFieldSpec] = &[
         metadata_key: None,
         codec: GeneratedCollaborationValueCodec::OptionalString,
         value_schema: None,
+        rich_text: None,
         required: false,
         required_in_parent: false,
         conflict: GeneratedCollaborationConflict::Explicit,
@@ -2521,6 +2653,7 @@ pub static NOTE_COLLABORATION_FIELDS: &[GeneratedCollaborationFieldSpec] = &[
         metadata_key: None,
         codec: GeneratedCollaborationValueCodec::OptionalString,
         value_schema: None,
+        rich_text: None,
         required: false,
         required_in_parent: true,
         conflict: GeneratedCollaborationConflict::Explicit,
@@ -2541,6 +2674,7 @@ pub static NOTE_COLLABORATION_FIELDS: &[GeneratedCollaborationFieldSpec] = &[
         metadata_key: None,
         codec: GeneratedCollaborationValueCodec::OptionalString,
         value_schema: None,
+        rich_text: None,
         required: false,
         required_in_parent: false,
         conflict: GeneratedCollaborationConflict::Merge,
@@ -2561,6 +2695,7 @@ pub static NOTE_COLLABORATION_FIELDS: &[GeneratedCollaborationFieldSpec] = &[
         metadata_key: None,
         codec: GeneratedCollaborationValueCodec::OptionalString,
         value_schema: None,
+        rich_text: None,
         required: false,
         required_in_parent: true,
         conflict: GeneratedCollaborationConflict::Explicit,
@@ -2599,6 +2734,7 @@ pub static BOARD_COLLABORATION_FIELDS: &[GeneratedCollaborationFieldSpec] = &[
         metadata_key: None,
         codec: GeneratedCollaborationValueCodec::Identity,
         value_schema: None,
+        rich_text: None,
         required: true,
         required_in_parent: true,
         conflict: GeneratedCollaborationConflict::Immutable,
@@ -2619,6 +2755,7 @@ pub static BOARD_COLLABORATION_FIELDS: &[GeneratedCollaborationFieldSpec] = &[
         metadata_key: None,
         codec: GeneratedCollaborationValueCodec::String,
         value_schema: None,
+        rich_text: None,
         required: true,
         required_in_parent: true,
         conflict: GeneratedCollaborationConflict::Immutable,
@@ -2639,6 +2776,7 @@ pub static BOARD_COLLABORATION_FIELDS: &[GeneratedCollaborationFieldSpec] = &[
         metadata_key: None,
         codec: GeneratedCollaborationValueCodec::String,
         value_schema: None,
+        rich_text: None,
         required: true,
         required_in_parent: true,
         conflict: GeneratedCollaborationConflict::Explicit,
@@ -2659,6 +2797,7 @@ pub static BOARD_COLLABORATION_FIELDS: &[GeneratedCollaborationFieldSpec] = &[
         metadata_key: None,
         codec: GeneratedCollaborationValueCodec::KeyedSequence,
         value_schema: None,
+        rich_text: None,
         required: true,
         required_in_parent: true,
         conflict: GeneratedCollaborationConflict::Merge,
@@ -2679,6 +2818,7 @@ pub static BOARD_COLLABORATION_FIELDS: &[GeneratedCollaborationFieldSpec] = &[
         metadata_key: None,
         codec: GeneratedCollaborationValueCodec::Identity,
         value_schema: None,
+        rich_text: None,
         required: true,
         required_in_parent: true,
         conflict: GeneratedCollaborationConflict::Immutable,
@@ -2699,6 +2839,7 @@ pub static BOARD_COLLABORATION_FIELDS: &[GeneratedCollaborationFieldSpec] = &[
         metadata_key: None,
         codec: GeneratedCollaborationValueCodec::String,
         value_schema: None,
+        rich_text: None,
         required: true,
         required_in_parent: true,
         conflict: GeneratedCollaborationConflict::Explicit,
@@ -2719,6 +2860,7 @@ pub static BOARD_COLLABORATION_FIELDS: &[GeneratedCollaborationFieldSpec] = &[
         metadata_key: None,
         codec: GeneratedCollaborationValueCodec::OptionalNumber,
         value_schema: None,
+        rich_text: None,
         required: false,
         required_in_parent: false,
         conflict: GeneratedCollaborationConflict::LastWriterWins,
@@ -2739,6 +2881,7 @@ pub static BOARD_COLLABORATION_FIELDS: &[GeneratedCollaborationFieldSpec] = &[
         metadata_key: None,
         codec: GeneratedCollaborationValueCodec::KeyedSequence,
         value_schema: None,
+        rich_text: None,
         required: true,
         required_in_parent: true,
         conflict: GeneratedCollaborationConflict::Merge,
@@ -2759,6 +2902,7 @@ pub static BOARD_COLLABORATION_FIELDS: &[GeneratedCollaborationFieldSpec] = &[
         metadata_key: None,
         codec: GeneratedCollaborationValueCodec::Identity,
         value_schema: None,
+        rich_text: None,
         required: true,
         required_in_parent: true,
         conflict: GeneratedCollaborationConflict::Immutable,
@@ -2779,6 +2923,7 @@ pub static BOARD_COLLABORATION_FIELDS: &[GeneratedCollaborationFieldSpec] = &[
         metadata_key: None,
         codec: GeneratedCollaborationValueCodec::String,
         value_schema: None,
+        rich_text: None,
         required: true,
         required_in_parent: true,
         conflict: GeneratedCollaborationConflict::Merge,
@@ -2799,6 +2944,7 @@ pub static BOARD_COLLABORATION_FIELDS: &[GeneratedCollaborationFieldSpec] = &[
         metadata_key: None,
         codec: GeneratedCollaborationValueCodec::Boolean,
         value_schema: None,
+        rich_text: None,
         required: true,
         required_in_parent: true,
         conflict: GeneratedCollaborationConflict::LastWriterWins,
@@ -2819,6 +2965,7 @@ pub static BOARD_COLLABORATION_FIELDS: &[GeneratedCollaborationFieldSpec] = &[
         metadata_key: Some("note.$mime"),
         codec: GeneratedCollaborationValueCodec::PropertyText,
         value_schema: None,
+        rich_text: None,
         required: true,
         required_in_parent: true,
         conflict: GeneratedCollaborationConflict::Merge,
@@ -2839,6 +2986,7 @@ pub static BOARD_COLLABORATION_FIELDS: &[GeneratedCollaborationFieldSpec] = &[
         metadata_key: None,
         codec: GeneratedCollaborationValueCodec::StringList,
         value_schema: None,
+        rich_text: None,
         required: false,
         required_in_parent: false,
         conflict: GeneratedCollaborationConflict::Merge,
@@ -2859,6 +3007,7 @@ pub static BOARD_COLLABORATION_FIELDS: &[GeneratedCollaborationFieldSpec] = &[
         metadata_key: None,
         codec: GeneratedCollaborationValueCodec::KeyedSequence,
         value_schema: None,
+        rich_text: None,
         required: false,
         required_in_parent: false,
         conflict: GeneratedCollaborationConflict::Merge,
@@ -2879,6 +3028,7 @@ pub static BOARD_COLLABORATION_FIELDS: &[GeneratedCollaborationFieldSpec] = &[
         metadata_key: None,
         codec: GeneratedCollaborationValueCodec::Identity,
         value_schema: None,
+        rich_text: None,
         required: false,
         required_in_parent: true,
         conflict: GeneratedCollaborationConflict::Immutable,
@@ -2899,6 +3049,7 @@ pub static BOARD_COLLABORATION_FIELDS: &[GeneratedCollaborationFieldSpec] = &[
         metadata_key: None,
         codec: GeneratedCollaborationValueCodec::String,
         value_schema: None,
+        rich_text: None,
         required: false,
         required_in_parent: true,
         conflict: GeneratedCollaborationConflict::Immutable,
@@ -2919,6 +3070,7 @@ pub static BOARD_COLLABORATION_FIELDS: &[GeneratedCollaborationFieldSpec] = &[
         metadata_key: None,
         codec: GeneratedCollaborationValueCodec::OptionalNumber,
         value_schema: None,
+        rich_text: None,
         required: false,
         required_in_parent: false,
         conflict: GeneratedCollaborationConflict::LastWriterWins,
@@ -2942,6 +3094,7 @@ pub static BOARD_COLLABORATION_FIELDS: &[GeneratedCollaborationFieldSpec] = &[
         metadata_key: None,
         codec: GeneratedCollaborationValueCodec::KeyedSequence,
         value_schema: None,
+        rich_text: None,
         required: false,
         required_in_parent: true,
         conflict: GeneratedCollaborationConflict::Merge,
@@ -2962,6 +3115,7 @@ pub static BOARD_COLLABORATION_FIELDS: &[GeneratedCollaborationFieldSpec] = &[
         metadata_key: None,
         codec: GeneratedCollaborationValueCodec::Identity,
         value_schema: None,
+        rich_text: None,
         required: false,
         required_in_parent: true,
         conflict: GeneratedCollaborationConflict::Immutable,
@@ -2982,6 +3136,7 @@ pub static BOARD_COLLABORATION_FIELDS: &[GeneratedCollaborationFieldSpec] = &[
         metadata_key: None,
         codec: GeneratedCollaborationValueCodec::String,
         value_schema: None,
+        rich_text: None,
         required: false,
         required_in_parent: true,
         conflict: GeneratedCollaborationConflict::Merge,
@@ -3002,6 +3157,7 @@ pub static BOARD_COLLABORATION_FIELDS: &[GeneratedCollaborationFieldSpec] = &[
         metadata_key: None,
         codec: GeneratedCollaborationValueCodec::Boolean,
         value_schema: None,
+        rich_text: None,
         required: false,
         required_in_parent: true,
         conflict: GeneratedCollaborationConflict::Immutable,
@@ -3022,6 +3178,7 @@ pub static BOARD_COLLABORATION_FIELDS: &[GeneratedCollaborationFieldSpec] = &[
         metadata_key: Some("note.$mime"),
         codec: GeneratedCollaborationValueCodec::PropertyText,
         value_schema: None,
+        rich_text: None,
         required: false,
         required_in_parent: true,
         conflict: GeneratedCollaborationConflict::Merge,
@@ -3042,6 +3199,7 @@ pub static BOARD_COLLABORATION_FIELDS: &[GeneratedCollaborationFieldSpec] = &[
         metadata_key: None,
         codec: GeneratedCollaborationValueCodec::StringList,
         value_schema: None,
+        rich_text: None,
         required: false,
         required_in_parent: false,
         conflict: GeneratedCollaborationConflict::Merge,
@@ -3080,6 +3238,7 @@ pub static OUTLINE_COLLABORATION_FIELDS: &[GeneratedCollaborationFieldSpec] = &[
         metadata_key: None,
         codec: GeneratedCollaborationValueCodec::Identity,
         value_schema: None,
+        rich_text: None,
         required: true,
         required_in_parent: true,
         conflict: GeneratedCollaborationConflict::Immutable,
@@ -3100,6 +3259,7 @@ pub static OUTLINE_COLLABORATION_FIELDS: &[GeneratedCollaborationFieldSpec] = &[
         metadata_key: None,
         codec: GeneratedCollaborationValueCodec::String,
         value_schema: None,
+        rich_text: None,
         required: true,
         required_in_parent: true,
         conflict: GeneratedCollaborationConflict::Immutable,
@@ -3120,6 +3280,7 @@ pub static OUTLINE_COLLABORATION_FIELDS: &[GeneratedCollaborationFieldSpec] = &[
         metadata_key: None,
         codec: GeneratedCollaborationValueCodec::String,
         value_schema: None,
+        rich_text: None,
         required: true,
         required_in_parent: true,
         conflict: GeneratedCollaborationConflict::Explicit,
@@ -3140,6 +3301,7 @@ pub static OUTLINE_COLLABORATION_FIELDS: &[GeneratedCollaborationFieldSpec] = &[
         metadata_key: None,
         codec: GeneratedCollaborationValueCodec::KeyedSequence,
         value_schema: None,
+        rich_text: None,
         required: true,
         required_in_parent: true,
         conflict: GeneratedCollaborationConflict::Merge,
@@ -3160,6 +3322,7 @@ pub static OUTLINE_COLLABORATION_FIELDS: &[GeneratedCollaborationFieldSpec] = &[
         metadata_key: None,
         codec: GeneratedCollaborationValueCodec::Identity,
         value_schema: None,
+        rich_text: None,
         required: true,
         required_in_parent: true,
         conflict: GeneratedCollaborationConflict::Immutable,
@@ -3180,6 +3343,7 @@ pub static OUTLINE_COLLABORATION_FIELDS: &[GeneratedCollaborationFieldSpec] = &[
         metadata_key: None,
         codec: GeneratedCollaborationValueCodec::Identity,
         value_schema: None,
+        rich_text: None,
         required: false,
         required_in_parent: false,
         conflict: GeneratedCollaborationConflict::LastWriterWins,
@@ -3200,6 +3364,7 @@ pub static OUTLINE_COLLABORATION_FIELDS: &[GeneratedCollaborationFieldSpec] = &[
         metadata_key: None,
         codec: GeneratedCollaborationValueCodec::String,
         value_schema: None,
+        rich_text: None,
         required: true,
         required_in_parent: true,
         conflict: GeneratedCollaborationConflict::Merge,
@@ -3220,6 +3385,7 @@ pub static OUTLINE_COLLABORATION_FIELDS: &[GeneratedCollaborationFieldSpec] = &[
         metadata_key: None,
         codec: GeneratedCollaborationValueCodec::Boolean,
         value_schema: None,
+        rich_text: None,
         required: true,
         required_in_parent: true,
         conflict: GeneratedCollaborationConflict::LastWriterWins,
@@ -3240,6 +3406,7 @@ pub static OUTLINE_COLLABORATION_FIELDS: &[GeneratedCollaborationFieldSpec] = &[
         metadata_key: None,
         codec: GeneratedCollaborationValueCodec::OptionalString,
         value_schema: None,
+        rich_text: None,
         required: false,
         required_in_parent: false,
         conflict: GeneratedCollaborationConflict::LastWriterWins,

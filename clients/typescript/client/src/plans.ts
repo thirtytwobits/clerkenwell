@@ -27,6 +27,7 @@ export type CollaborationValueCodec =
   | "string"
   | "optionalString"
   | "propertyText"
+  | "richText"
   | "stringList"
   | "structuredJson"
   | "identity"
@@ -72,6 +73,20 @@ export interface CollaborationFieldStorage {
   readonly metadataKey?: string;
 }
 
+/** How a range of a rich text grows when text is inserted at its start or its end. */
+export type RichTextRangeExpand = "none" | "start" | "end" | "both";
+
+/** A value a rich text field declares: the schema of what it carries. */
+export interface RichTextValueDeclaration {
+  readonly value: unknown;
+  readonly description?: string;
+}
+
+/** A range a rich text field declares. */
+export interface RichTextRangeDeclaration extends RichTextValueDeclaration {
+  readonly expand: RichTextRangeExpand;
+}
+
 export interface CollaborationFieldPlan {
   /** Dotted wire path; `*` stands for one item of the enclosing keyed sequence or tree. */
   readonly path: string;
@@ -79,6 +94,12 @@ export interface CollaborationFieldPlan {
   readonly value: {
     readonly codec: CollaborationValueCodec;
     readonly schema?: { readonly $ref: string };
+    /** A rich text's ranges, by name. */
+    readonly ranges?: Readonly<Record<string, RichTextRangeDeclaration>>;
+    /** A rich text's line values, by name. */
+    readonly lines?: Readonly<Record<string, RichTextValueDeclaration>>;
+    /** A rich text's embedded values, by name. */
+    readonly embeds?: Readonly<Record<string, RichTextValueDeclaration>>;
   };
   /** Every segment of the path is required, so the field is in every document. */
   readonly required: boolean;

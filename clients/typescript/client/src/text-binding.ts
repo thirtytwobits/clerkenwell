@@ -15,16 +15,69 @@ export interface TextSelection {
   readonly affinity?: -1 | 1;
 }
 
+/** A range over a rich text: a run of its characters that carries a value. */
+export interface TextRange {
+  readonly name: string;
+  readonly value: string;
+  readonly from: number;
+  readonly to: number;
+}
+
+/** A value of one line of a rich text, the first line's 0. */
+export interface TextLineValue {
+  readonly name: string;
+  readonly line: number;
+  readonly value: unknown;
+}
+
+/** A value embedded in a rich text, at the place of a U+FFFC. */
+export interface TextEmbed {
+  readonly name: string;
+  readonly at: number;
+  readonly value: unknown;
+}
+
+/**
+ * The ranges, line values and embedded values of a rich text, each in the
+ * order of its place.
+ */
+export interface TextMarks {
+  readonly ranges: readonly TextRange[];
+  readonly lines: readonly TextLineValue[];
+  readonly embeds: readonly TextEmbed[];
+}
+
+/**
+ * A change to a rich text's marks, at places in the text an edit leaves:
+ * setting or clearing a range over a run of characters, giving a line a value
+ * or removing it with `null`, or embedding a value at a U+FFFC.
+ */
+export type TextMarkEdit =
+  | {
+    readonly kind: "range";
+    readonly name: string;
+    readonly value: string;
+    readonly from: number;
+    readonly to: number;
+    readonly set: boolean;
+  }
+  | { readonly kind: "line"; readonly name: string; readonly line: number; readonly value: unknown }
+  | { readonly kind: "embed"; readonly name: string; readonly at: number; readonly value: unknown };
+
 export interface TextBindingChange {
   readonly revision: number;
   readonly changes: readonly TextEdit[];
   readonly origin: "local" | "remote" | "history";
   readonly available: boolean;
+  /** Whether the text's marks may have changed; {@link TextBinding.readMarks} reads them. */
+  readonly marksChanged: boolean;
 }
 
 export interface TextBinding {
   readonly revision: number;
   readonly available: boolean;
+  /** Whether the field holds marks: whether it is a rich text field. */
+  readonly holdsMarks: boolean;
   /**
    * The undo group an edit joins by naming it. `null` where the next edit
    * starts an undo group whatever it names.
@@ -32,6 +85,8 @@ export interface TextBinding {
   readonly group: string | null;
   /** Initial attachment and explicit capture only; edits are delivered as ranges. */
   read(): string;
+  /** The marks of a rich text field; a plain text field has none. */
+  readMarks(): TextMarks;
   subscribe(listener: (change: TextBindingChange) => void): () => void;
   edit(input: {
     baseRevision: number;
@@ -40,6 +95,12 @@ export interface TextBinding {
     selectionAfter: TextSelection;
     /** Consecutive typing shares a group; paste/composition use distinct groups. */
     group: string;
+    /**
+     * Changes to a rich text's marks, made after `changes` and at places in
+     * the text they leave. Each U+FFFC `changes` insert into a field that
+     * embeds values needs an embedded value.
+     */
+    marks?: readonly TextMarkEdit[];
   }): void;
   undo(selection: TextSelection): TextSelection | null;
   redo(selection: TextSelection): TextSelection | null;

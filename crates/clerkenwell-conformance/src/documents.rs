@@ -328,6 +328,7 @@ fn complete_required_members(
         let empty = match field.codec {
             GeneratedCollaborationValueCodec::String
             | GeneratedCollaborationValueCodec::OptionalString => Value::String(String::new()),
+            GeneratedCollaborationValueCodec::RichText => serde_json::json!({ "text": "" }),
             GeneratedCollaborationValueCodec::StringList
             | GeneratedCollaborationValueCodec::KeyedSequence => Value::Array(Vec::new()),
             GeneratedCollaborationValueCodec::StructuredJson
@@ -383,10 +384,10 @@ pub fn text_targets(
             if document.pointer(&at).is_none() {
                 continue;
             }
-            let pointer = if field.codec == GeneratedCollaborationValueCodec::PropertyText {
-                format!("{at}/value")
-            } else {
-                at
+            let pointer = match field.codec {
+                GeneratedCollaborationValueCodec::PropertyText => format!("{at}/value"),
+                GeneratedCollaborationValueCodec::RichText => format!("{at}/text"),
+                _ => at,
             };
             targets.push(TextTarget {
                 field: field.path,

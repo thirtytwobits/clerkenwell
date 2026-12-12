@@ -99,6 +99,7 @@ field clerkenwell_schema::GeneratedCollaborationFieldSpec::order_container: Opti
 field clerkenwell_schema::GeneratedCollaborationFieldSpec::path: &'static str
 field clerkenwell_schema::GeneratedCollaborationFieldSpec::required: bool
 field clerkenwell_schema::GeneratedCollaborationFieldSpec::required_in_parent: bool
+field clerkenwell_schema::GeneratedCollaborationFieldSpec::rich_text: Option<&'static GeneratedRichTextSpec>
 field clerkenwell_schema::GeneratedCollaborationFieldSpec::storage_kind: GeneratedCollaborationStorageKind
 field clerkenwell_schema::GeneratedCollaborationFieldSpec::value_schema: Option<&'static str>
 fn clerkenwell_schema::GeneratedCollaborationFieldSpec::writer_conflict(&self, kind: ActorKind) -> Option<GeneratedWriterPolicy>
@@ -127,6 +128,7 @@ variant clerkenwell_schema::GeneratedCollaborationValueCodec::Number
 variant clerkenwell_schema::GeneratedCollaborationValueCodec::OptionalNumber
 variant clerkenwell_schema::GeneratedCollaborationValueCodec::OptionalString
 variant clerkenwell_schema::GeneratedCollaborationValueCodec::PropertyText
+variant clerkenwell_schema::GeneratedCollaborationValueCodec::RichText
 variant clerkenwell_schema::GeneratedCollaborationValueCodec::String
 variant clerkenwell_schema::GeneratedCollaborationValueCodec::StringList
 variant clerkenwell_schema::GeneratedCollaborationValueCodec::StructuredJson
@@ -166,10 +168,26 @@ field clerkenwell_schema::GeneratedProjectionSpec::materialization: GeneratedMat
 field clerkenwell_schema::GeneratedProjectionSpec::name: &'static str
 field clerkenwell_schema::GeneratedProjectionSpec::params_schema: &'static str
 field clerkenwell_schema::GeneratedProjectionSpec::snapshot_schema: &'static str
+enum clerkenwell_schema::GeneratedRangeExpand
+derive clerkenwell_schema::GeneratedRangeExpand: Clone, Copy, Debug, Eq, PartialEq
+variant clerkenwell_schema::GeneratedRangeExpand::Both
+variant clerkenwell_schema::GeneratedRangeExpand::End
+variant clerkenwell_schema::GeneratedRangeExpand::None
+variant clerkenwell_schema::GeneratedRangeExpand::Start
+struct clerkenwell_schema::GeneratedRangeSpec
+derive clerkenwell_schema::GeneratedRangeSpec: Clone, Copy, Debug, Eq, PartialEq
+field clerkenwell_schema::GeneratedRangeSpec::expand: GeneratedRangeExpand
+field clerkenwell_schema::GeneratedRangeSpec::name: &'static str
 enum clerkenwell_schema::GeneratedRemoveMode
 derive clerkenwell_schema::GeneratedRemoveMode: Clone, Copy, Debug, Eq, PartialEq
 variant clerkenwell_schema::GeneratedRemoveMode::NullField(&'static str)
 variant clerkenwell_schema::GeneratedRemoveMode::NullSnapshot
+struct clerkenwell_schema::GeneratedRichTextSpec
+derive clerkenwell_schema::GeneratedRichTextSpec: Clone, Copy, Debug, Eq, PartialEq
+field clerkenwell_schema::GeneratedRichTextSpec::embeds: &'static [&'static str]
+field clerkenwell_schema::GeneratedRichTextSpec::lines: &'static [&'static str]
+fn clerkenwell_schema::GeneratedRichTextSpec::range(&self, name: &str) -> Option<&GeneratedRangeSpec>
+field clerkenwell_schema::GeneratedRichTextSpec::ranges: &'static [GeneratedRangeSpec]
 enum clerkenwell_schema::GeneratedSnapshotMode
 derive clerkenwell_schema::GeneratedSnapshotMode: Clone, Copy, Debug, Eq, PartialEq
 variant clerkenwell_schema::GeneratedSnapshotMode::Field(&'static str)

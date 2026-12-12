@@ -8,6 +8,7 @@
 mod changes;
 mod policy;
 mod reversal;
+mod rich_text;
 mod substrate;
 mod tree;
 pub use changes::document_changes;
@@ -491,6 +492,9 @@ impl CollaborationReplica {
 
     /// Prepare operations replacing exactly the captured text. An empty replacement
     /// consumes those characters; concurrent insertions survive import of the result.
+    /// In a rich text field the operations are the edits between the captured text
+    /// and the replacement, so a character both hold keeps its ranges, line values
+    /// and embedded value.
     /// Preparation is read-only. The owner must durably accept and deduplicate its
     /// command before publishing these operations, and reject overlapping consumption.
     /// Retain the returned payload for retries; preparing again creates new operation IDs.
@@ -514,7 +518,11 @@ impl CollaborationReplica {
             return Err(CollaborationReplicaError::TextCaptureMismatch);
         }
         let version = branch.oplog_vv();
-        substrate::replace_all_text(&text, replacement).map_err(update_error)?;
+        if substrate::is_rich_text(self.plan, field_path) {
+            substrate::write_text(&text, field_path, replacement)?;
+        } else {
+            substrate::replace_all_text(&text, replacement).map_err(update_error)?;
+        }
         branch.commit();
         Ok(BASE64.encode(
             branch
