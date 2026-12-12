@@ -570,8 +570,9 @@ where
     /// `interrupted` and every connection's upgrade with `503 Service
     /// Unavailable`. Once each running command has finished and been answered
     /// on its connection, every connection is sent a Close frame and ends.
-    /// Resolves when the last connection has ended. The application ends its
-    /// own long work as it shuts down, and bounds the wait itself.
+    /// Resolves when the last connection has ended and the host has been told
+    /// each session ended. The application ends its own long work as it shuts
+    /// down, and bounds the wait itself.
     ///
     /// The shutdown goes on when this future is dropped, and every call
     /// resolves once it has ended.
@@ -704,7 +705,7 @@ where
     ) {
         let Admitted {
             mut published,
-            serving: _serving,
+            serving,
         } = admitted;
         let origin = self.connections.fetch_add(1, Ordering::Relaxed);
         let ending = Arc::new(Ending {
@@ -790,6 +791,10 @@ where
                 break;
             }
         }
+        // The host is told the session ended before the session stops being
+        // counted, so a shutdown resolves after the host has been told.
+        drop(ending);
+        drop(serving);
     }
 
     /// Starts the command `request` names as `ticket` of `origin`, the

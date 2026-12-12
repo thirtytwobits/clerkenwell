@@ -1,5 +1,5 @@
 // Session protocol contracts exercised by each transport.
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::num::NonZeroUsize;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -530,6 +530,32 @@ async fn the_host_is_told_once_a_connection_has_ended() {
     server.application().connection_ended().await;
     let connection = server.application().callers()[0].expect("a connection");
     assert_eq!(server.application().ended(), [connection]);
+}
+
+// A shutdown resolves once the host has been told each session ended: the
+// session a client ended itself and the session the shutdown closed. The test
+// reads what the host was told as soon as the shutdown resolves, with no wait.
+#[tokio::test]
+async fn a_shutdown_resolves_once_the_host_has_been_told_each_session_ended() {
+    let (url, server) = start(8).await;
+    let mut ended = connect(&url).await;
+    let mut open = connect(&url).await;
+    reset(&mut ended, 1, "a").await;
+    reset(&mut open, 1, "a").await;
+    disconnect(ended).await;
+
+    server.shut_down().await;
+
+    let told = server.application().ended();
+    let connections: HashSet<_> = server
+        .application()
+        .callers()
+        .into_iter()
+        .flatten()
+        .collect();
+    assert_eq!(told.len(), 2);
+    assert_eq!(told.into_iter().collect::<HashSet<_>>(), connections);
+    assert!(closed(&mut open).await);
 }
 
 #[tokio::test]
