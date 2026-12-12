@@ -367,6 +367,11 @@ fn mark_variant(member: &str, tag: &str, declaration: &Json) -> Json {
     };
     let mut properties = Object::new();
     let mut required = vec!["value"];
+    let value_description = match member {
+        "ranges" => "The range's value.",
+        "lines" => "The line's value.",
+        _ => "The embedded value.",
+    };
     match member {
         "ranges" => {
             properties.insert(
@@ -388,10 +393,13 @@ fn mark_variant(member: &str, tag: &str, declaration: &Json) -> Json {
             required.push("at");
         }
     }
-    properties.insert(
-        "value",
-        declaration.get("value").cloned().unwrap_or(Json::Null),
-    );
+    let mut value = declaration
+        .get("value")
+        .and_then(Json::as_object)
+        .cloned()
+        .unwrap_or_default();
+    value.insert("description", value_description.into());
+    properties.insert("value", value.into());
     let description = declaration
         .get("description")
         .and_then(Json::as_str)
