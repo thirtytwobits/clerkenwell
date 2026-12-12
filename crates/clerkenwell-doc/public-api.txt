@@ -12,6 +12,7 @@ fn clerkenwell_doc::CollaborationReplica::debug(&self) -> CollaborationReplicaDe
 fn clerkenwell_doc::CollaborationReplica::export_incremental_update_base64(&self, accepted_frontier_base64: &str) -> Result<String, CollaborationReplicaError>
 fn clerkenwell_doc::CollaborationReplica::export_shallow_snapshot_base64(&self, base: Option<&str>) -> Result<String, CollaborationReplicaError>
 fn clerkenwell_doc::CollaborationReplica::export_update_base64(&self) -> Result<String, CollaborationReplicaError>
+fn clerkenwell_doc::CollaborationReplica::export_update_between_base64(&self, before_base64: &str, after_base64: &str) -> Result<String, CollaborationReplicaError>
 fn clerkenwell_doc::CollaborationReplica::export_update_since_version_base64(&self, version: &BTreeMap<u64, u64>) -> Result<String, CollaborationReplicaError>
 fn clerkenwell_doc::CollaborationReplica::from_document(plan: &'static GeneratedCollaborationEntitySpec, document: &Value, peer: u64) -> Result<Self, CollaborationReplicaError>
 fn clerkenwell_doc::CollaborationReplica::from_versioned_update_base64(plan: &'static GeneratedCollaborationEntitySpec, schema_version: u32, update_base64: &str) -> Result<Self, CollaborationReplicaError>

@@ -298,4 +298,5 @@ mod tests {
     }
 
     crate::collaboration_storage_conformance!(harness = MemoryHarness::default());
+    crate::collaboration_merge_conformance!(harness = MemoryHarness::default());
 }

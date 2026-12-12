@@ -208,20 +208,20 @@ impl DocumentWatch {
     }
 }
 
-impl CollaborationService {
-    pub(super) fn deleted_head(
-        &self,
-        source: &str,
-        bytes: &[u8],
-    ) -> StoreResult<Option<HistoryNode>> {
-        Ok(self.deleted(source, bytes)?.map(|(head, _)| head))
-    }
+/// The journals a storage keeps for the store named `source`: each block
+/// read from the storage and checked against its digest and its place.
+#[derive(Clone, Copy)]
+pub(super) struct Journals<'a> {
+    pub storage: &'a dyn CollaborationStoragePort,
+    pub source: &'a str,
+}
 
+impl Journals<'_> {
     /// The head of the journal the tombstone `bytes` holds, with what its
     /// deletion removed when the tombstone keeps it. `None` when `bytes` is
     /// no tombstone.
     pub(super) fn deleted(
-        &self,
+        self,
         source: &str,
         bytes: &[u8],
     ) -> StoreResult<Option<(HistoryNode, Option<Removed>)>> {
@@ -240,6 +240,229 @@ impl CollaborationService {
         }
         self.validate_node(&doc, &node)?;
         Ok(Some((node, removed)))
+    }
+
+    pub(super) fn validate_node(
+        self,
+        doc: &CollaborationDocumentId,
+        node: &HistoryNode,
+    ) -> StoreResult<()> {
+        let event = &node.event;
+        if event.source != self.source
+            || event.data.entity != doc.entity
+            || event.data.resource_id != doc.resource_id
+            || event.data.incarnation.trim().is_empty()
+            || event.generation.is_none()
+            || event.data.sequence == 0
+            || (event.data.sequence > 1) != node.previous.is_some()
+            || node.first_generation.is_some_and(|first| {
+                event
+                    .generation
+                    .and_then(|g| g.checked_sub(first))
+                    .is_none_or(|offset| offset >= event.data.sequence)
+            })
+        {
+            return Err(corrupt_state(
+                doc,
+                "journal record has an invalid document cursor",
+            ));
+        }
+        Ok(())
+    }
+
+    pub(super) fn previous(
+        self,
+        doc: &CollaborationDocumentId,
+        node: &HistoryNode,
+    ) -> StoreResult<Option<HistoryNode>> {
+        let Some(digest) = node.previous else {
+            return Ok(None);
+        };
+        self.read_link(
+            doc,
+            digest,
+            node.event
+                .data
+                .sequence
+                .checked_sub(1)
+                .ok_or_else(|| corrupt_state(doc, "invalid history sequence"))?,
+        )
+        .map(Some)
+    }
+
+    pub(super) fn read_link(
+        self,
+        doc: &CollaborationDocumentId,
+        digest: [u8; 32],
+        sequence: u64,
+    ) -> StoreResult<HistoryNode> {
+        Ok(self.read_block(doc, digest, sequence)?.1)
+    }
+
+    /// The block `digest` names, checked against that name, and the node it
+    /// holds, which is at `sequence` of `doc`'s journal.
+    pub(super) fn read_block(
+        self,
+        doc: &CollaborationDocumentId,
+        digest: [u8; 32],
+        sequence: u64,
+    ) -> StoreResult<(Vec<u8>, HistoryNode)> {
+        let bytes = self.storage.history_block(doc, digest)?;
+        if Sha256::digest(&bytes)[..] != digest {
+            return Err(corrupt_state(doc, "history checksum mismatch"));
+        }
+        let linked: HistoryNode =
+            serde_json::from_slice(&bytes).map_err(|e| corrupt_state(doc, e.to_string()))?;
+        self.validate_node(doc, &linked)?;
+        if linked.event.data.sequence != sequence {
+            return Err(corrupt_state(doc, "discontinuous history sequence"));
+        }
+        Ok((bytes, linked))
+    }
+
+    /// What `doc`'s journal under `head` holds that a store whose journal of
+    /// `doc` ends at the event `known` lacks: every event after `known`, and
+    /// the block of `known` and of each event after it but the head's, which
+    /// an envelope holds. With no `known`, or one this journal does not
+    /// hold, that is the whole journal.
+    pub(super) fn journal_since(
+        self,
+        doc: &CollaborationDocumentId,
+        head: &HistoryNode,
+        known: Option<&ChangeEvent>,
+    ) -> StoreResult<JournalSince> {
+        let mut since = JournalSince::default();
+        if known == Some(&head.event) {
+            return Ok(since);
+        }
+        self.validate_node(doc, head)?;
+        since.events.push(JournalPosition::of(&head.event));
+        let (mut link, mut sequence) = (head.previous, head.event.data.sequence);
+        while let Some(digest) = link {
+            sequence -= 1;
+            let (bytes, node) = self.read_block(doc, digest, sequence)?;
+            since.blocks.push((digest, bytes));
+            if known == Some(&node.event) {
+                break;
+            }
+            since.events.push(JournalPosition::of(&node.event));
+            link = node.previous;
+        }
+        since.blocks.reverse();
+        since.events.reverse();
+        Ok(since)
+    }
+
+    /// The content address at an earlier sequence of this fixed head.
+    pub(super) fn ancestor_link(
+        self,
+        doc: &CollaborationDocumentId,
+        head: &HistoryNode,
+        target: u64,
+    ) -> StoreResult<[u8; 32]> {
+        let mut loaded;
+        let mut node = head;
+        loop {
+            let sequence = node.event.data.sequence;
+            if target == 0 || target >= sequence {
+                return Err(corrupt_state(doc, "invalid journal index"));
+            }
+            let skip_to = sequence & (sequence - 1);
+            let (next, digest) = match node.skip {
+                Some(digest) if skip_to >= target => (skip_to, digest),
+                _ => (
+                    sequence - 1,
+                    node.previous
+                        .ok_or_else(|| corrupt_state(doc, "missing journal predecessor"))?,
+                ),
+            };
+            if next == target {
+                return Ok(digest);
+            }
+            loaded = self.read_link(doc, digest, next)?;
+            node = &loaded;
+        }
+    }
+
+    pub(super) fn seek(
+        self,
+        doc: &CollaborationDocumentId,
+        node: HistoryNode,
+        target: u64,
+    ) -> StoreResult<HistoryNode> {
+        if node.event.data.sequence == target {
+            return Ok(node);
+        }
+        let digest = self.ancestor_link(doc, &node, target)?;
+        self.read_link(doc, digest, target)
+    }
+}
+
+impl CollaborationService {
+    /// The journals this store's storage keeps.
+    pub(super) fn journals(&self) -> Journals<'_> {
+        Journals {
+            storage: self.storage.as_ref(),
+            source: &self.source,
+        }
+    }
+
+    /// The head of the journal the tombstone `bytes` holds, with what its
+    /// deletion removed when the tombstone keeps it. `None` when `bytes` is
+    /// no tombstone.
+    pub(super) fn deleted(
+        &self,
+        source: &str,
+        bytes: &[u8],
+    ) -> StoreResult<Option<(HistoryNode, Option<Removed>)>> {
+        self.journals().deleted(source, bytes)
+    }
+
+    fn validate_node(&self, doc: &CollaborationDocumentId, node: &HistoryNode) -> StoreResult<()> {
+        self.journals().validate_node(doc, node)
+    }
+
+    fn previous(
+        &self,
+        doc: &CollaborationDocumentId,
+        node: &HistoryNode,
+    ) -> StoreResult<Option<HistoryNode>> {
+        self.journals().previous(doc, node)
+    }
+
+    pub(super) fn journal_since(
+        &self,
+        doc: &CollaborationDocumentId,
+        head: &HistoryNode,
+        known: Option<&ChangeEvent>,
+    ) -> StoreResult<JournalSince> {
+        self.journals().journal_since(doc, head, known)
+    }
+
+    fn ancestor_link(
+        &self,
+        doc: &CollaborationDocumentId,
+        head: &HistoryNode,
+        target: u64,
+    ) -> StoreResult<[u8; 32]> {
+        self.journals().ancestor_link(doc, head, target)
+    }
+
+    fn seek(
+        &self,
+        doc: &CollaborationDocumentId,
+        node: HistoryNode,
+        target: u64,
+    ) -> StoreResult<HistoryNode> {
+        self.journals().seek(doc, node, target)
+    }
+
+    pub(super) fn deleted_head(
+        &self,
+        source: &str,
+        bytes: &[u8],
+    ) -> StoreResult<Option<HistoryNode>> {
+        Ok(self.deleted(source, bytes)?.map(|(head, _)| head))
     }
 
     /// Inspection and recovery keep damaged tombstones available as stored evidence.
@@ -290,113 +513,6 @@ impl CollaborationService {
         Ok(())
     }
 
-    fn validate_node(&self, doc: &CollaborationDocumentId, node: &HistoryNode) -> StoreResult<()> {
-        let event = &node.event;
-        if event.source != self.source.as_ref()
-            || event.data.entity != doc.entity
-            || event.data.resource_id != doc.resource_id
-            || event.data.incarnation.trim().is_empty()
-            || event.generation.is_none()
-            || event.data.sequence == 0
-            || (event.data.sequence > 1) != node.previous.is_some()
-            || node.first_generation.is_some_and(|first| {
-                event
-                    .generation
-                    .and_then(|g| g.checked_sub(first))
-                    .is_none_or(|offset| offset >= event.data.sequence)
-            })
-        {
-            return Err(corrupt_state(
-                doc,
-                "journal record has an invalid document cursor",
-            ));
-        }
-        Ok(())
-    }
-
-    fn previous(
-        &self,
-        doc: &CollaborationDocumentId,
-        node: &HistoryNode,
-    ) -> StoreResult<Option<HistoryNode>> {
-        let Some(digest) = node.previous else {
-            return Ok(None);
-        };
-        self.read_link(
-            doc,
-            digest,
-            node.event
-                .data
-                .sequence
-                .checked_sub(1)
-                .ok_or_else(|| corrupt_state(doc, "invalid history sequence"))?,
-        )
-        .map(Some)
-    }
-
-    fn read_link(
-        &self,
-        doc: &CollaborationDocumentId,
-        digest: [u8; 32],
-        sequence: u64,
-    ) -> StoreResult<HistoryNode> {
-        Ok(self.read_block(doc, digest, sequence)?.1)
-    }
-
-    /// The block `digest` names, checked against that name, and the node it
-    /// holds, which is at `sequence` of `doc`'s journal.
-    fn read_block(
-        &self,
-        doc: &CollaborationDocumentId,
-        digest: [u8; 32],
-        sequence: u64,
-    ) -> StoreResult<(Vec<u8>, HistoryNode)> {
-        let bytes = self.storage.history_block(doc, digest)?;
-        if Sha256::digest(&bytes)[..] != digest {
-            return Err(corrupt_state(doc, "history checksum mismatch"));
-        }
-        let linked: HistoryNode =
-            serde_json::from_slice(&bytes).map_err(|e| corrupt_state(doc, e.to_string()))?;
-        self.validate_node(doc, &linked)?;
-        if linked.event.data.sequence != sequence {
-            return Err(corrupt_state(doc, "discontinuous history sequence"));
-        }
-        Ok((bytes, linked))
-    }
-
-    /// What `doc`'s journal under `head` holds that a store whose journal of
-    /// `doc` ends at the event `known` lacks: every event after `known`, and
-    /// the block of `known` and of each event after it but the head's, which
-    /// an envelope holds. With no `known`, or one this journal does not
-    /// hold, that is the whole journal.
-    pub(super) fn journal_since(
-        &self,
-        doc: &CollaborationDocumentId,
-        head: &HistoryNode,
-        known: Option<&ChangeEvent>,
-    ) -> StoreResult<JournalSince> {
-        let mut since = JournalSince::default();
-        if known == Some(&head.event) {
-            return Ok(since);
-        }
-        self.validate_node(doc, head)?;
-        since.events.push(JournalPosition::of(&head.event));
-        let (mut link, mut sequence) = (head.previous, head.event.data.sequence);
-        while let Some(digest) = link {
-            sequence -= 1;
-            let (bytes, node) = self.read_block(doc, digest, sequence)?;
-            since.blocks.push((digest, bytes));
-            if known == Some(&node.event) {
-                break;
-            }
-            since.events.push(JournalPosition::of(&node.event));
-            link = node.previous;
-        }
-        since.blocks.reverse();
-        since.events.reverse();
-        Ok(since)
-    }
-
     /// `doc`'s journal under `head` as a store named `source` journals it:
     /// each event names `source` as its source, and is otherwise the event
     /// this store holds. Returns the head of that journal, with each of its
@@ -421,50 +537,6 @@ impl CollaborationService {
             digests.push(*digest);
         }
         Ok((journalled(head, &digests)?, journal))
-    }
-
-    /// The content address at an earlier sequence of this fixed head.
-    fn ancestor_link(
-        &self,
-        doc: &CollaborationDocumentId,
-        head: &HistoryNode,
-        target: u64,
-    ) -> StoreResult<[u8; 32]> {
-        let mut loaded;
-        let mut node = head;
-        loop {
-            let sequence = node.event.data.sequence;
-            if target == 0 || target >= sequence {
-                return Err(corrupt_state(doc, "invalid journal index"));
-            }
-            let skip_to = sequence & (sequence - 1);
-            let (next, digest) = match node.skip {
-                Some(digest) if skip_to >= target => (skip_to, digest),
-                _ => (
-                    sequence - 1,
-                    node.previous
-                        .ok_or_else(|| corrupt_state(doc, "missing journal predecessor"))?,
-                ),
-            };
-            if next == target {
-                return Ok(digest);
-            }
-            loaded = self.read_link(doc, digest, next)?;
-            node = &loaded;
-        }
-    }
-
-    fn seek(
-        &self,
-        doc: &CollaborationDocumentId,
-        node: HistoryNode,
-        target: u64,
-    ) -> StoreResult<HistoryNode> {
-        if node.event.data.sequence == target {
-            return Ok(node);
-        }
-        let digest = self.ancestor_link(doc, &node, target)?;
-        self.read_link(doc, digest, target)
     }
 
     fn first_generation(

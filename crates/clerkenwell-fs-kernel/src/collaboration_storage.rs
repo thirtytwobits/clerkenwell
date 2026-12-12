@@ -1219,6 +1219,7 @@ mod tests {
         }
 
         clerkenwell_store::collaboration_storage_conformance!(harness = FileHarness::default());
+        clerkenwell_store::collaboration_merge_conformance!(harness = FileHarness::default());
     }
 
     #[test]

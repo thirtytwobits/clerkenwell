@@ -445,6 +445,7 @@ mod tests {
     }
 
     clerkenwell_store::collaboration_storage_conformance!(harness = SqliteHarness::new());
+    clerkenwell_store::collaboration_merge_conformance!(harness = SqliteHarness::new());
 
     /// A source names one document, whatever its entity and resource hold: each pair of an entity
     /// and a resource built from separators, escapes and plain text has a source of its own, and

@@ -130,6 +130,18 @@ change the first store holds, and a service opened on the target under the name 
 document the first store holds. The copy stages a journal's blocks and then keeps the envelope,
 and refuses a document the target already holds.
 
+`CollaborationService::compare` reports each document whose state differs between a store and a
+copy of it, as `copy_to` keeps one: what each side holds of the document, and which side holds
+changes the other lacks. The comparison writes to neither side. `CollaborationService::merge`
+takes into the store each change the copy holds that the store lacks. A document the copy holds
+alone, or holds ahead of the store, takes the copy's envelope and journal. A document both sides
+changed after they parted takes each change the copy made as a change of the store by the
+principal that made it. A change the store would refuse from a concurrent writer is taken and
+then reversed by the principal that merges. A document the store deleted and the copy changed is
+restored before it takes the copy's changes. The merge reports each document it takes nothing
+of: one held in another incarnation, one the copy cannot give whole, one both sides deleted, and
+one the application's validator refuses.
+
 `CollaborationService::digest` reports one value for a store's state, and the position in the
 change log that state is at. The digest is a SHA-256 over each document's entity, resource id and
 the SHA-256 of its envelope, in order, so two stores report the same digest exactly when they hold
