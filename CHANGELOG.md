@@ -62,6 +62,19 @@
 - `CollaborationService::together` commits what a closure commits as one change of the store: one
   write of every document the closure changes, kept all or none, whose events the store announces
   together.
+- `CollaborationService::compare` reports each document whose state differs between a store and a
+  copy of it in another storage: what each side holds of the document, and which holds changes
+  the other lacks. The comparison writes to neither side.
+- `CollaborationService::merge` takes into a store each change a copy of it holds that the store
+  lacks, as a change of the store by the principal that made it. A change the store would refuse
+  from a concurrent writer is taken and then reversed by the merging principal. A document the
+  store deleted and the copy changed is restored first. The `MergeReport` names each document the
+  merge wrote, and each it took nothing of with the reason.
+- `CollaborationReplica::export_update_between_base64` exports the operations a replica holds
+  between two frontiers.
+- `collaboration_merge_conformance!` runs the rules of `clerkenwell_store::conformance::merge`, the
+  comparison and merge of a store with a copy of it, over storages an adapter's harness builds.
+  The memory, file and SQLite adapters run it.
 
 - A collaborative field may be a tree: a keyed sequence whose items each name a parent in a
   `treeParent` member. A writer moves an item by writing that member, and the items beneath the

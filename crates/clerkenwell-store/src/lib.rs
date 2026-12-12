@@ -38,6 +38,11 @@ pub use change_log::{StoreChange, StoreWatch};
 mod envelope;
 mod history;
 pub use history::{ChangePage, DocumentWatch};
+mod merge;
+pub use merge::{
+    DifferingDocument, DocumentDifference, HeldDocument, MergeReport, MergedDocument, NewerChanges,
+    Unmerged, UnmergedDocument,
+};
 mod error;
 mod peers;
 mod proposals;

@@ -18,7 +18,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use clerkenwell_schema::{ActorKind, GeneratedCollaborationEntitySpec};
-use loro::{ExportMode, Frontiers, LoroDoc, VersionVector, ID};
+use loro::{ExportMode, Frontiers, IdSpan, LoroDoc, VersionVector, ID};
 use serde_json::Value;
 use thiserror::Error;
 
@@ -378,6 +378,30 @@ impl CollaborationReplica {
         Ok(BASE64.encode(
             self.doc
                 .export(ExportMode::updates(&version))
+                .map_err(encode_error)?,
+        ))
+    }
+
+    /// The operations this replica holds at the frontier `after_base64` and
+    /// did not hold at the frontier `before_base64`: those of the changes
+    /// that took the document from one frontier to the other.
+    pub fn export_update_between_base64(
+        &self,
+        before_base64: &str,
+        after_base64: &str,
+    ) -> Result<String, CollaborationReplicaError> {
+        let version = |encoded: &str| {
+            let frontier = Frontiers::decode(&BASE64.decode(encoded).map_err(base64_error)?)
+                .map_err(update_error)?;
+            self.doc
+                .frontiers_to_vv(&frontier)
+                .ok_or(CollaborationReplicaError::UnknownFrontier)
+        };
+        let (before, after) = (version(before_base64)?, version(after_base64)?);
+        let spans: Vec<IdSpan> = after.sub_iter(&before).collect();
+        Ok(BASE64.encode(
+            self.doc
+                .export(ExportMode::updates_in_range(spans))
                 .map_err(encode_error)?,
         ))
     }
