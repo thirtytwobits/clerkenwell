@@ -102,6 +102,8 @@ fn assert_layout(
                         .get_deep_value()
                         .to_json_value();
                     assert_eq!(mime, value["$mime"], "{context}");
+                } else if field.codec == GeneratedCollaborationValueCodec::RichText {
+                    assert_eq!(json!(text), value["text"], "{context}");
                 } else {
                     assert_eq!(json!(text), *value, "{context}");
                 }

@@ -2,17 +2,25 @@ use std::collections::{HashMap, HashSet};
 
 use clerkenwell_schema::{
     GeneratedCollaborationEntitySpec, GeneratedCollaborationFieldSpec,
-    GeneratedCollaborationStorageKind, GeneratedCollaborationValueCodec,
+    GeneratedCollaborationStorageKind, GeneratedCollaborationValueCodec, GeneratedRichTextSpec,
 };
 use loro::{Container, LoroDoc, LoroList, LoroMap, LoroValue, ToJson, ValueOrContainer};
 use serde_json::{Map, Value};
 
+use crate::rich_text::RichText;
 use crate::{tree, update_error, CollaborationReplicaError};
 
 type IdentityContext = HashMap<String, String>;
 
 const STRUCTURED_MAP_PRESENCE_CONTAINER: &str = "collaboration.structured_map_presence";
 const KEYED_SEQUENCE_PRESENCE_CONTAINER: &str = "collaboration.keyed_sequence_presence";
+
+/// Whether `field_path` names a rich text field of `plan`.
+pub(crate) fn is_rich_text(plan: &GeneratedCollaborationEntitySpec, field_path: &str) -> bool {
+    plan.fields.iter().any(|field| {
+        field.path == field_path && field.codec == GeneratedCollaborationValueCodec::RichText
+    })
+}
 
 pub(crate) fn declared_text(
     plan: &GeneratedCollaborationEntitySpec,
@@ -299,6 +307,7 @@ fn complete_required_members<'a>(
         let empty = match field.codec {
             GeneratedCollaborationValueCodec::String
             | GeneratedCollaborationValueCodec::OptionalString => Value::String(String::new()),
+            GeneratedCollaborationValueCodec::RichText => serde_json::json!({ "text": "" }),
             GeneratedCollaborationValueCodec::StringList
             | GeneratedCollaborationValueCodec::KeyedSequence => Value::Array(Vec::new()),
             GeneratedCollaborationValueCodec::StructuredJson
@@ -652,6 +661,17 @@ fn write_field_if_changed(
                 _ => return Err(invalid_field(field.path, "a scalar-compatible codec")),
             }
         }
+        GeneratedCollaborationStorageKind::Text
+            if field.codec == GeneratedCollaborationValueCodec::RichText =>
+        {
+            let spec = rich_text_spec(field)?;
+            let rich = match next {
+                Some(value) if !absent => RichText::parse(value, spec, field.path)?,
+                _ => RichText::default(),
+            };
+            let text = doc.get_text(container.as_str());
+            rich.write(doc, &text, container.as_str(), spec, field.path)?;
+        }
         GeneratedCollaborationStorageKind::Text => {
             if absent {
                 write_text(&doc.get_text(container.as_str()), field.path, "")?;
@@ -776,6 +796,14 @@ fn read_field(
             doc.get_map(container.as_str())
                 .get(key)
                 .map(|value| value.get_deep_value().to_json_value())
+        }
+        GeneratedCollaborationStorageKind::Text
+            if field.codec == GeneratedCollaborationValueCodec::RichText =>
+        {
+            let spec = rich_text_spec(field)?;
+            let text = doc.get_text(container.as_str());
+            let rich = RichText::read(doc, &text, container.as_str(), spec, field.path)?;
+            (field.required || !rich.is_empty()).then(|| rich.to_json())
         }
         GeneratedCollaborationStorageKind::Text => {
             let text = doc.get_text(container.as_str()).to_string();
@@ -1042,6 +1070,10 @@ fn validate_field_value(
             Err(invalid_field(field.path, "a string"))
         }
         GeneratedCollaborationValueCodec::PropertyText => property_text(field, value).map(|_| ()),
+        GeneratedCollaborationValueCodec::RichText => {
+            let value = value.ok_or_else(|| invalid_field(field.path, "a rich text object"))?;
+            RichText::parse(value, rich_text_spec(field)?, field.path).map(|_| ())
+        }
         GeneratedCollaborationValueCodec::StringList
             if string_array(value, field.path, field.required).is_err() =>
         {
@@ -1127,6 +1159,15 @@ fn set_value_at_path(
     Ok(())
 }
 
+/// The names a rich text field declares.
+fn rich_text_spec(
+    field: &GeneratedCollaborationFieldSpec,
+) -> Result<&'static GeneratedRichTextSpec, CollaborationReplicaError> {
+    field
+        .rich_text
+        .ok_or_else(|| invalid_field(field.path, "a rich text field that declares its names"))
+}
+
 fn property_text(
     field: &GeneratedCollaborationFieldSpec,
     value: Option<&Value>,
@@ -1196,7 +1237,7 @@ pub(crate) fn replace_all_text(text: &loro::LoroText, value: &str) -> Result<(),
 
 /// Rewrites `text` to `value` as the character edits between them, so an
 /// unchanged run keeps its identity and a concurrent edit to it merges.
-fn write_text(
+pub(crate) fn write_text(
     text: &loro::LoroText,
     path: &str,
     value: &str,
@@ -1581,7 +1622,7 @@ pub(crate) fn json_to_loro(value: &Value) -> Result<LoroValue, CollaborationRepl
     })
 }
 
-fn invalid_field(path: &str, expected: &'static str) -> CollaborationReplicaError {
+pub(crate) fn invalid_field(path: &str, expected: &'static str) -> CollaborationReplicaError {
     CollaborationReplicaError::InvalidField {
         path: path.to_string(),
         expected,

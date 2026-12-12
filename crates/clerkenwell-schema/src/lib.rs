@@ -188,6 +188,9 @@ pub enum GeneratedCollaborationValueCodec {
     String,
     OptionalString,
     PropertyText,
+    /// Text with the ranges, line values and embedded values its field's
+    /// [`GeneratedRichTextSpec`] declares.
+    RichText,
     StringList,
     StructuredJson,
     Identity,
@@ -237,6 +240,9 @@ pub struct GeneratedCollaborationFieldSpec {
     pub metadata_key: Option<&'static str>,
     pub codec: GeneratedCollaborationValueCodec,
     pub value_schema: Option<&'static str>,
+    /// The names a `RichText` field's ranges, line values and embedded values
+    /// take.
+    pub rich_text: Option<&'static GeneratedRichTextSpec>,
     /// Every segment of the path is required, so the field is in every
     /// document.
     pub required: bool,
@@ -264,6 +270,39 @@ impl GeneratedCollaborationFieldSpec {
             .find(|writer| writer.kind == kind)
             .map(|writer| writer.conflict)
     }
+}
+
+/// The names a rich text field's ranges, line values and embedded values
+/// take. A text holds nothing under a name its field does not declare.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GeneratedRichTextSpec {
+    pub ranges: &'static [GeneratedRangeSpec],
+    pub lines: &'static [&'static str],
+    pub embeds: &'static [&'static str],
+}
+
+impl GeneratedRichTextSpec {
+    /// The declaration of the range `name`.
+    pub fn range(&self, name: &str) -> Option<&GeneratedRangeSpec> {
+        self.ranges.iter().find(|range| range.name == name)
+    }
+}
+
+/// A range name a rich text field declares, and the ends of a range of that
+/// name at which typed text joins the range.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GeneratedRangeSpec {
+    pub name: &'static str,
+    pub expand: GeneratedRangeExpand,
+}
+
+/// The ends of a range at which text typed there joins the range.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GeneratedRangeExpand {
+    None,
+    Start,
+    End,
+    Both,
 }
 
 /// A collaborative entity's document layout and the wire names that carry it.

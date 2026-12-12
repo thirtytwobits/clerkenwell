@@ -11,6 +11,9 @@
           "value": "body value"
         },
         "summary": "summary-value",
+        "excerpt": {
+          "text": "excerpt value"
+        },
         "tags": [
           "tags-value"
         ],
@@ -79,6 +82,7 @@
         "delete": [],
         "optionalPresent": [
           "summary",
+          "excerpt",
           "estimate",
           "archived_at",
           "meta.reviewer",
@@ -88,6 +92,7 @@
         ],
         "optionalAbsent": [
           "summary",
+          "excerpt",
           "estimate",
           "archived_at",
           "meta.reviewer",

@@ -117,6 +117,7 @@ export type NoteDocument = {
   "title": string;
   "body": MimeValue;
   "summary"?: string;
+  "excerpt"?: NoteExcerpt;
   "tags": string[];
   "pinned": boolean;
   "priority": number;
@@ -134,6 +135,9 @@ export type NoteDocument = {
   "source"?: NoteSource;
   "cover_image"?: NoteCoverImage;
 };
+
+/** What a piece of a note's text is. */
+export type TextClass = string;
 
 export type NoteSummary = {
   "note_id": string;
@@ -502,6 +506,55 @@ export type TaskArchiveDoneResult = {
 
 export type NotePreviewResult = {
   "word_count": number;
+};
+
+/** A range over the text: a run of its characters that carries a value. */
+export type NoteExcerptRange =
+  | {
+  "name": "class";
+  /** The UTF-16 offset of the range's first character. */
+  "from": number;
+  /** The UTF-16 offset after the range's last character. */
+  "to": number;
+  "value": TextClass;
+}
+  | {
+  "name": "link";
+  /** The UTF-16 offset of the range's first character. */
+  "from": number;
+  /** The UTF-16 offset after the range's last character. */
+  "to": number;
+  "value": TextClass;
+};
+
+/** A value of one line of the text. */
+export type NoteExcerptLine =
+  | {
+  "name": "kind";
+  /** The index of the line, the first line's 0. */
+  "line": number;
+  "value": TextClass;
+};
+
+/** A value embedded in the text, at the place of a U+FFFC. */
+export type NoteExcerptEmbed =
+  | {
+  "name": "attachment";
+  /** The UTF-16 offset of the value's U+FFFC. */
+  "at": number;
+  "value": Attachment;
+};
+
+/** The text of Note's `excerpt`, with what it holds beside its characters. */
+export type NoteExcerpt = {
+  /** The characters. U+FFFC stands at the place of each embedded value. */
+  "text": string;
+  /** The ranges over the text. */
+  "ranges"?: NoteExcerptRange[];
+  /** The values of the text's lines. */
+  "lines"?: NoteExcerptLine[];
+  /** The values embedded in the text. */
+  "embeds"?: NoteExcerptEmbed[];
 };
 
 /** Names the Note document an authoring state follows. */
@@ -1073,6 +1126,51 @@ export const COLLABORATION_PLANS = {
         },
         "value": {
           "codec": "optionalString"
+        },
+        "required": false,
+        "conflict": "merge",
+        "requiredInParent": false
+      },
+      "excerpt": {
+        "path": "excerpt",
+        "storage": {
+          "kind": "text",
+          "container": "excerpt"
+        },
+        "value": {
+          "codec": "richText",
+          "schema": {
+            "$ref": "#/$defs/NoteExcerpt"
+          },
+          "ranges": {
+            "class": {
+              "value": {
+                "$ref": "#/$defs/TextClass"
+              },
+              "expand": "end"
+            },
+            "link": {
+              "value": {
+                "$ref": "#/$defs/TextClass"
+              },
+              "expand": "none",
+              "description": "A run of the text that links to another note."
+            }
+          },
+          "lines": {
+            "kind": {
+              "value": {
+                "$ref": "#/$defs/TextClass"
+              }
+            }
+          },
+          "embeds": {
+            "attachment": {
+              "value": {
+                "$ref": "#/$defs/Attachment"
+              }
+            }
+          }
         },
         "required": false,
         "conflict": "merge",

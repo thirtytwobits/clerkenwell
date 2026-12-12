@@ -738,6 +738,7 @@ fn check_collaboration_entity(
                 "{context}.fields.{path}.value.schema is required for structuredJson."
             ));
         }
+        check_rich_text(definition, field, &format!("{context}.fields.{path}"))?;
         let (_, field_schema) = collaboration_schema_at(definition, entity_schema, path)?
             .expect("the path resolved above");
         if let Some(schema) = field.value_schema() {
@@ -755,7 +756,8 @@ fn check_collaboration_entity(
         if has_type(field_schema, "object") {
             let open = other_members_schema(field_schema).is_some()
                 || record_values_schema(field_schema).is_some();
-            if codec != "structuredJson" && (open || codec != "propertyText") {
+            if codec != "structuredJson" && (open || !matches!(codec, "propertyText" | "richText"))
+            {
                 return refuse(format!(
                     "{context}.fields.{path} holds an object, so its codec is structuredJson over that object's schema."
                 ));
@@ -775,7 +777,10 @@ fn check_collaboration_entity(
             let declared = fields.iter().any(|field| field.path == *required);
             let covered = fields.iter().any(|field| {
                 required.starts_with(&format!("{}.", field.path))
-                    && matches!(field.codec(), "propertyText" | "structuredJson")
+                    && matches!(
+                        field.codec(),
+                        "propertyText" | "richText" | "structuredJson"
+                    )
             });
             !declared && !covered
         })
@@ -786,6 +791,52 @@ fn check_collaboration_entity(
             "{context}.fields does not cover entity schema paths: {}.",
             uncovered.into_iter().collect::<Vec<_>>().join(", ")
         ));
+    }
+    Ok(())
+}
+
+/// A rich text field is a text, whose value the generator declares under the
+/// name its `value.schema` gives, and a range's value is a string. A field of
+/// another codec declares no ranges, line values or embedded values.
+fn check_rich_text(
+    definition: &Definition,
+    field: &CollaborationField,
+    context: &str,
+) -> Result<()> {
+    let value = field.value();
+    if field.codec() != "richText" {
+        if let Some(member) = ["ranges", "lines", "embeds"]
+            .into_iter()
+            .find(|member| value.contains_key(member))
+        {
+            return refuse(format!(
+                "{context}.value.{member} is declared by a richText field alone."
+            ));
+        }
+        return Ok(());
+    }
+    if field.storage_kind() != "text" {
+        return refuse(format!("{context}.storage.kind is text for richText."));
+    }
+    if value.get("schema").is_none() {
+        return refuse(format!(
+            "{context}.value.schema is required for richText: it names the type the generator declares for the field's value."
+        ));
+    }
+    let ranges = value
+        .get("ranges")
+        .and_then(Json::as_object)
+        .into_iter()
+        .flat_map(Object::iter);
+    for (name, range) in ranges {
+        let Some(schema) = range.get("value").and_then(Json::as_object) else {
+            continue;
+        };
+        if !has_type(dereference(definition, schema)?, "string") {
+            return refuse(format!(
+                "{context}.value.ranges.{name}.value is a string: a range carries a string."
+            ));
+        }
     }
     Ok(())
 }

@@ -459,6 +459,108 @@ impl Conformance {
         }
     }
 
+    /// For every rich text field a fixture document holds, each language
+    /// writes the field's ranges, line values and embedded values, and the
+    /// other reads them back as written. Then Rust sets a range while
+    /// TypeScript types inside it, and the two converge with the range
+    /// covering the typed text. The range's value holds the `%` and `:` a mark
+    /// key escapes.
+    pub fn rich_text(&self) {
+        for (plan, fixture) in self.fixtures() {
+            for target in text_targets(plan, &fixture.wire_document) {
+                let field = plan
+                    .fields
+                    .iter()
+                    .find(|field| field.path == target.field)
+                    .expect("a declared field");
+                let Some(spec) = field.rich_text else {
+                    continue;
+                };
+                let at = target
+                    .pointer
+                    .strip_suffix("/text")
+                    .expect("a rich text's text");
+                let marked = marked_rich_text(spec);
+                let mut document = fixture.wire_document.clone();
+                documents::set(&mut document, at, marked.clone());
+
+                for rust_writes in [true, false] {
+                    let context = format!(
+                        "{}.{} marked in {}",
+                        plan.name,
+                        field.path,
+                        if rust_writes { "Rust" } else { "TypeScript" }
+                    );
+                    let Pair {
+                        mut rust,
+                        typescript,
+                        frontier,
+                        ..
+                    } = self.pair(plan, fixture);
+                    if rust_writes {
+                        rust.replace_document(&document)
+                            .unwrap_or_else(|error| panic!("{context}: Rust writes: {error}"));
+                        let update = rust
+                            .export_incremental_update_base64(&frontier)
+                            .expect("Rust exports");
+                        typescript
+                            .import(fixture.schema_version, &update)
+                            .unwrap_or_else(|error| {
+                                panic!("{context}: TypeScript imports: {error}")
+                            });
+                    } else {
+                        typescript.replace(&document);
+                        let update = typescript.export_incremental(&frontier);
+                        rust.adopt_versioned_update_base64(fixture.schema_version, &update)
+                            .unwrap_or_else(|error| panic!("{context}: Rust imports: {error}"));
+                    }
+                    self.assert_converged(&context, &rust, &typescript);
+                    assert_eq!(
+                        typescript.materialize(REVISION).pointer(at),
+                        Some(&marked),
+                        "{context}: the other language reads the rich text as written"
+                    );
+                }
+
+                let Some(range) = spec.ranges.first() else {
+                    continue;
+                };
+                let context = format!("{}.{}: a range set while typing", plan.name, field.path);
+                let mut grown = fixture.clone();
+                documents::set(
+                    &mut grown.wire_document,
+                    at,
+                    json!({ "text": "Rain fell." }),
+                );
+                let mut pair = self.pair(plan, &grown);
+                let mut ranged = grown.wire_document.clone();
+                documents::set(
+                    &mut ranged,
+                    at,
+                    json!({
+                        "text": "Rain fell.",
+                        "ranges": [{ "name": range.name, "value": "a", "from": 5, "to": 9 }],
+                    }),
+                );
+                pair.rust
+                    .replace_document(&ranged)
+                    .unwrap_or_else(|error| panic!("{context}: Rust writes: {error}"));
+                let mut typed = grown.wire_document.clone();
+                documents::set(&mut typed, at, json!({ "text": "Rain fe-ell." }));
+                pair.typescript.replace(&typed);
+                self.exchange(plan, &grown, &context, &mut pair);
+                assert_eq!(
+                    pair.typescript.materialize(REVISION).pointer(at),
+                    Some(&json!({
+                        "text": "Rain fe-ell.",
+                        "ranges": [{ "name": range.name, "value": "a", "from": 5, "to": 11 }],
+                    })),
+                    "{context}"
+                );
+            }
+        }
+    }
+
     /// For every pair of fixture edits that change the fixture document, Rust
     /// writes one and TypeScript the other from the same base; each receives
     /// the other's incremental update, and a third replica receiving both in
@@ -886,4 +988,40 @@ impl Conformance {
             }
         }
     }
+}
+
+/// A rich text holding a range of each name `spec` declares, a value of each
+/// line name for its first two lines, and a value of its first embedded name.
+fn marked_rich_text(spec: &clerkenwell_schema::GeneratedRichTextSpec) -> Value {
+    let embedded = !spec.embeds.is_empty();
+    let mut rich = json!({
+        "text": if embedded { "Rain fell.\nAll night \u{FFFC}." } else { "Rain fell.\nAll night." },
+    });
+    let ranges: Vec<Value> = spec
+        .ranges
+        .iter()
+        .enumerate()
+        .map(|(index, range)| {
+            json!({ "name": range.name, "value": "50%: wet", "from": index, "to": index + 4 })
+        })
+        .collect();
+    if !ranges.is_empty() {
+        rich["ranges"] = Value::Array(ranges);
+    }
+    let mut names = spec.lines.to_vec();
+    names.sort_unstable();
+    let mut lines = Vec::new();
+    for name in &names {
+        lines.push(json!({ "name": name, "line": 0, "value": "opening" }));
+    }
+    for name in &names {
+        lines.push(json!({ "name": name, "line": 1, "value": { "said": ["quietly"] } }));
+    }
+    if !lines.is_empty() {
+        rich["lines"] = Value::Array(lines);
+    }
+    if let Some(name) = spec.embeds.first() {
+        rich["embeds"] = json!([{ "name": name, "at": 21, "value": { "held": ["rain.png"] } }]);
+    }
+    rich
 }

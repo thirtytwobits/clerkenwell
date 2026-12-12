@@ -171,7 +171,10 @@ export class Editor {
 
   /** Pastes `lines` as paragraphs over the selection, as the view's paste does. */
   paste(...lines: string[]): void {
-    const slice = new Slice(Fragment.fromArray(lines.map(paragraph)), 1, 1);
+    const { schema } = this.state;
+    const paragraphs = lines.map((text) => schema.node("paragraph", null, text === "" ? [] : [schema.text(text)]));
+    let slice = new Slice(Fragment.fromArray(paragraphs), 1, 1);
+    for (const plugin of this.state.plugins) slice = plugin.props.transformPasted?.call(plugin, slice, this.view, false) ?? slice;
     this.dispatch(this.state.tr.replaceSelection(slice).setMeta("paste", true).setMeta("uiEvent", "paste"));
   }
 }

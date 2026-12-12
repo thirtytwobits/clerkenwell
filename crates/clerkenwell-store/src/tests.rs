@@ -29,6 +29,7 @@ const fn field(
         metadata_key: None,
         codec: GeneratedCollaborationValueCodec::String,
         value_schema: None,
+        rich_text: None,
         required: true,
         required_in_parent: true,
         conflict,

@@ -550,6 +550,49 @@
             "required": false,
             "conflict": "merge"
           },
+          "excerpt": {
+            "storage": {
+              "kind": "text",
+              "container": "excerpt"
+            },
+            "value": {
+              "codec": "richText",
+              "schema": {
+                "$ref": "#/$defs/NoteExcerpt"
+              },
+              "ranges": {
+                "class": {
+                  "value": {
+                    "$ref": "#/$defs/TextClass"
+                  },
+                  "expand": "end"
+                },
+                "link": {
+                  "value": {
+                    "$ref": "#/$defs/TextClass"
+                  },
+                  "expand": "none",
+                  "description": "A run of the text that links to another note."
+                }
+              },
+              "lines": {
+                "kind": {
+                  "value": {
+                    "$ref": "#/$defs/TextClass"
+                  }
+                }
+              },
+              "embeds": {
+                "attachment": {
+                  "value": {
+                    "$ref": "#/$defs/Attachment"
+                  }
+                }
+              }
+            },
+            "required": false,
+            "conflict": "merge"
+          },
           "tags": {
             "storage": {
               "kind": "orderedList",
@@ -1491,6 +1534,9 @@
         "summary": {
           "type": "string"
         },
+        "excerpt": {
+          "$ref": "#/$defs/NoteExcerpt"
+        },
         "tags": {
           "type": "array",
           "items": {
@@ -1553,6 +1599,10 @@
           "$ref": "#/$defs/NoteCoverImage"
         }
       }
+    },
+    "TextClass": {
+      "type": "string",
+      "description": "What a piece of a note's text is."
     },
     "NoteSummary": {
       "type": "object",

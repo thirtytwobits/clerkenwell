@@ -105,6 +105,26 @@ which one of them took effect. Removing an item removes the items beneath it, ex
 another writer concurrently moved out from beneath it. The parent member's `conflict` and
 `writers` policies judge a move, item by item.
 
+A rich text is a text field whose value has the `richText` codec. Its `value.schema` references
+a `$defs` name the generator declares: an object of the field's `text` and its `ranges`, `lines`
+and `embeds`, whose entries are tagged unions by `name`. For a field whose schema is `NoteBody`,
+the entries' types are `NoteBodyRange`, `NoteBodyLine` and `NoteBodyEmbed`. The field's `value`
+declares each name an entry may hold: in `ranges`, with the schema of the range's value, a
+string, and its `expand` of `none`, `start`, `end` or `both`, the ends at which inserted text
+joins the range; in `lines` and `embeds`, with the schema of the value. A name is letters and
+digits and starts with a letter.
+
+A range covers the characters from `from` to `to`. Ranges of one name and different values
+overlap, and a replica reads ranges of one name and one value that overlap or touch as one. A line
+value names its line, the first line 0. An embedded value is `at` a U+FFFC of the text, and in a
+field that declares embedded values each U+FFFC holds one. Offsets count UTF-16 code units. A
+range's ends stay with the characters they were set on, a line value with the newline that begins
+its line, and an embedded value with its U+FFFC. Splitting a line gives the new line no values,
+joining two lines keeps the first line's values, and deleting a U+FFFC removes its value. The
+field's `conflict` and `writers` policies judge a change to its ranges, line values or embedded
+values as a change to the field. The application's validation checks each value against its
+schema.
+
 A string-valued `authoringState.importMutation` names a declared mutation. An object such as
 `{"name":"board.importUpdate"}` generates the mutation and its parameter and result schemas.
 The input uses the same document ID and store parameters as the authoring projection. The

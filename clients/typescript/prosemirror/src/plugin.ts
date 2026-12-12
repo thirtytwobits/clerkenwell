@@ -11,6 +11,7 @@ import {
   type TextBinding,
   type TextBindingChange,
   type TextEdit,
+  type TextMarkEdit,
   type TextSelection as FieldSelection,
   type Timers
 } from "@clerkenwell/client";
@@ -27,7 +28,8 @@ import {
 import { Mapping, ReplaceStep, Transform } from "prosemirror-transform";
 import type { EditorView } from "prosemirror-view";
 
-import { change, difference, offsetAt, positionAt, requireLines, shownText } from "./field.js";
+import { difference, FieldTexts, requireLines, withoutEmbedCharacters } from "./field.js";
+import { markEdits, predictedMarks, sameMarks, showMarks, shownMarks, type TextMarksView } from "./marks.js";
 
 export interface TextFieldsOptions {
   /**
@@ -49,6 +51,11 @@ export interface TextFieldsOptions {
    * its other changes in, so that one undo sequence runs across them.
    */
   readonly order?: UndoOrder;
+  /**
+   * How the editor shows the ranges, line values and embedded values of a
+   * rich text field. Absent, a field node shows its field's text alone.
+   */
+  readonly marks?: TextMarksView;
 }
 
 /** One undo step of an editor: the edits of one gesture, in every text field the gesture changed. */
@@ -91,11 +98,15 @@ interface Shown {
 
 interface FieldEdit {
   readonly key: string;
-  readonly change: TextEdit;
+  /** The change to the field's text, or `null` for a change to its marks alone. */
+  readonly change: TextEdit | null;
   /** Whether the change adds or removes a line. */
   readonly lines: boolean;
   readonly before: FieldSelection;
   readonly after: FieldSelection;
+  /** The field node before the edit, and after it. */
+  readonly was: Node;
+  readonly is: Node;
 }
 
 /** The edits one change to the document makes to its fields. */
@@ -142,6 +153,14 @@ interface Value {
 /** What a transaction of the plugin's own, or one the application marks, does. */
 type Meta = "arrange" | "show" | "repair";
 
+/** What one plugin knows of the documents it serves. */
+interface Fields {
+  readonly texts: FieldTexts;
+  readonly marks: TextMarksView | null;
+  /** The nodes a document shows text fields in. */
+  readonly shown: (doc: Node) => Shown[];
+}
+
 const KEY = new PluginKey<Value>("clerkenwell-text-fields");
 
 /** Names the undo groups of one plugin apart from every other writer's. */
@@ -180,18 +199,20 @@ function holder(fields: readonly Shown[], position: number): string | null {
 }
 
 /** A selection of the document as a selection of the text of `field`. */
-function within(field: Shown, selection: { anchor: number; head: number }): FieldSelection {
+function within(texts: FieldTexts, field: Shown, selection: { anchor: number; head: number }): FieldSelection {
   return {
-    anchor: offsetAt(field.node, selection.anchor - field.at - 1, -1),
-    head: offsetAt(field.node, selection.head - field.at - 1, -1)
+    anchor: texts.offsetAt(field.node, selection.anchor - field.at - 1, -1),
+    head: texts.offsetAt(field.node, selection.head - field.at - 1, -1)
   };
 }
 
 /**
  * The edit of one field that takes the node `was` to the node `is`, where the
  * change to the document lies between `from` and `to` in the document of `was`.
+ * `null` where the nodes show the same text and the same marks.
  */
 function fieldEdit(
+  fields: Fields,
   was: Shown,
   is: Shown,
   from: number,
@@ -200,21 +221,26 @@ function fieldEdit(
   after: { anchor: number; head: number }
 ): FieldEdit | null {
   if (was.node === is.node) return null;
-  const text = shownText(was.node);
-  const next = shownText(is.node);
+  const { texts, marks } = fields;
+  const text = texts.shownText(was.node);
+  const next = texts.shownText(is.node);
   const edit = difference(
     text,
     next,
-    offsetAt(was.node, from - was.at - 1, -1),
-    text.length - offsetAt(was.node, to - was.at - 1, 1)
+    texts.offsetAt(was.node, from - was.at - 1, -1),
+    text.length - texts.offsetAt(was.node, to - was.at - 1, 1)
   );
-  if (edit === null) return null;
+  if (edit === null && (marks === null || sameMarks(shownMarks(texts, marks, was.node), shownMarks(texts, marks, is.node)))) {
+    return null;
+  }
   return {
     key: was.key,
     change: edit,
-    lines: edit.insert.includes("\n") || text.slice(edit.from, edit.to).includes("\n"),
-    before: within(was, before),
-    after: within(is, after)
+    lines: edit !== null && (edit.insert.includes("\n") || text.slice(edit.from, edit.to).includes("\n")),
+    before: within(texts, was, before),
+    after: within(texts, is, after),
+    was: was.node,
+    is: is.node
   };
 }
 
@@ -226,17 +252,17 @@ function fieldEdit(
 function stepwise(
   tr: Transaction,
   base: readonly Shown[],
-  shown: (doc: Node) => Shown[],
+  fields: Fields,
   before: Selection,
   after: Selection
 ): FieldEdit[] | null {
   const edits: FieldEdit[] = [];
-  let fields = base;
+  let shown = base;
   let selection = { anchor: before.anchor, head: before.head };
   for (let index = 0; index < tr.steps.length; index++) {
     const last = index + 1 === tr.steps.length;
     const map = tr.mapping.maps[index]!;
-    const next = shown(last ? tr.doc : tr.docs[index + 1]!);
+    const next = fields.shown(last ? tr.doc : tr.docs[index + 1]!);
     if (!sameKeys(next, base)) return null;
     const moved = last
       ? { anchor: after.anchor, head: after.head }
@@ -247,24 +273,29 @@ function stepwise(
       from = Math.min(from, start);
       to = Math.max(to, end);
     });
-    if (from <= to) {
-      fields.forEach((was, place) => {
-        const edit = fieldEdit(was, next[place]!, from, to, selection, moved);
-        if (edit) edits.push(edit);
-      });
+    if (from > to) {
+      // A step that replaces nothing, such as one that changes marks or a
+      // node's attributes, keeps every character and may change any field's
+      // marks.
+      from = 0;
+      to = tr.docs[index]!.content.size;
     }
-    fields = next;
+    shown.forEach((was, place) => {
+      const edit = fieldEdit(fields, was, next[place]!, from, to, selection, moved);
+      if (edit) edits.push(edit);
+    });
+    shown = next;
     selection = moved;
   }
   return edits;
 }
 
-/** The edits that take the fields of a broken document's base to `fields`. */
-function whole(broken: Broken, fields: readonly Shown[], after: Selection): FieldEdit[] {
+/** The edits that take the fields of a broken document's base to `shown`. */
+function whole(fields: Fields, broken: Broken, shown: readonly Shown[], after: Selection): FieldEdit[] {
   const edits: FieldEdit[] = [];
   if (broken.from > broken.to) return edits;
   broken.fields.forEach((was, place) => {
-    const edit = fieldEdit(was, fields[place]!, broken.from, broken.to, broken.selection, after);
+    const edit = fieldEdit(fields, was, shown[place]!, broken.from, broken.to, broken.selection, after);
     if (edit) edits.push(edit);
   });
   return edits;
@@ -275,12 +306,12 @@ function applied(
   value: Value,
   before: EditorState,
   after: EditorState,
-  shown: (doc: Node) => Shown[]
+  context: Fields
 ): Value {
   const unsent = value.entries.filter((entry) => !value.handle.sent.has(entry));
   const entries = unsent.length === value.entries.length ? value.entries : unsent;
   if (!tr.docChanged) return entries === value.entries ? value : { ...value, entries };
-  const fields = shown(tr.doc);
+  const fields = context.shown(tr.doc);
   const meta = tr.getMeta(KEY) as Meta | undefined;
   if (meta === "arrange") {
     return { ...value, fields: distinct(fields), arrangement: {}, entries, broken: null };
@@ -311,8 +342,8 @@ function applied(
     if (meta === "repair") throw new Error("The document's field nodes could not be returned to their places.");
     return { ...value, fields, entries, broken };
   }
-  const edits = (value.broken === null ? stepwise(tr, start.fields, shown, before.selection, after.selection) : null)
-    ?? whole(broken, fields, after.selection);
+  const edits = (value.broken === null ? stepwise(tr, start.fields, context, before.selection, after.selection) : null)
+    ?? whole(context, broken, fields, after.selection);
   if (edits.length === 0) return { ...value, fields, entries, broken: null };
   const entry: Entry = {
     edits,
@@ -331,7 +362,7 @@ function applied(
  * the text the first field took; a change that leaves every field's text as
  * it was leaves the selection as it was.
  */
-function repaired(state: EditorState, broken: Broken): Transaction {
+function repaired(texts: FieldTexts, state: EditorState, broken: Broken): Transaction {
   const { base, fields, from, to, mapping } = broken;
   const inserted = state.doc.textBetween(mapping.map(from, -1), mapping.map(to, 1), "\n", () => "");
   const touched = fields.filter((field) => field.at < to && field.at + field.node.nodeSize > from);
@@ -339,14 +370,14 @@ function repaired(state: EditorState, broken: Broken): Transaction {
   let caret: number | null = null;
   for (let index = touched.length - 1; index >= 0; index--) {
     const field = touched[index]!;
-    const text = shownText(field.node);
-    const head = index === 0 ? offsetAt(field.node, from - field.at - 1, -1) : 0;
-    const tail = index === touched.length - 1 ? text.length - offsetAt(field.node, to - field.at - 1, 1) : 0;
+    const text = texts.shownText(field.node);
+    const head = index === 0 ? texts.offsetAt(field.node, from - field.at - 1, -1) : 0;
+    const tail = index === touched.length - 1 ? text.length - texts.offsetAt(field.node, to - field.at - 1, 1) : 0;
     const next = text.slice(0, head) + (index === 0 ? inserted : "") + text.slice(text.length - tail);
     const edit = difference(text, next, head, tail);
-    if (edit) change(target, field.at, [edit]);
+    if (edit) texts.change(target, field.at, [edit]);
     if (index === 0 && target.docChanged) {
-      caret = field.at + 1 + positionAt(target.doc.nodeAt(field.at)!, head + inserted.length);
+      caret = field.at + 1 + texts.positionAt(target.doc.nodeAt(field.at)!, head + inserted.length);
     }
   }
   const tr = state.tr.setMeta(KEY, "repair" satisfies Meta);
@@ -468,6 +499,7 @@ class Owner {
   constructor(
     private readonly view: EditorView,
     private readonly options: TextFieldsOptions,
+    private readonly fields: Fields,
     private readonly handle: Handle
   ) {
     this.timers = options.timers ?? PLATFORM_TIMERS;
@@ -516,7 +548,7 @@ class Owner {
         const attached = this.attached.get(key);
         const field = this.shown(tr, key);
         if (!attached || !field) continue;
-        const selection = within(field, tr.selection);
+        const selection = within(this.fields.texts, field, tr.selection);
         const restored = redo ? attached.binding.redo(selection) : attached.binding.undo(selection);
         if (restored) selections.set(key, restored);
       }
@@ -574,7 +606,7 @@ class Owner {
 
   private position(tr: Transaction, key: string, offset: number): number {
     const field = this.shown(tr, key)!;
-    return field.at + 1 + positionAt(field.node, offset);
+    return field.at + 1 + this.fields.texts.positionAt(field.node, offset);
   }
 
   /** Attaches the fields the document shows, and brings each field node to its field's text. */
@@ -590,11 +622,19 @@ class Owner {
     const tr = this.view.state.tr;
     for (let index = value.fields.length - 1; index >= 0; index--) {
       const field = value.fields[index]!;
-      const shown = shownText(field.node);
-      const edit = difference(shown, this.attached.get(field.key)!.binding.read(), shown.length, shown.length);
-      if (edit) change(tr, field.at, [edit]);
+      const { binding } = this.attached.get(field.key)!;
+      const shown = this.fields.texts.shownText(field.node);
+      const edit = difference(shown, binding.read(), shown.length, shown.length);
+      const marks = this.marks(binding);
+      if (edit) this.fields.texts.change(tr, field.at, [edit], marks === null);
+      if (marks !== null) showMarks(tr, field.at, this.fields.texts, marks, binding.readMarks());
     }
     this.show(tr);
+  }
+
+  /** How the editor shows the marks of the field `binding` edits, or `null` where it shows its text alone. */
+  private marks(binding: TextBinding): TextMarksView | null {
+    return binding.holdsMarks ? this.fields.marks : null;
   }
 
   private attach(key: string): void {
@@ -611,15 +651,21 @@ class Owner {
     if (this.run?.key === key) this.run = null;
   }
 
-  /** Makes a change a binding reports in the binding's field node. */
+  /**
+   * Makes a change a binding reports in the binding's field node: its text,
+   * and the marks of a rich text field.
+   */
   private changed(key: string, reported: TextBindingChange): void {
     if (this.sending === key && reported.origin === "local") return;
-    if (reported.changes.length === 0) return;
+    const attached = this.attached.get(key);
+    const marks = attached === undefined ? null : this.marks(attached.binding);
+    if (reported.changes.length === 0 && !(marks !== null && reported.marksChanged)) return;
     if (this.run?.key === key) this.run = null;
     const tr = this.collecting ?? this.view.state.tr;
     const field = this.shown(tr, key);
     if (!field) return;
-    change(tr, field.at, reported.changes);
+    this.fields.texts.change(tr, field.at, reported.changes, marks === null);
+    if (marks !== null) showMarks(tr, field.at, this.fields.texts, marks, attached!.binding.readMarks());
     if (tr !== this.collecting) this.show(tr);
   }
 
@@ -636,26 +682,34 @@ class Owner {
    * the order; so does every edit of one composition.
    */
   private send(entry: Entry): void {
-    const only = entry.edits.length === 1 ? entry.edits[0]! : null;
-    const kind = only === null ? null
+    const edits = entry.edits.flatMap((edit) => {
+      const attached = this.attached.get(edit.key);
+      if (!attached) return [];
+      const marks = this.markEdits(edit, attached.binding);
+      return edit.change === null && marks.length === 0 ? [] : [{ ...edit, binding: attached.binding, marks }];
+    });
+    if (edits.length === 0) return;
+    const only = edits.length === 1 ? edits[0]! : null;
+    const change = only?.change ?? null;
+    const kind = only === null || change === null ? null
       : this.composing ? "composition"
       : entry.event !== undefined || only.lines ? null
-      : only.change.from === only.change.to ? "insert"
-      : only.change.insert === "" ? "delete"
+      : change.from === change.to ? "insert"
+      : change.insert === "" ? "delete"
       : null;
     const run = this.run;
-    const joins = run !== null && only !== null && kind !== null
+    const joins = run !== null && only !== null && change !== null && kind !== null
       && run.key === only.key && run.kind === kind
-      && this.attached.get(only.key)?.binding.group === run.step.group
+      && only.binding.group === run.step.group
       && this.order.newest(run.step.held)
-      && (kind === "composition" || only.change.from === run.caret || (kind === "delete" && only.change.to === run.caret));
+      && (kind === "composition" || change.from === run.caret || (kind === "delete" && change.to === run.caret));
     let step: Step;
     if (joins) {
       step = run.step;
     } else {
       const recorded: Step = {
         group: `${GROUP}${this.groups++}`,
-        keys: [...new Set(entry.edits.map((edit) => edit.key))],
+        keys: [...new Set(edits.map((edit) => edit.key))],
         anchor: entry.anchor,
         head: entry.head,
         held: {
@@ -667,26 +721,41 @@ class Owner {
       this.order.record(step.held);
     }
     this.run = null;
-    for (const edit of entry.edits) {
-      const attached = this.attached.get(edit.key);
-      if (!attached) continue;
+    for (const edit of edits) {
       this.sending = edit.key;
       try {
-        attached.binding.edit({
-          baseRevision: attached.binding.revision,
-          changes: [edit.change],
+        edit.binding.edit({
+          baseRevision: edit.binding.revision,
+          changes: edit.change === null ? [] : [edit.change],
           selectionBefore: edit.before,
           selectionAfter: edit.after,
-          group: step.group
+          group: step.group,
+          ...(edit.marks.length > 0 ? { marks: edit.marks } : {})
         });
       } finally {
         this.sending = null;
       }
     }
-    if (only !== null && kind !== null) {
-      const caret = kind === "delete" ? only.change.from : only.change.from + only.change.insert.length;
+    if (only !== null && change !== null && kind !== null) {
+      const caret = kind === "delete" ? change.from : change.from + change.insert.length;
       this.run = { step, key: only.key, kind, caret };
     }
+  }
+
+  /**
+   * The mark edits that make the binding of a rich text field hold the marks
+   * the edit's field node shows, after the edit's change to the text.
+   */
+  private markEdits(edit: FieldEdit, binding: TextBinding): TextMarkEdit[] {
+    const view = this.marks(binding);
+    if (view === null) return [];
+    const { texts } = this.fields;
+    const is = shownMarks(texts, view, edit.is);
+    return markEdits(
+      texts.shownText(edit.is),
+      predictedMarks(texts.shownText(edit.was), shownMarks(texts, view, edit.was), edit.change, is),
+      is
+    );
   }
 }
 
@@ -733,9 +802,13 @@ export function arrangeFields(tr: Transaction): Transaction {
  * text is a textblock in the node. The plugin sends the editor's edits of the
  * node to the field's binding, and makes the changes the binding reports in
  * the node, leaving the selection on the text it was on. One document shows
- * any number of fields, of one replica or of several. The field takes the
- * text of its lines: a mark, and an inline node other than text, reach no
- * field.
+ * any number of fields, of one replica or of several. A field takes the
+ * text of its node's lines. A rich text field also takes the ranges, line
+ * values and embedded values its node shows by `marks`, and its node shows
+ * those the field holds; a node that shows an embedded value is a U+FFFC of
+ * the text. Any other mark or inline node reaches no field. A paste drops
+ * each U+FFFC of the text it inserts, which stands for an object the
+ * clipboard does not carry.
  *
  * An edit that reaches into several field nodes changes each field: each
  * keeps the text the edit left it, and the first takes the text the edit
@@ -753,30 +826,36 @@ export function arrangeFields(tr: Transaction): Transaction {
  */
 export function textFields(options: TextFieldsOptions): Plugin {
   const handle: Handle = { owner: null, sent: new WeakSet() };
-  const shown = (doc: Node): Shown[] => shownFields(doc, options.field);
+  const marks = options.marks ?? null;
+  const fields: Fields = {
+    texts: new FieldTexts((node) => marks !== null && !node.isText && marks.embedded(node) !== null),
+    marks,
+    shown: (doc: Node): Shown[] => shownFields(doc, options.field)
+  };
   return new Plugin<Value>({
     key: KEY,
     state: {
       init: (_config, state) => ({
         handle,
-        fields: distinct(shown(state.doc)),
+        fields: distinct(fields.shown(state.doc)),
         arrangement: {},
         entries: [],
         broken: null
       }),
-      apply: (tr, value, before, after) => applied(tr, value, before, after, shown)
+      apply: (tr, value, before, after) => applied(tr, value, before, after, fields)
     },
     appendTransaction: (_transactions, _before, state) => {
       const broken = KEY.getState(state)?.broken;
-      return broken ? repaired(state, broken) : null;
+      return broken ? repaired(fields.texts, state, broken) : null;
     },
     view: (view) => {
       if (handle.owner) throw new Error("A text fields plugin serves one editor view.");
-      const owner = new Owner(view, options, handle);
+      const owner = new Owner(view, options, fields, handle);
       handle.owner = owner;
       return { update: () => owner.update(), destroy: () => owner.destroy() };
     },
     props: {
+      transformPasted: withoutEmbedCharacters,
       handleDOMEvents: {
         compositionstart: () => {
           handle.owner?.compositionStarted();

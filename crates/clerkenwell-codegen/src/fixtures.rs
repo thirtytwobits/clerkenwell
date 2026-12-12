@@ -159,6 +159,11 @@ fn collaboration_fixture_value(
             value.insert("value", format!("{path} {suffix}").into());
             value.into()
         }
+        "richText" => {
+            let mut value = Object::new();
+            value.insert("text", format!("{path} {suffix}").into());
+            value.into()
+        }
         "stringList" => Json::Array(vec![format!("{}-{suffix}", kebab_identifier(path)).into()]),
         "structuredJson" => {
             let reference = field

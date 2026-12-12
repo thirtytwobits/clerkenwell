@@ -434,6 +434,50 @@
             }
           },
           {
+            "conflict": "merge",
+            "path": "excerpt",
+            "required": false,
+            "storage": {
+              "container": "excerpt",
+              "kind": "text"
+            },
+            "value": {
+              "codec": "richText",
+              "embeds": {
+                "attachment": {
+                  "value": {
+                    "$ref": "#/$defs/Attachment"
+                  }
+                }
+              },
+              "lines": {
+                "kind": {
+                  "value": {
+                    "$ref": "#/$defs/TextClass"
+                  }
+                }
+              },
+              "ranges": {
+                "class": {
+                  "expand": "end",
+                  "value": {
+                    "$ref": "#/$defs/TextClass"
+                  }
+                },
+                "link": {
+                  "description": "A run of the text that links to another note.",
+                  "expand": "none",
+                  "value": {
+                    "$ref": "#/$defs/TextClass"
+                  }
+                }
+              },
+              "schema": {
+                "$ref": "#/$defs/NoteExcerpt"
+              }
+            }
+          },
+          {
             "conflict": "lastWriterWins",
             "path": "extras",
             "required": true,
@@ -1489,6 +1533,9 @@
         "etag": {
           "type": "string"
         },
+        "excerpt": {
+          "$ref": "#/$defs/NoteExcerpt"
+        },
         "extras": {
           "$ref": "#/$defs/NoteExtras"
         },
@@ -1558,6 +1605,154 @@
         "appearance",
         "meta"
       ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "description": "The text of Note's `excerpt`, with what it holds beside its characters.",
+      "name": "NoteExcerpt",
+      "properties": {
+        "embeds": {
+          "description": "The values embedded in the text.",
+          "items": {
+            "$ref": "#/$defs/NoteExcerptEmbed"
+          },
+          "type": "array"
+        },
+        "lines": {
+          "description": "The values of the text's lines.",
+          "items": {
+            "$ref": "#/$defs/NoteExcerptLine"
+          },
+          "type": "array"
+        },
+        "ranges": {
+          "description": "The ranges over the text.",
+          "items": {
+            "$ref": "#/$defs/NoteExcerptRange"
+          },
+          "type": "array"
+        },
+        "text": {
+          "description": "The characters. U+FFFC stands at the place of each embedded value.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "type": "object"
+    },
+    {
+      "description": "A value embedded in the text, at the place of a U+FFFC.",
+      "discriminator": "name",
+      "name": "NoteExcerptEmbed",
+      "oneOf": {
+        "attachment": {
+          "additionalProperties": false,
+          "description": "Named `attachment`.",
+          "properties": {
+            "at": {
+              "description": "The UTF-16 offset of the value's U+FFFC.",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "value": {
+              "$ref": "#/$defs/Attachment"
+            }
+          },
+          "required": [
+            "value",
+            "at"
+          ],
+          "type": "object"
+        }
+      },
+      "type": "object"
+    },
+    {
+      "description": "A value of one line of the text.",
+      "discriminator": "name",
+      "name": "NoteExcerptLine",
+      "oneOf": {
+        "kind": {
+          "additionalProperties": false,
+          "description": "Named `kind`.",
+          "properties": {
+            "line": {
+              "description": "The index of the line, the first line's 0.",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "value": {
+              "$ref": "#/$defs/TextClass"
+            }
+          },
+          "required": [
+            "value",
+            "line"
+          ],
+          "type": "object"
+        }
+      },
+      "type": "object"
+    },
+    {
+      "description": "A range over the text: a run of its characters that carries a value.",
+      "discriminator": "name",
+      "name": "NoteExcerptRange",
+      "oneOf": {
+        "class": {
+          "additionalProperties": false,
+          "description": "Named `class`.",
+          "properties": {
+            "from": {
+              "description": "The UTF-16 offset of the range's first character.",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "to": {
+              "description": "The UTF-16 offset after the range's last character.",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "value": {
+              "$ref": "#/$defs/TextClass"
+            }
+          },
+          "required": [
+            "value",
+            "from",
+            "to"
+          ],
+          "type": "object"
+        },
+        "link": {
+          "additionalProperties": false,
+          "description": "A run of the text that links to another note.",
+          "properties": {
+            "from": {
+              "description": "The UTF-16 offset of the range's first character.",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "to": {
+              "description": "The UTF-16 offset after the range's last character.",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "value": {
+              "$ref": "#/$defs/TextClass"
+            }
+          },
+          "required": [
+            "value",
+            "from",
+            "to"
+          ],
+          "type": "object"
+        }
+      },
       "type": "object"
     },
     {
@@ -2600,6 +2795,11 @@
         }
       },
       "type": "object"
+    },
+    {
+      "description": "What a piece of a note's text is.",
+      "name": "TextClass",
+      "type": "string"
     },
     {
       "additionalProperties": false,

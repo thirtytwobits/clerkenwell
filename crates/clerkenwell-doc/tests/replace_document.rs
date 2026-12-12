@@ -31,6 +31,7 @@ const fn field(
         metadata_key: None,
         codec,
         value_schema: None,
+        rich_text: None,
         required,
         required_in_parent: required,
         conflict: GeneratedCollaborationConflict::LastWriterWins,

@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 
 use crate::config::Project;
-use crate::definition::{Definition, Materialization};
+use crate::definition::{CollaborationField, Definition, Materialization};
 use crate::error::{refuse, Result};
 use crate::expand::SHARED;
 use crate::json::{number_to_string, Json, Object};
@@ -218,7 +218,7 @@ pub(crate) fn variant_enum_owner(definition_name: &str, tag: &str) -> String {
 }
 
 /// The `clerkenwell_schema` items the model re-exports.
-const SCHEMA_REEXPORTS: [&str; 30] = [
+const SCHEMA_REEXPORTS: [&str; 33] = [
     "ActorKind",
     "AuthoringPeerBlock",
     "AuthoringState",
@@ -239,7 +239,10 @@ const SCHEMA_REEXPORTS: [&str; 30] = [
     "GeneratedMaterializationPlan",
     "GeneratedMutationSpec",
     "GeneratedProjectionSpec",
+    "GeneratedRangeExpand",
+    "GeneratedRangeSpec",
     "GeneratedRemoveMode",
+    "GeneratedRichTextSpec",
     "GeneratedSnapshotMode",
     "GeneratedTransportValue",
     "GeneratedWriterConflict",
@@ -688,6 +691,53 @@ fn schema_constants(definition: &Definition) -> Vec<String> {
         .collect()
 }
 
+/// `&GeneratedRichTextSpec { .. }` for a rich text field: the names its
+/// ranges, line values and embedded values take.
+fn rich_text_spec(field: CollaborationField<'_>) -> Option<Expr> {
+    if field.codec() != "richText" {
+        return None;
+    }
+    let declared = |member: &str| -> Vec<(&str, &Json)> {
+        field
+            .value()
+            .get(member)
+            .and_then(Json::as_object)
+            .map(|names| names.iter().collect())
+            .unwrap_or_default()
+    };
+    let ranges = declared("ranges")
+        .into_iter()
+        .map(|(name, range)| {
+            let expand = range.get("expand").and_then(Json::as_str).unwrap_or("none");
+            spec(
+                "GeneratedRangeSpec",
+                vec![
+                    ("name", literal(name)),
+                    (
+                        "expand",
+                        Expr::atom(format!(
+                            "GeneratedRangeExpand::{}",
+                            pascal_identifier(expand)
+                        )),
+                    ),
+                ],
+            )
+        })
+        .collect();
+    let names = |member: &str| {
+        let names: Vec<&str> = declared(member).into_iter().map(|(name, _)| name).collect();
+        literals(&names)
+    };
+    Some(Expr::Ref(Box::new(spec(
+        "GeneratedRichTextSpec",
+        vec![
+            ("ranges", Expr::slice(ranges)),
+            ("lines", names("lines")),
+            ("embeds", names("embeds")),
+        ],
+    ))))
+}
+
 fn literals(values: &[&str]) -> Expr {
     Expr::slice(values.iter().map(|value| literal(value)).collect())
 }
@@ -981,6 +1031,7 @@ fn collaboration_metadata(definition: &Definition) -> String {
                                     .map(|schema| literal(ref_string(schema))),
                             ),
                         ),
+                        ("rich_text", Expr::option(rich_text_spec(field))),
                         ("required", Expr::atom(field.required().to_string())),
                         (
                             "required_in_parent",

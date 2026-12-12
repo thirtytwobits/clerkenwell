@@ -15,9 +15,12 @@ import {
   BOARD_PLAN,
   NOTE_PLAN,
   OUTLINE_PLAN,
+  RICH_NOTE_PLAN,
   type BoardDocument,
   type NoteDocument,
-  type OutlineDocument
+  type OutlineDocument,
+  type RichNote,
+  type RichNoteBody
 } from "./plans.js";
 
 export type NoteReplica = CollaborationReplica<NoteDocument>;
@@ -36,6 +39,16 @@ export const BOARD_DRAFTS = new CollaborationDrafts(
 
 export function noteReplica(document: NoteDocument): NoteReplica {
   return CollaborationReplica.from("Note", NOTE_PLAN, { kind: "document", document }, peerBlock());
+}
+
+/** A note whose body is the rich text `body`. */
+export function richNoteReplica(body: RichNoteBody): CollaborationReplica<RichNote> {
+  return CollaborationReplica.from<RichNote>(
+    "Note",
+    RICH_NOTE_PLAN,
+    { kind: "document", document: { note_id: "note-1", body } },
+    peerBlock()
+  );
 }
 
 export function noteReplicaFromUpdate(updateBase64: string): NoteReplica {

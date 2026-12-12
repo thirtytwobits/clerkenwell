@@ -31,7 +31,27 @@ import { readTreePlaces, writeTreePlaces, type TreePlace } from "./collaboration
 import { defineMember, ownMember } from "./members.js";
 import { AuthoringResyncRequired, type AuthoringPeerBlock } from "./authoring-state.js";
 import type { AuthoringSessionController, AuthoringTextStageController } from "./authoring-session.js";
-import { validateTextEdits, type TextBinding, type TextBindingChange, type TextEdit, type TextSelection } from "./text-binding.js";
+import {
+  validateTextEdits,
+  type TextBinding,
+  type TextBindingChange,
+  type TextEdit,
+  type TextMarks,
+  type TextSelection
+} from "./text-binding.js";
+import {
+  applyMarkEdits,
+  copyMarks,
+  EMBED,
+  firstLineValuesId,
+  isFirstLineValueOf,
+  readMarks,
+  readRichText,
+  richTextCharacters,
+  validateMarkEdits,
+  validateRichText,
+  writeRichText
+} from "./rich-text.js";
 
 const STRUCTURED_MAP_PRESENCE_CONTAINER = "collaboration.structured_map_presence";
 const KEYED_SEQUENCE_PRESENCE_CONTAINER = "collaboration.keyed_sequence_presence";
@@ -216,6 +236,7 @@ function sameFrontiers(
 interface TextTarget {
   readonly available: (doc: LoroDoc) => boolean;
   readonly container: string;
+  readonly field: CollaborationFieldPlan;
 }
 
 function resolveTextTarget(
@@ -239,7 +260,8 @@ function resolveTextTarget(
       return identity !== undefined
         && heldItemPlaces(doc, sequence, context).some((place) => place.identity === identity);
     }),
-    container: resolveCollaborationContainer(template, context)
+    container: resolveCollaborationContainer(template, context),
+    field
   };
 }
 
@@ -365,6 +387,8 @@ export class CollaborationReplica<TDocument extends DocumentObject> {
     fieldDoc.setPeerId(this.peers.take());
     const binding = new LoroFieldTextBinding(fieldDoc, fieldDoc.getText(container), {
       origin,
+      field: target.field,
+      container,
       available: (doc) => target.available(doc),
       publish: (update) => {
         this.doc.import(update);
@@ -922,6 +946,8 @@ export class CollaborationTextView {
     }
     this.field = new LoroFieldTextBinding(doc, doc.getText(target.container), {
       origin: "text-view:",
+      field: target.field,
+      container: target.container,
       available: (current) => target.available(current),
       publish: input.publish,
       beforeEdit: () => undefined
@@ -943,6 +969,30 @@ export class CollaborationTextView {
   dispose(): void {
     this.field.dispose();
   }
+}
+
+/** `text` with `changes`, ordered ranges of it, made. */
+function editedText(text: string, changes: readonly TextEdit[]): string {
+  let edited = "";
+  let at = 0;
+  for (const change of changes) {
+    edited += text.slice(at, change.from) + change.insert;
+    at = change.to;
+  }
+  return edited + text.slice(at);
+}
+
+/** The offset, in the text `changes` leave, of each U+FFFC they insert. */
+function insertedEmbeds(changes: readonly TextEdit[]): number[] {
+  const offsets: number[] = [];
+  let shift = 0;
+  for (const change of changes) {
+    for (let index = change.insert.indexOf(EMBED); index >= 0; index = change.insert.indexOf(EMBED, index + 1)) {
+      offsets.push(change.from + shift + index);
+    }
+    shift += change.insert.length - (change.to - change.from);
+  }
+  return offsets;
 }
 
 function applyTextRanges(text: LoroText, changes: readonly TextEdit[]): void {
@@ -1033,6 +1083,10 @@ class LoroFieldTextBinding implements TextBinding {
 
   constructor(private doc: LoroDoc, private text: LoroText, private readonly options: {
     origin: string;
+    /** The field the text is the value of. */
+    field: CollaborationFieldPlan;
+    /** The name of the text's container. */
+    container: string;
     available: (doc: LoroDoc) => boolean;
     publish: (update: Uint8Array) => void;
     beforeEdit: () => void;
@@ -1065,6 +1119,13 @@ class LoroFieldTextBinding implements TextBinding {
   get composing(): boolean { return this.compositionDepth !== 0; }
   get group(): string | null { return this.historyGroup; }
   read(): string { return this.text.toString(); }
+  readMarks(): TextMarks {
+    return this.rich
+      ? readMarks(this.doc, this.text, this.options.container, this.options.field)
+      : { ranges: [], lines: [], embeds: [] };
+  }
+  get holdsMarks(): boolean { return this.rich; }
+  private get rich(): boolean { return this.options.field.value.codec === "richText"; }
   subscribe(listener: (change: TextBindingChange) => void): () => void {
     this.requireAvailable();
     this.listeners.add(listener);
@@ -1117,7 +1178,7 @@ class LoroFieldTextBinding implements TextBinding {
         this.doc = merged;
         this.text = next;
         this.unsubscribe = merged.subscribe(event => this.receive(event));
-        this.changed(changes, "remote");
+        this.changed(changes, "remote", this.rich);
         if (previous !== this.historyDoc) previous.free();
       }
     } else {
@@ -1140,7 +1201,17 @@ class LoroFieldTextBinding implements TextBinding {
         }
       }
     }
-    if (input.changes.length === 0) return;
+    const marks = input.marks ?? [];
+    if (marks.length > 0 || this.rich) {
+      if (!this.rich) throw new Error("A plain text field holds no marks.");
+      validateMarkEdits(
+        this.options.field,
+        editedText(this.text.toString(), input.changes),
+        marks,
+        insertedEmbeds(input.changes)
+      );
+    }
+    if (input.changes.length === 0 && marks.length === 0) return;
     this.options.beforeEdit();
     if (this.historyGroup !== input.group) {
       this.endHistoryGroup();
@@ -1149,6 +1220,9 @@ class LoroFieldTextBinding implements TextBinding {
     }
     this.captureSelection(input.selectionBefore);
     applyTextRanges(this.text, input.changes);
+    if (marks.length > 0) {
+      applyMarkEdits(this.doc, this.text, this.options.container, this.options.field, marks);
+    }
     this.doc.commit({ origin: this.origin });
     this.publishSoon();
   }
@@ -1183,16 +1257,21 @@ class LoroFieldTextBinding implements TextBinding {
     this.captureSelection(selection);
     this.restoredCursors = null;
     const ranges: TextEdit[] = [];
+    let marksChanged = false;
     const stop = this.doc !== this.historyDoc
-      ? this.historyDoc.subscribe(event => ranges.push(...eventTextRanges(this.historyText, event)))
+      ? this.historyDoc.subscribe(event => {
+        ranges.push(...eventTextRanges(this.historyText, event));
+        marksChanged ||= this.eventChangesMarks(this.historyDoc, this.historyText, event);
+      })
       : undefined;
     try {
       if (!(redo ? this.undoManager.redo() : this.undoManager.undo())) return null;
     } finally {
       stop?.();
     }
-    if (ranges.length > 0) {
+    if (ranges.length > 0 || marksChanged) {
       applyTextRanges(this.text, ranges);
+      if (marksChanged) copyMarks(this.historyDoc, this.doc, this.options.container, this.options.field);
       this.doc.commit({ origin: redo ? "redo" : "undo" });
     }
     this.publishSoon();
@@ -1208,20 +1287,38 @@ class LoroFieldTextBinding implements TextBinding {
   private receive(event: LoroEventBatch): void {
     const origin = event.by === "import" ? "remote"
       : event.origin === "undo" || event.origin === "redo" ? "history" : "local";
-    this.changed(eventTextRanges(this.text, event), origin);
+    this.changed(eventTextRanges(this.text, event), origin, this.eventChangesMarks(this.doc, this.text, event));
   }
 
-  private changed(changes: TextEdit[], origin: TextBindingChange["origin"]): void {
+  /**
+   * Whether `event` may change the marks of a rich text `text`, in `doc`: it
+   * changes the marks of characters, inserts marked characters, or changes a
+   * first line value of the text.
+   */
+  private eventChangesMarks(doc: LoroDoc, text: LoroText, event: LoroEventBatch): boolean {
+    if (!this.rich) return false;
+    const firstLineValues = firstLineValuesId(doc);
+    return event.events.some((item) => {
+      if (item.target === text.id && item.diff.type === "text") {
+        return item.diff.diff.some((part) => part.attributes !== undefined);
+      }
+      return item.target === firstLineValues && item.diff.type === "map"
+        && Object.keys(item.diff.updated).some((key) => isFirstLineValueOf(key, this.options.container));
+    });
+  }
+
+  private changed(changes: TextEdit[], origin: TextBindingChange["origin"], marksChanged: boolean): void {
     const available = this.options.available(this.doc);
-    if (changes.length === 0 && available === this.available) return;
+    if (changes.length === 0 && !marksChanged && available === this.available) return;
     if (origin === "remote") this.endHistoryGroup();
     if (this.doc !== this.historyDoc && origin !== "history") {
       applyTextRanges(this.historyText, changes);
+      if (marksChanged) copyMarks(this.doc, this.historyDoc, this.options.container, this.options.field);
       this.historyDoc.commit({ origin });
     }
     this.available = available;
     this.revision++;
-    const change = { revision: this.revision, available, changes, origin };
+    const change = { revision: this.revision, available, changes, origin, marksChanged };
     for (const listener of this.listeners) listener(change);
   }
 }
@@ -1319,6 +1416,8 @@ function emptyMemberValue(field: CollaborationFieldPlan): unknown {
     case "string":
     case "optionalString":
       return "";
+    case "richText":
+      return { text: "" };
     case "stringList":
     case "keyedSequence":
       return [];
@@ -1689,6 +1788,9 @@ function readCollaborationField(
       return doc.getMap(container).get(key);
     }
     case "text": {
+      if (field.value.codec === "richText") {
+        return readRichText(doc, doc.getText(container), container, field);
+      }
       const value = doc.getText(container).toString();
       if (field.value.codec === "propertyText") {
         const metadataContainerTemplate =
@@ -1768,6 +1870,10 @@ function writeCollaborationField(
       return;
     }
     case "text":
+      if (field.value.codec === "richText") {
+        writeRichText(doc, doc.getText(container), container, field, value);
+        return;
+      }
       setText(doc.getText(container), isAbsent(value) ? "" : textValue(field, value));
       if (field.value.codec === "propertyText") {
         const metadataContainerTemplate =
@@ -1884,6 +1990,9 @@ function scalarValue(
 function textValue(field: CollaborationFieldPlan, value: unknown): string {
   if (field.value.codec === "propertyText") {
     return propertyTextValue(field, value).value;
+  }
+  if (field.value.codec === "richText") {
+    return richTextCharacters(field, value);
   }
   if (typeof value !== "string") {
     throw new Error(`Collaboration field ${field.path} must be a string.`);
@@ -2392,7 +2501,11 @@ function validateFieldValue(field: CollaborationFieldPlan, value: unknown): void
       scalarValue(field, value);
       return;
     case "text":
-      textValue(field, value);
+      if (field.value.codec === "richText") {
+        validateRichText(field, value);
+      } else {
+        textValue(field, value);
+      }
       return;
     case "orderedList":
       stringArray(field, value);

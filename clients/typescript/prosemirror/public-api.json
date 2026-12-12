@@ -1,6 +1,7 @@
 {
   ".": [
     "TextFieldsOptions",
+    "TextMarksView",
     "UndoOrder",
     "UndoStep",
     "arrangeFields",

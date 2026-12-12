@@ -333,6 +333,7 @@ mod nested {
             metadata_key: None,
             codec,
             value_schema: None,
+            rich_text: None,
             required: true,
             required_in_parent: true,
             conflict,

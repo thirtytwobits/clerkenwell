@@ -400,13 +400,55 @@
             "string",
             "optionalString",
             "propertyText",
+            "richText",
             "stringList",
             "structuredJson",
             "identity",
             "keyedSequence"
           ]
         },
-        "schema": { "$ref": "#/definitions/schemaRef" }
+        "schema": { "$ref": "#/definitions/schemaRef" },
+        "ranges": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": { "$ref": "#/definitions/textMarkName" },
+          "additionalProperties": { "$ref": "#/definitions/rangeDeclaration" }
+        },
+        "lines": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": { "$ref": "#/definitions/textMarkName" },
+          "additionalProperties": { "$ref": "#/definitions/textValueDeclaration" }
+        },
+        "embeds": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": { "$ref": "#/definitions/textMarkName" },
+          "additionalProperties": { "$ref": "#/definitions/textValueDeclaration" }
+        }
+      }
+    },
+    "textMarkName": {
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9]*$"
+    },
+    "rangeDeclaration": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["value", "expand"],
+      "properties": {
+        "value": { "$ref": "#/definitions/schemaRef" },
+        "expand": { "enum": ["none", "start", "end", "both"] },
+        "description": { "$ref": "#/definitions/description" }
+      }
+    },
+    "textValueDeclaration": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["value"],
+      "properties": {
+        "value": { "$ref": "#/definitions/schemaRef" },
+        "description": { "$ref": "#/definitions/description" }
       }
     },
     "description": {
