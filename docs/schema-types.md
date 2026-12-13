@@ -14,6 +14,7 @@ schema outside it is refused at validation or generation, never widened to `unkn
 | `{"type": "number"}` | `f64` | `number` |
 | `{"type": "null"}` | `()` | `null` |
 | `{"type": "json"}`, any JSON value | `JsonValue` | `unknown` |
+| `{"type": "blobRef"}`, a blob's kind and digest | `BlobRef` | `BlobRef` |
 | `{"type": "string", "enum": [...]}` | an enum | a union of the values |
 | `{"type": ["string", "integer"]}`, a scalar union | an untagged enum; a `$defs` entry only | a union |
 | `{"type": [T, "null"]}`, `{"anyOf": [S, {"type": "null"}]}` | `Option<T>` | `T \| null` |
@@ -72,8 +73,8 @@ denied.
 ## Collaborative fields and imports
 
 Set a collaboration entity’s `fields` to `"schema"` to derive its field table from the
-document schema’s top-level properties. String, boolean, integer and number properties use
-their corresponding codecs, including through local schema references. The schema’s
+document schema’s top-level properties. String, boolean, integer, number and `blobRef` properties
+use their corresponding codecs, including through local schema references. The schema’s
 `required` array determines field presence. Use the explicit field table for nested paths,
 nullable codecs and collection layouts.
 
@@ -124,6 +125,13 @@ joining two lines keeps the first line's values, and deleting a U+FFFC removes i
 field's `conflict` and `writers` policies judge a change to its ranges, line values or embedded
 values as a change to the field. The application's validation checks each value against its
 schema.
+
+A blob reference field names a blob by its kind and the SHA-256 of its bytes, written as
+`<kind>/<sha256>`. Its storage kind is `scalar`, its codec `blobRef` and its schema the
+`blobRef` type, directly or through a `$defs` reference. A field holds a blob reference exactly
+when its codec and its schema say so. A replica refuses a value that names no blob, as it writes and as it reads. A
+structured JSON field's schema reaches no `blobRef` type. The generated JSON Schema writes the
+type as a string of the pattern `^[a-z0-9_-]+/[0-9a-f]{64}$`.
 
 A string-valued `authoringState.importMutation` names a declared mutation. An object such as
 `{"name":"board.importUpdate"}` generates the mutation and its parameter and result schemas.

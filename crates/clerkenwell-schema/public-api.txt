@@ -26,6 +26,16 @@ enum clerkenwell_schema::AuthoringStatePatchKind
 derive clerkenwell_schema::AuthoringStatePatchKind: Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize
 variant clerkenwell_schema::AuthoringStatePatchKind::Remove
 variant clerkenwell_schema::AuthoringStatePatchKind::Replace
+const clerkenwell_schema::BLOB_REF_PATTERN: &str
+struct clerkenwell_schema::BlobRef { .. }
+derive clerkenwell_schema::BlobRef: Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize
+impl FromStr for clerkenwell_schema::BlobRef
+impl JsonSchema for clerkenwell_schema::BlobRef
+impl TryFrom<String> for clerkenwell_schema::BlobRef
+impl fmt::Display for clerkenwell_schema::BlobRef
+fn clerkenwell_schema::BlobRef::kind(&self) -> &str
+fn clerkenwell_schema::BlobRef::new(kind: impl Into<String>, sha256: impl Into<String>) -> Result<Self, InvalidBlobRef>
+fn clerkenwell_schema::BlobRef::sha256(&self) -> &str
 use clerkenwell_schema::ChangeCursor = clerkenwell_events::ChangeCursor
 enum clerkenwell_schema::CollaborationExchangeMode
 derive clerkenwell_schema::CollaborationExchangeMode: Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize
@@ -120,6 +130,7 @@ variant clerkenwell_schema::GeneratedCollaborationStorageKind::TreeParent
 const fn clerkenwell_schema::GeneratedCollaborationStorageKind::holds_keyed_items(self) -> bool
 enum clerkenwell_schema::GeneratedCollaborationValueCodec
 derive clerkenwell_schema::GeneratedCollaborationValueCodec: Clone, Copy, Debug, Eq, PartialEq
+variant clerkenwell_schema::GeneratedCollaborationValueCodec::BlobRef
 variant clerkenwell_schema::GeneratedCollaborationValueCodec::Boolean
 variant clerkenwell_schema::GeneratedCollaborationValueCodec::Identity
 variant clerkenwell_schema::GeneratedCollaborationValueCodec::Integer
@@ -202,6 +213,10 @@ enum clerkenwell_schema::GeneratedWriterPolicy
 derive clerkenwell_schema::GeneratedWriterPolicy: Clone, Copy, Debug, Eq, PartialEq
 variant clerkenwell_schema::GeneratedWriterPolicy::Conflict(GeneratedCollaborationConflict)
 variant clerkenwell_schema::GeneratedWriterPolicy::Propose
+struct clerkenwell_schema::InvalidBlobRef { .. }
+derive clerkenwell_schema::InvalidBlobRef: Clone, Debug, Eq, PartialEq
+impl fmt::Display for clerkenwell_schema::InvalidBlobRef
+impl std::error::Error for clerkenwell_schema::InvalidBlobRef
 struct clerkenwell_schema::OtherMembers<Owner, V> { .. }
 impl<Owner, V: Clone> impl Clone for clerkenwell_schema::OtherMembers<Owner, V>
 impl<Owner, V> impl Default for clerkenwell_schema::OtherMembers<Owner, V>

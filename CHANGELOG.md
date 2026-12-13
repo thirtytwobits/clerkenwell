@@ -57,6 +57,13 @@
   `watchProjection` and `subscribeProjection` give `null` for the document, as after a removal.
 - `resync_all` sends a subscription whose document its store holds no longer the document's
   removal.
+- `GeneratedCollaborationValueCodec` holds `BlobRef`, and `@clerkenwell/client`'s
+  `CollaborationValueCodec` holds `"blobRef"`. Code that matches every codec handles it.
+- `clerkenwell_fs_logs::BlobRef` is `clerkenwell_schema::BlobRef`, whose `new` checks its kind
+  and digest and returns `InvalidBlobRef` when either names no blob. A generated model re-exports
+  `BlobRef`, so generated bindings are regenerated.
+- `BlobHarness` holds `entity`, the entity of the documents the blob conformance suite keeps blobs
+  under. Code that implements the trait provides it.
 
 ### Added
 
@@ -170,6 +177,18 @@
   them to the field. A paste drops each U+FFFC of the text it inserts.
 - `Conformance::rich_text` requires Rust and TypeScript replicas to read the marks of a rich text
   the other wrote, and to converge on a range one sets while the other edits its text.
+- A collaborative field may name a blob: a scalar of the `blobRef` codec, whose schema is the
+  `blobRef` type, holding a `BlobRef` written as `<kind>/<sha256>`. Both replicas refuse a value
+  that names no blob. `@clerkenwell/client` exports `BlobRef` and `isBlobRef`.
+  [`docs/schema-types.md`](docs/schema-types.md#collaborative-fields-and-imports) describes the
+  field.
+- `CollaborationService::named_blobs` reports, page by page, each blob the store's documents name,
+  and whether a document's accepted state names it or only the document's history does.
+  `clerkenwell_doc::named_blobs` gives the blobs a document names, and
+  `CollaborationReplica::materialized_document_at` the document at a frontier of its history.
+- The blob conformance suite runs over a collaborative document's blobs, which `FileBlobStore`
+  keeps under a layout that registers the document's entity with no files.
+  [`docs/filesystem-contract.md`](docs/filesystem-contract.md#blobs) describes where.
 
 ## 0.27.0
 

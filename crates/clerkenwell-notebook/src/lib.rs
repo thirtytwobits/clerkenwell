@@ -6,7 +6,7 @@
 
 pub use clerkenwell_schema::{
     ActorKind, AuthoringPeerBlock, AuthoringState, AuthoringStatePatch, AuthoringStatePatchKind,
-    ChangeCursor, CollaborationExchangeMode, DeclaredMemberError, DeclaredMembers,
+    BlobRef, ChangeCursor, CollaborationExchangeMode, DeclaredMemberError, DeclaredMembers,
     GeneratedAuthoringPolicyKind, GeneratedCollaborationConflict, GeneratedCollaborationEntitySpec,
     GeneratedCollaborationFieldSpec, GeneratedCollaborationStorageKind,
     GeneratedCollaborationValueCodec, GeneratedCommandSpec, GeneratedEntityAuthoringSpec,
@@ -379,6 +379,9 @@ pub struct NoteDocument {
     pub created_at: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub archived_at: Option<String>,
+    /// The note's cover picture.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cover: Option<BlobRef>,
     pub attachments: Vec<Attachment>,
     pub properties: NoteProperties,
     pub layout: NoteLayout,
@@ -2493,6 +2496,27 @@ pub static NOTE_COLLABORATION_FIELDS: &[GeneratedCollaborationFieldSpec] = &[
         required: false,
         required_in_parent: false,
         conflict: GeneratedCollaborationConflict::Explicit,
+        writers: &[],
+    },
+    GeneratedCollaborationFieldSpec {
+        path: "cover",
+        storage_kind: GeneratedCollaborationStorageKind::Scalar,
+        container: Some("note"),
+        container_template: None,
+        key: Some("cover"),
+        identity_path: None,
+        identity_variable: None,
+        order_container: None,
+        item_container_template: None,
+        metadata_container: None,
+        metadata_container_template: None,
+        metadata_key: None,
+        codec: GeneratedCollaborationValueCodec::BlobRef,
+        value_schema: None,
+        rich_text: None,
+        required: false,
+        required_in_parent: false,
+        conflict: GeneratedCollaborationConflict::LastWriterWins,
         writers: &[],
     },
     GeneratedCollaborationFieldSpec {

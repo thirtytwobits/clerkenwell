@@ -206,8 +206,8 @@ passes `clerkenwell_fs_logs::conformance`, behind the `conformance` feature.
 
 ## Blobs
 
-A blob is bytes a record or a head names: kept once per document under a kind the product
-registers, and named by its kind and the SHA-256 of its bytes as `<kind>/<sha256>`. A kind is
+A blob is bytes a record, a head or a collaborative document names: kept once per document under
+a kind the product registers, and named by its kind and the SHA-256 of its bytes as `<kind>/<sha256>`. A kind is
 registered once per store, with a name of lowercase ASCII letters, digits, `-` and `_` that is no
 device name, and an extension of lowercase ASCII letters and digits. A blob of an unregistered kind
 is refused, on a read as on a write, so a product that retires a kind can no longer read its blobs.
@@ -215,7 +215,8 @@ is refused, on a read as on a write, so a product that retires a kind can no lon
 - A put and a removal run inside `Leases::fence` for the document the lease names, and are refused
   with `lease_lost` otherwise. Putting bytes the store already holds changes nothing.
 - A put comes before the write that names its blob, and may precede the document's creation. A
-  document exists when its head does; blobs held for a document that does not exist are orphans.
+  log document exists when its head does, and a collaborative document when the collaboration
+  store holds it; blobs held for a document that does not exist are orphans.
 - Every read checks the bytes against the digest that names them. Bytes that do not match are
   refused with `blob_corrupt` and never returned. `get` returns `None` for an absent blob. `check`
   reports each blob it is given that is absent (`blob_missing`) or corrupt, as a `BlobFault`, in
@@ -223,7 +224,13 @@ is refused, on a read as on a write, so a product that retires a kind can no lon
   put again.
 - `list` pages a document's blobs by kind, then digest. A page of none is refused as an invalid
   request. The store does not know what names a blob: a caller removes, under the lease, the
-  blobs `list` returns that no head or record names.
+  blobs `list` returns that no head, record or collaborative document names.
+- A collaborative document names a blob in a field of the `blobRef` codec. The collaboration
+  store's `named_blobs` reports each blob its documents name, and whether a document's accepted
+  state names it or only the document's history does: an earlier state of the document's
+  incarnation, or a state a deleted document's tombstone keeps. The store holds no operations of
+  an earlier incarnation, so a blob only an earlier incarnation named is named by none. The
+  collaboration store accepts a commit that names a blob the blob store lacks; `check` finds it.
 
 `FileBlobStore` keeps each blob as the file
 `<root>/<entity directory>/<resource directory>/<kind>/<sha256>.<extension>`, which people open
@@ -245,6 +252,10 @@ file log store:
   resource that is empty, or whose name is longer than Windows allows, is refused.
 - A kind whose name matches a file the log store names in a document, compared case-folded, is
   refused when the store is built.
+- A collaborative document's blobs are kept under a layout whose root is not the collaboration
+  storage's root, with each collaborative entity registered with no files. Under the collaboration
+  storage's root, a resource named `entity` would share its directory's name with the entity
+  directory's `entity` file.
 - A put is a durable write. A file present with the right bytes is settled, its contents and its
   entry, so a put that succeeds has left a durable blob whatever an earlier put or the owner
   left. A file present with the wrong bytes is replaced: the one place the store writes over what

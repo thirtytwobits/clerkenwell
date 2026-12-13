@@ -61,6 +61,7 @@ export {
 export type {
   AuthoringPlan,
   AuthoringPolicyKind,
+  BlobRef,
   CollaborationConflictPolicy,
   CollaborationEntityPlan,
   CollaborationFieldPlan,
@@ -74,7 +75,7 @@ export type {
   ProjectionCompositionPlan,
   ProjectionCompositionPlans
 } from "./plans.js";
-export { resolveCollaborationContainer } from "./plans.js";
+export { isBlobRef, resolveCollaborationContainer } from "./plans.js";
 export { conflictingFieldPaths, creationConflictingFieldPaths } from "./conflict-policy.js";
 
 // A projection model's names, parameters and payloads.

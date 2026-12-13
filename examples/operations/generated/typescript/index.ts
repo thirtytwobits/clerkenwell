@@ -10,6 +10,7 @@ import type {
   AuthoringPlan,
   AuthoringState,
   AuthoringStatePatch,
+  BlobRef,
   ChangeCursor,
   CollaborationEntityPlan as ClerkenwellCollaborationEntityPlan,
   CollaborationExchangeMode,

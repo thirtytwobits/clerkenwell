@@ -10,6 +10,7 @@ import type {
   AuthoringPlan,
   AuthoringState,
   AuthoringStatePatch,
+  BlobRef,
   ChangeCursor,
   CollaborationEntityPlan as ClerkenwellCollaborationEntityPlan,
   CollaborationExchangeMode,
@@ -126,6 +127,8 @@ export type NoteDocument = {
   "status": "draft" | "published" | "archived";
   "created_at": string;
   "archived_at"?: string;
+  /** The note's cover picture. */
+  "cover"?: BlobRef;
   "attachments": Attachment[];
   "properties": NoteProperties;
   "layout": NoteLayout;
@@ -1292,6 +1295,20 @@ export const COLLABORATION_PLANS = {
         },
         "required": false,
         "conflict": "explicit",
+        "requiredInParent": false
+      },
+      "cover": {
+        "path": "cover",
+        "storage": {
+          "kind": "scalar",
+          "container": "note",
+          "key": "cover"
+        },
+        "value": {
+          "codec": "blobRef"
+        },
+        "required": false,
+        "conflict": "lastWriterWins",
         "requiredInParent": false
       },
       "attachments": {

@@ -1,14 +1,17 @@
 //! The JSON Schema documents a definition's schemas denote, which the
 //! generated specs carry.
 //!
-//! The definition's subset is JSON Schema but for three forms: `"type": "json"`
-//! is any JSON value; a tagged union is a `oneOf` object mapping each tag to
+//! The definition's subset is JSON Schema but for four forms: `"type": "json"`
+//! is any JSON value; `"type": "blobRef"` is a string that names a blob; a
+//! tagged union is a `oneOf` object mapping each tag to
 //! its variant, with `discriminator` naming the property that carries the tag
 //! of an internally tagged union and `enum` listing the unit variants of an
 //! externally tagged one; and `enumDescriptions` describes a string enum's
 //! values.
 
 use std::collections::HashSet;
+
+use clerkenwell_schema::BLOB_REF_PATTERN;
 
 use crate::definition::Definition;
 use crate::json::{Json, Object};
@@ -90,6 +93,10 @@ fn json_schema(schema: &Object) -> Object {
     for (key, value) in schema.iter() {
         match (key, value) {
             ("type", Json::String(kind)) if kind == "json" => {}
+            ("type", Json::String(kind)) if kind == "blobRef" => {
+                converted.insert("type", "string".into());
+                converted.insert("pattern", BLOB_REF_PATTERN.into());
+            }
             ("discriminator", _) => {}
             ("enumDescriptions", _) => {}
             ("enum", Json::Array(values)) if schema.get("enumDescriptions").is_some() => {

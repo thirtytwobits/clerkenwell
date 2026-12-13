@@ -21,6 +21,7 @@ import type { Cursor, ImportStatus, LoroDoc, LoroEventBatch } from "loro-crdt";
 import { base64ToBytes, bytesToBase64 } from "./binary.js";
 import {
   holdsKeyedItems,
+  isBlobRef,
   resolveCollaborationContainer,
   type CollaborationEntityPlan,
   type CollaborationFieldPlan,
@@ -2052,6 +2053,9 @@ function scalarValue(
   }
   if (typeof value !== "string") {
     throw new Error(`Collaboration field ${field.path} must be a string.`);
+  }
+  if (field.value.codec === "blobRef" && !isBlobRef(value)) {
+    throw new Error(`Collaboration field ${field.path} must be a blob reference.`);
   }
   return value;
 }

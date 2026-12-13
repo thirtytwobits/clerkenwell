@@ -171,7 +171,7 @@ fn derive(
             value = target;
         }
         let scalar = match value.opt_str("type") {
-            Some(kind @ ("string" | "integer" | "number" | "boolean")) => kind,
+            Some(kind @ ("string" | "integer" | "number" | "boolean" | "blobRef")) => kind,
             _ => {
                 return refuse(format!(
                     "{context} needs an explicit collaboration field table for this schema type."

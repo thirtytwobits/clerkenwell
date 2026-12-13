@@ -5,7 +5,9 @@
 //!
 //! An adapter's tests implement [`BlobHarness`] and invoke
 //! `blob_store_conformance!(harness = ...)`. An adapter whose blobs can be broken from outside
-//! also implements [`BlobBreaker`] and invokes `blob_store_conformance!(broken = ...)`.
+//! also implements [`BlobBreaker`] and invokes `blob_store_conformance!(broken = ...)`. A harness
+//! names the entity whose documents the suite keeps blobs under: a log document's, or a
+//! collaborative document's, whose entity the layout holds no log files of.
 
 use super::{is_invalid, locked, reason, TERM};
 use crate::blobs::{BlobKinds, BlobStore};
@@ -22,6 +24,9 @@ use std::sync::{Arc, Mutex};
 pub trait BlobHarness {
     /// An empty store of `kinds` whose writes `leases` fence.
     fn store(&self, leases: Arc<dyn Leases>, kinds: BlobKinds) -> Box<dyn BlobStore>;
+
+    /// The entity of every document the suite keeps blobs under.
+    fn entity(&self) -> &str;
 }
 
 /// Breaks blobs from outside the store under test.
@@ -127,8 +132,9 @@ impl Fixture {
     }
 }
 
-fn document(resource: &str) -> DocumentId {
-    DocumentId::new("Log", resource)
+/// The document `resource` of the harness's entity.
+fn document<H: BlobHarness + ?Sized>(harness: &H, resource: &str) -> DocumentId {
+    DocumentId::new(harness.entity(), resource)
 }
 
 /// The reference the suite expects for `bytes` under `kind`.
@@ -140,7 +146,7 @@ fn named(kind: &str, bytes: &[u8]) -> BlobRef {
 /// names.
 pub fn a_put_names_its_bytes_by_kind_and_digest(harness: &dyn BlobHarness) {
     let fixture = Fixture::new(harness);
-    let document = document("a");
+    let document = document(harness, "a");
     let blob = fixture.put(&document, "capture", b"one");
     assert_eq!(blob, named("capture", b"one"));
     assert_eq!(
@@ -153,7 +159,7 @@ pub fn a_put_names_its_bytes_by_kind_and_digest(harness: &dyn BlobHarness) {
 /// Putting bytes the store already holds changes nothing.
 pub fn a_put_repeated_changes_nothing(harness: &dyn BlobHarness) {
     let fixture = Fixture::new(harness);
-    let document = document("a");
+    let document = document(harness, "a");
     let first = fixture.put(&document, "capture", b"one");
     let again = fixture.put(&document, "capture", b"one");
     assert_eq!(again, first);
@@ -167,7 +173,7 @@ pub fn a_put_repeated_changes_nothing(harness: &dyn BlobHarness) {
 /// A blob is named within its kind: the same bytes under two kinds are two blobs.
 pub fn the_same_bytes_under_two_kinds_are_two_blobs(harness: &dyn BlobHarness) {
     let fixture = Fixture::new(harness);
-    let document = document("a");
+    let document = document(harness, "a");
     let capture = fixture.put(&document, "capture", b"same");
     let text = fixture.put(&document, "text", b"same");
     assert_ne!(capture, text);
@@ -181,7 +187,7 @@ pub fn a_put_or_removal_under_a_lost_lease_is_refused_and_changes_nothing(
     harness: &dyn BlobHarness,
 ) {
     let fixture = Fixture::new(harness);
-    let document = document("a");
+    let document = document(harness, "a");
     let released = fixture.lease(&document);
     let kept = fixture.store.put(&released, "capture", b"kept").unwrap();
     fixture.leases.release(&released).unwrap();
@@ -203,7 +209,7 @@ pub fn a_put_or_removal_under_a_lost_lease_is_refused_and_changes_nothing(
 /// A write reaches the lease's document alone.
 pub fn a_write_changes_only_the_leases_document(harness: &dyn BlobHarness) {
     let fixture = Fixture::new(harness);
-    let (a, b) = (document("a"), document("b"));
+    let (a, b) = (document(harness, "a"), document(harness, "b"));
     let blob = fixture.put(&a, "capture", b"one");
     assert_eq!(fixture.all(&b), []);
     assert_eq!(fixture.store.get(&b, &blob).unwrap(), None);
@@ -218,7 +224,7 @@ pub fn a_write_changes_only_the_leases_document(harness: &dyn BlobHarness) {
 /// on a write.
 pub fn an_unregistered_kind_is_refused_on_every_operation(harness: &dyn BlobHarness) {
     let fixture = Fixture::new(harness);
-    let document = document("a");
+    let document = document(harness, "a");
     let lease = fixture.lease(&document);
     let other = BlobRef::new("other", sha256_hex(b"one")).unwrap();
     assert!(is_invalid(&fixture.store.put(&lease, "other", b"one")));
@@ -234,7 +240,7 @@ pub fn an_unregistered_kind_is_refused_on_every_operation(harness: &dyn BlobHarn
 /// were given, passing over those present.
 pub fn an_absent_blob_is_none_to_get_and_missing_to_check(harness: &dyn BlobHarness) {
     let fixture = Fixture::new(harness);
-    let document = document("a");
+    let document = document(harness, "a");
     let present = fixture.put(&document, "capture", b"present");
     let absent = named("capture", b"absent");
     let other = named("text", b"absent");
@@ -252,7 +258,7 @@ pub fn an_absent_blob_is_none_to_get_and_missing_to_check(harness: &dyn BlobHarn
 /// `list` pages a document's blobs by kind, then digest, after the blob it is given.
 pub fn list_pages_by_kind_then_digest(harness: &dyn BlobHarness) {
     let fixture = Fixture::new(harness);
-    let document = document("a");
+    let document = document(harness, "a");
     let mut expected = Vec::new();
     for (kind, bytes) in [
         ("text", &b"one"[..]),
@@ -290,14 +296,14 @@ pub fn list_pages_by_kind_then_digest(harness: &dyn BlobHarness) {
 /// A page of none is refused as an invalid request.
 pub fn an_empty_page_is_invalid(harness: &dyn BlobHarness) {
     let fixture = Fixture::new(harness);
-    let document = document("a");
+    let document = document(harness, "a");
     assert!(is_invalid(&fixture.store.list(&document, None, 0)));
 }
 
 /// A removal removes the blobs it names, whether or not each is present, and no other.
 pub fn a_removal_removes_the_blobs_it_names_and_nothing_else(harness: &dyn BlobHarness) {
     let fixture = Fixture::new(harness);
-    let document = document("a");
+    let document = document(harness, "a");
     let one = fixture.put(&document, "capture", b"one");
     let two = fixture.put(&document, "text", b"two");
     let three = fixture.put(&document, "capture", b"three");
@@ -325,7 +331,7 @@ pub fn a_removal_removes_the_blobs_it_names_and_nothing_else(harness: &dyn BlobH
 /// A read leaves the store as it found it.
 pub fn reads_change_nothing(harness: &dyn BlobHarness) {
     let fixture = Fixture::new(harness);
-    let document = document("a");
+    let document = document(harness, "a");
     let blob = fixture.put(&document, "capture", b"one");
     let before = fixture.all(&document);
     fixture.store.get(&document, &blob).unwrap();
@@ -343,7 +349,7 @@ pub fn reads_change_nothing(harness: &dyn BlobHarness) {
 /// restores it.
 pub fn a_corrupt_blob_is_refused_by_get_and_reported_by_check(breaker: &dyn BlobBreaker) {
     let fixture = Fixture::new(breaker);
-    let document = document("a");
+    let document = document(breaker, "a");
     let blob = fixture.put(&document, "capture", b"one");
     breaker.corrupt(&document, &blob);
     let refused = fixture.store.get(&document, &blob);
@@ -371,7 +377,7 @@ pub fn a_corrupt_blob_is_refused_by_get_and_reported_by_check(breaker: &dyn Blob
 /// until its bytes are put again: no read restores it.
 pub fn a_deleted_blob_is_reported_and_never_restored(breaker: &dyn BlobBreaker) {
     let fixture = Fixture::new(breaker);
-    let document = document("a");
+    let document = document(breaker, "a");
     let blob = fixture.put(&document, "capture", b"one");
     breaker.delete(&document, &blob);
     assert_eq!(
@@ -489,6 +495,10 @@ mod tests {
                 inner: MemoryBlobStore::new(leases, kinds),
                 faults: self.faults.clone(),
             })
+        }
+
+        fn entity(&self) -> &str {
+            "Log"
         }
     }
 

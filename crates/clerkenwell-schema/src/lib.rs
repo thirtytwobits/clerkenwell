@@ -10,9 +10,11 @@
 //! and its result is made from a [`CollaborationImportAcknowledgement`]. A
 //! generated open object holds its undeclared members in an [`OtherMembers`],
 //! a generated record its members in a [`RecordMembers`], and a generated
-//! optional nullable member reads through [`present`].
+//! optional nullable member reads through [`present`]. A generated member of
+//! the `blobRef` type holds a [`BlobRef`].
 
 mod authoring;
+mod blob;
 mod constraints;
 mod import;
 mod members;
@@ -23,6 +25,7 @@ pub use authoring::{
     AuthoringPeerBlock, AuthoringState, AuthoringStatePatch, AuthoringStatePatchKind,
     CollaborationExchangeMode,
 };
+pub use blob::{BlobRef, InvalidBlobRef, BLOB_REF_PATTERN};
 pub use clerkenwell_events::{ActorKind, ChangeCursor};
 pub use constraints::{SchemaConstraint, SchemaConstraintValue};
 pub use import::{CollaborationImportAcknowledgement, CollaborationImportUpdate};
@@ -188,6 +191,8 @@ pub enum GeneratedCollaborationValueCodec {
     String,
     OptionalString,
     PropertyText,
+    /// A [`BlobRef`], written as its text.
+    BlobRef,
     /// Text with the ranges, line values and embedded values its field's
     /// [`GeneratedRichTextSpec`] declares.
     RichText,

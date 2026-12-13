@@ -119,7 +119,7 @@ impl From<StoreError> for Fault {
 }
 
 /// What one side keeps of a document.
-enum State {
+pub(super) enum State {
     Absent,
     Live(DurableCollaborationEnvelope),
     Deleted {
@@ -131,7 +131,7 @@ enum State {
 impl State {
     /// What `journals` keeps of `document`, checked as the store checks what
     /// it reads.
-    fn read(
+    pub(super) fn read(
         journals: Journals<'_>,
         document: &CollaborationDocumentId,
         stored: Option<&StoredEnvelope>,
@@ -167,7 +167,7 @@ impl State {
         Ok(Self::Live(envelope))
     }
 
-    fn head(&self) -> Option<&HistoryNode> {
+    pub(super) fn head(&self) -> Option<&HistoryNode> {
         match self {
             Self::Absent => None,
             Self::Live(envelope) => envelope.history.as_ref(),
@@ -190,7 +190,7 @@ impl State {
     /// The replica of the operations this side holds of `document`: the
     /// accepted document's, or the operations its deletion removed. `None`
     /// when the side holds no operations of it.
-    fn replica(
+    pub(super) fn replica(
         &self,
         plan: &'static GeneratedCollaborationEntitySpec,
         document: &CollaborationDocumentId,

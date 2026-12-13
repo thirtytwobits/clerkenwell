@@ -143,6 +143,7 @@ fn collaboration_fixture_value(
         "integer" => 1.0.into(),
         "number" | "optionalNumber" => 1.5.into(),
         "boolean" => true.into(),
+        "blobRef" => blob_ref_sample(&format!("{path}-{suffix}")),
         "string" | "optionalString" => {
             let declared = collaboration_field_declared_schema(definition, entity_name, path)?;
             match declared
@@ -188,6 +189,14 @@ fn collaboration_fixture_value(
     })
 }
 
+/// A blob reference of the kind `fixture` whose digest is the hex of `seed`'s
+/// bytes, padded or cut to 64 digits, so different seeds name different blobs.
+fn blob_ref_sample(seed: &str) -> Json {
+    let mut digest: String = seed.bytes().map(|byte| format!("{byte:02x}")).collect();
+    digest.truncate(64);
+    format!("fixture/{digest:0<64}").into()
+}
+
 /// A value of `field`'s codec and declared schema other than its sample value.
 fn scalar_update_value(
     definition: &Definition,
@@ -198,6 +207,7 @@ fn scalar_update_value(
         "integer" => 2.0.into(),
         "number" | "optionalNumber" => 2.5.into(),
         "boolean" => false.into(),
+        "blobRef" => blob_ref_sample("updated-value"),
         _ => {
             let declared =
                 collaboration_field_declared_schema(definition, entity_name, field.path)?;
@@ -586,6 +596,7 @@ fn sample_within(
             bounded_sample(schema, numeric == "integer")?.into()
         }
         Some("boolean") => true.into(),
+        Some("blobRef") => blob_ref_sample(suffix.unwrap_or("fixture")),
         Some("json") | Some("null") => Json::Null,
         Some("array") => {
             let items = object_at(schema, "items").expect("validation requires array items");

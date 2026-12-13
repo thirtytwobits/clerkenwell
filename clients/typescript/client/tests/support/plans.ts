@@ -4,7 +4,7 @@
  * Hand-written plans for a note and a task board, shaped as a generator emits
  * them, with the documents they describe.
  */
-import type { CollaborationEntityPlan } from "@clerkenwell/client";
+import type { BlobRef, CollaborationEntityPlan } from "@clerkenwell/client";
 
 /** One field of every storage kind and scalar codec a root-level document can hold. */
 export const NOTE_PLAN = {
@@ -67,6 +67,14 @@ export const NOTE_PLAN = {
       required: false,
       requiredInParent: false,
       conflict: "explicit"
+    },
+    cover: {
+      path: "cover",
+      storage: { kind: "scalar", container: "note", key: "cover" },
+      value: { codec: "blobRef" },
+      required: false,
+      requiredInParent: false,
+      conflict: "lastWriterWins"
     },
     "style.font_family": {
       path: "style.font_family",
@@ -214,6 +222,7 @@ export interface NoteDocument {
   weight: number;
   rating?: number;
   subtitle?: string;
+  cover?: BlobRef;
   style: { font_family: string; accent_colour?: string };
   body: string;
   summary?: string;
@@ -239,6 +248,7 @@ export function noteDocument(): NoteDocument {
     weight: 0.75,
     rating: 4.5,
     subtitle: "Weekly",
+    cover: `picture/${"a".repeat(64)}`,
     style: { font_family: "Serif", accent_colour: "teal" },
     body: "Agreed to move the stand-up. 🦊 Everyone nodded.",
     summary: "Stand-up moves.",

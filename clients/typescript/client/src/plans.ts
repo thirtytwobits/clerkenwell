@@ -6,6 +6,22 @@
  * instantiates them with its generated name unions.
  */
 
+/**
+ * A blob a document names: its kind, a `/` and the lowercase hex SHA-256 of
+ * its bytes.
+ */
+export type BlobRef = `${string}/${string}`;
+
+const BLOB_REF = /^[a-z0-9_-]+\/[0-9a-f]{64}$/;
+
+/**
+ * Whether `text` names a blob: a kind of lowercase ASCII letters, digits, `-`
+ * or `_`, a `/` and 64 lowercase hex digits.
+ */
+export function isBlobRef(text: string): text is BlobRef {
+  return BLOB_REF.test(text);
+}
+
 export type CollaborationStorageKind =
   | "scalar"
   | "text"
@@ -27,6 +43,7 @@ export type CollaborationValueCodec =
   | "string"
   | "optionalString"
   | "propertyText"
+  | "blobRef"
   | "richText"
   | "stringList"
   | "structuredJson"

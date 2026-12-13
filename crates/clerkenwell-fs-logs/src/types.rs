@@ -5,6 +5,7 @@
 use crate::fault::LogFault;
 use clerkenwell_events::Principal;
 use clerkenwell_fs_kernel::{DocumentId, KernelError, KernelResult};
+pub use clerkenwell_schema::BlobRef;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -193,79 +194,6 @@ impl BlobKind {
     }
 }
 
-/// A blob a record names: its kind, and the lowercase hex SHA-256 of its bytes. It is written
-/// as `<kind>/<sha256>`, as its file is laid out. The log store never follows one.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(try_from = "String", into = "String")]
-pub struct BlobRef {
-    kind: String,
-    sha256: String,
-}
-
-impl BlobRef {
-    /// The blob of `kind` named by `sha256`, which must be 64 lowercase hex digits.
-    pub fn new(kind: impl Into<String>, sha256: impl Into<String>) -> KernelResult<Self> {
-        let kind = kind.into();
-        let sha256 = sha256.into();
-        if !is_kind_name(&kind) {
-            return Err(KernelError::invalid_request(format!(
-                "{kind:?} is not a blob kind."
-            )));
-        }
-        if sha256.len() != 64
-            || !sha256
-                .bytes()
-                .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
-        {
-            return Err(KernelError::invalid_request(format!(
-                "{sha256:?} is not a lowercase hex SHA-256 digest."
-            )));
-        }
-        Ok(Self { kind, sha256 })
-    }
-
-    /// The name of the blob's kind.
-    pub fn kind(&self) -> &str {
-        &self.kind
-    }
-
-    /// The lowercase hex SHA-256 of the blob's bytes.
-    pub fn sha256(&self) -> &str {
-        &self.sha256
-    }
-}
-
-impl FromStr for BlobRef {
-    type Err = KernelError;
-
-    fn from_str(text: &str) -> KernelResult<Self> {
-        let (kind, sha256) = text.split_once('/').ok_or_else(|| {
-            KernelError::invalid_request(format!("{text:?} is not a blob reference."))
-        })?;
-        Self::new(kind, sha256)
-    }
-}
-
-impl TryFrom<String> for BlobRef {
-    type Error = KernelError;
-
-    fn try_from(text: String) -> KernelResult<Self> {
-        text.parse()
-    }
-}
-
-impl From<BlobRef> for String {
-    fn from(blob: BlobRef) -> Self {
-        blob.to_string()
-    }
-}
-
-impl fmt::Display for BlobRef {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "{}/{}", self.kind, self.sha256)
-    }
-}
-
 /// A record a commit appends. The store gives its position and the time it was recorded.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NewRecord {
@@ -374,29 +302,6 @@ mod tests {
             String::new(),
         ] {
             assert!(text.parse::<Revision>().is_err(), "{text}");
-        }
-    }
-
-    #[test]
-    fn a_blob_is_named_by_its_kind_and_a_lowercase_sha_256_digest() {
-        let blob = BlobRef::new("capture", "a".repeat(64)).unwrap();
-        assert_eq!(
-            (blob.kind(), blob.sha256()),
-            ("capture", "a".repeat(64).as_str())
-        );
-        assert_eq!(blob.to_string().parse::<BlobRef>().unwrap(), blob);
-        assert_eq!(
-            serde_json::from_value::<BlobRef>(serde_json::to_value(&blob).unwrap()).unwrap(),
-            blob
-        );
-        for digest in ["A".repeat(64), "a".repeat(63), "g".repeat(64)] {
-            assert!(BlobRef::new("capture", digest).is_err());
-        }
-        for kind in ["", "Capture", "con", "a/b", ".hidden", "a b"] {
-            assert!(BlobRef::new(kind, "a".repeat(64)).is_err(), "{kind:?}");
-        }
-        for text in ["x", "a".repeat(64).as_str(), "capture/"] {
-            assert!(text.parse::<BlobRef>().is_err(), "{text:?}");
         }
     }
 

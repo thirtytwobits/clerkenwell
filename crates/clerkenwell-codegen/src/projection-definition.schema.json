@@ -400,6 +400,7 @@
             "string",
             "optionalString",
             "propertyText",
+            "blobRef",
             "richText",
             "stringList",
             "structuredJson",

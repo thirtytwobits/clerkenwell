@@ -6,6 +6,7 @@
 //! frontier, and judges concurrent edits against each field's conflict policy.
 
 mod anchor;
+mod blobs;
 mod changes;
 mod policy;
 mod reversal;
@@ -13,6 +14,7 @@ mod rich_text;
 mod substrate;
 mod tree;
 pub use anchor::{TextAffinity, TextPlace};
+pub use blobs::named_blobs;
 pub use changes::document_changes;
 
 pub use policy::{conflicting_field_paths, creation_conflicting_field_paths, FieldDecision};
@@ -795,6 +797,17 @@ impl CollaborationReplica {
         revision: &str,
     ) -> Result<Value, CollaborationReplicaError> {
         substrate::materialize_document(self.plan, &self.doc, revision)
+    }
+
+    /// The document as it stood at `frontier_base64`, a version this
+    /// replica's history reaches, materialised at `revision`.
+    pub fn materialized_document_at(
+        &self,
+        frontier_base64: &str,
+        revision: &str,
+    ) -> Result<Value, CollaborationReplicaError> {
+        let branch = self.fork_at_frontier(frontier_base64, None)?;
+        substrate::materialize_document(self.plan, &branch, revision)
     }
 }
 

@@ -164,6 +164,10 @@ test("a present optional value must satisfy its codec and is never coerced", () 
   const invalid: readonly (readonly [Case<object>, string, unknown])[] = [
     [NOTE, "rating", "four"],
     [NOTE, "subtitle", 7],
+    [NOTE, "cover", "picture"],
+    [NOTE, "cover", `Picture/${"a".repeat(64)}`],
+    [NOTE, "cover", `picture/${"A".repeat(64)}`],
+    [NOTE, "cover", 7],
     [NOTE, "style.accent_colour", false],
     [NOTE, "summary", 5],
     [NOTE, "attributes", "owner"],
