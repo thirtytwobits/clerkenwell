@@ -32,6 +32,7 @@ fn clerkenwell_fs_logs::BlobStore::open(&self, document: &DocumentId, blob: &Blo
 fn clerkenwell_fs_logs::BlobStore::put(&self, lease: &Lease, kind: &str, bytes: &[u8]) -> KernelResult<BlobRef> { .. }
 fn clerkenwell_fs_logs::BlobStore::put_from(&self, lease: &Lease, kind: &str, size: u64, source: &mut dyn Read) -> KernelResult<BlobRef>
 fn clerkenwell_fs_logs::BlobStore::remove(&self, lease: &Lease, blobs: &[BlobRef]) -> KernelResult<()>
+fn clerkenwell_fs_logs::BlobStore::size(&self, document: &DocumentId, blob: &BlobRef) -> KernelResult<Option<u64>>
 const clerkenwell_fs_logs::CHUNK: usize
 struct clerkenwell_fs_logs::DocumentLayout { .. }
 derive clerkenwell_fs_logs::DocumentLayout: Debug
@@ -168,6 +169,7 @@ fn clerkenwell_fs_logs::blobs::BlobStore::open(&self, document: &DocumentId, blo
 fn clerkenwell_fs_logs::blobs::BlobStore::put(&self, lease: &Lease, kind: &str, bytes: &[u8]) -> KernelResult<BlobRef> { .. }
 fn clerkenwell_fs_logs::blobs::BlobStore::put_from(&self, lease: &Lease, kind: &str, size: u64, source: &mut dyn Read) -> KernelResult<BlobRef>
 fn clerkenwell_fs_logs::blobs::BlobStore::remove(&self, lease: &Lease, blobs: &[BlobRef]) -> KernelResult<()>
+fn clerkenwell_fs_logs::blobs::BlobStore::size(&self, document: &DocumentId, blob: &BlobRef) -> KernelResult<Option<u64>>
 const clerkenwell_fs_logs::blobs::CHUNK: usize
 struct clerkenwell_fs_logs::blobs::FileBlobStore { .. }
 struct clerkenwell_fs_logs::blobs::MemoryBlobStore { .. }
@@ -199,6 +201,7 @@ fn clerkenwell_fs_logs::blobs::read_error(document: &DocumentId, blob: &BlobRef,
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::blobs::kinds() -> BlobKinds
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::blobs::list_pages_by_kind_then_digest(harness: &dyn BlobHarness)
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::blobs::reads_change_nothing(harness: &dyn BlobHarness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::blobs::size_gives_a_blobs_size_and_none_for_an_absent_blob(harness: &dyn BlobHarness)
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::blobs::the_same_bytes_under_two_kinds_are_two_blobs(harness: &dyn BlobHarness)
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::property::the_store_agrees_with_the_reference_model(harness: &dyn Harness)
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::rules::a_broken_document_is_listed_with_its_fault(breaker: &dyn Breaker)

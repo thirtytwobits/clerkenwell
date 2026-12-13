@@ -32,8 +32,8 @@ pub trait BlobHarness {
 
 /// Breaks blobs from outside the store under test.
 pub trait BlobBreaker: BlobHarness {
-    /// Replaces the bytes of `blob` in `document`, in the store this harness built last, with
-    /// bytes that do not match its digest.
+    /// Replaces the bytes of `blob` in `document`, in the store this harness built last, with as
+    /// many bytes that do not match its digest. The suite corrupts blobs of at least one byte.
     fn corrupt(&self, document: &DocumentId, blob: &BlobRef);
 
     /// Deletes `blob` from `document`, in the store this harness built last.
@@ -64,6 +64,7 @@ macro_rules! blob_store_conformance {
             a_reader_gives_a_blobs_bytes_and_an_absent_blob_has_none,
             a_put_whose_source_fails_leaves_no_blob,
             a_put_whose_source_gives_other_than_its_size_leaves_no_blob,
+            size_gives_a_blobs_size_and_none_for_an_absent_blob,
         );
     };
     (broken = $harness:expr) => {
@@ -270,6 +271,7 @@ pub fn an_unregistered_kind_is_refused_on_every_operation(harness: &dyn BlobHarn
     )));
     assert!(is_invalid(&fixture.store.get(&document, &other)));
     assert!(is_invalid(&fixture.store.open(&document, &other)));
+    assert!(is_invalid(&fixture.store.size(&document, &other)));
     assert!(is_invalid(
         &fixture.store.check(&document, std::slice::from_ref(&other))
     ));
@@ -378,6 +380,7 @@ pub fn reads_change_nothing(harness: &dyn BlobHarness) {
     fixture.store.get(&document, &blob).unwrap();
     fixture.store.get(&document, &named("text", b"x")).unwrap();
     read_open(fixture.store.as_ref(), &document, &blob);
+    fixture.store.size(&document, &blob).unwrap();
     fixture
         .store
         .check(&document, &[blob, named("text", b"x")])
@@ -463,9 +466,41 @@ pub fn a_put_whose_source_gives_other_than_its_size_leaves_no_blob(harness: &dyn
     assert_eq!(fixture.all(&document), []);
 }
 
+/// `size` gives the size of a blob's bytes, put whole or from a reader and empty or not, and
+/// `None` for a blob the document lacks, a blob the store removed and a blob of a document the
+/// store never wrote.
+pub fn size_gives_a_blobs_size_and_none_for_an_absent_blob(harness: &dyn BlobHarness) {
+    let fixture = Fixture::new(harness);
+    let document = document(harness, "a");
+    let whole = fixture.put(&document, "capture", b"one");
+    let bytes = long_bytes();
+    let size = u64::try_from(bytes.len()).unwrap();
+    let streamed = fixture
+        .store
+        .put_from(&fixture.lease(&document), "text", size, &mut &bytes[..])
+        .unwrap();
+    let empty = fixture.put(&document, "capture", b"");
+    let removed = fixture.put(&document, "capture", b"removed");
+    fixture
+        .store
+        .remove(&fixture.lease(&document), std::slice::from_ref(&removed))
+        .unwrap();
+    let never = self::document(harness, "never");
+    assert_eq!(fixture.store.size(&document, &whole).unwrap(), Some(3));
+    assert_eq!(
+        fixture.store.size(&document, &streamed).unwrap(),
+        Some(size)
+    );
+    assert_eq!(fixture.store.size(&document, &empty).unwrap(), Some(0));
+    assert_eq!(fixture.store.size(&document, &removed).unwrap(), None);
+    let absent = named("capture", b"absent");
+    assert_eq!(fixture.store.size(&document, &absent).unwrap(), None);
+    assert_eq!(fixture.store.size(&never, &whole).unwrap(), None);
+}
+
 /// Bytes that do not match their digest are refused by `get` with `blob_corrupt`, never
-/// returned, and reported by `check`. The blob stays listed, and a put of the right bytes
-/// restores it.
+/// returned, and reported by `check`. `size` gives the size of the bytes, which the corruption
+/// keeps, without checking them. The blob stays listed, and a put of the right bytes restores it.
 pub fn a_corrupt_blob_is_refused_by_get_and_reported_by_check(breaker: &dyn BlobBreaker) {
     let fixture = Fixture::new(breaker);
     let document = document(breaker, "a");
@@ -490,6 +525,7 @@ pub fn a_corrupt_blob_is_refused_by_get_and_reported_by_check(breaker: &dyn Blob
             .unwrap(),
         [BlobFault::Corrupt(blob.clone())]
     );
+    assert_eq!(fixture.store.size(&document, &blob).unwrap(), Some(3));
     assert_eq!(fixture.all(&document), std::slice::from_ref(&blob));
     assert_eq!(fixture.put(&document, "capture", b"one"), blob);
     assert_eq!(
@@ -498,8 +534,8 @@ pub fn a_corrupt_blob_is_refused_by_get_and_reported_by_check(breaker: &dyn Blob
     );
 }
 
-/// A blob deleted outside the store is `None` to `get` and missing to `check`, and stays so
-/// until its bytes are put again: no read restores it.
+/// A blob deleted outside the store is `None` to `get` and to `size` and missing to `check`, and
+/// stays so until its bytes are put again: no read restores it.
 pub fn a_deleted_blob_is_reported_and_never_restored(breaker: &dyn BlobBreaker) {
     let fixture = Fixture::new(breaker);
     let document = document(breaker, "a");
@@ -514,6 +550,7 @@ pub fn a_deleted_blob_is_reported_and_never_restored(breaker: &dyn BlobBreaker) 
     );
     assert_eq!(fixture.store.get(&document, &blob).unwrap(), None);
     assert!(fixture.store.open(&document, &blob).unwrap().is_none());
+    assert_eq!(fixture.store.size(&document, &blob).unwrap(), None);
     assert_eq!(
         fixture
             .store
@@ -584,6 +621,14 @@ mod tests {
                 }
                 None => self.inner.open(document, blob),
             }
+        }
+
+        fn size(&self, document: &DocumentId, blob: &BlobRef) -> KernelResult<Option<u64>> {
+            let size = self.inner.size(document, blob)?;
+            Ok(match self.broken(document, blob) {
+                Some(Broken::Deleted) => None,
+                Some(Broken::Corrupt) | None => size,
+            })
         }
 
         fn list(

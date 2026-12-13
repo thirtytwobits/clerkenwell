@@ -64,8 +64,9 @@
   `BlobRef`, so generated bindings are regenerated.
 - `BlobHarness` holds `entity`, the entity of the documents the blob conformance suite keeps blobs
   under. Code that implements the trait provides it.
-- An adapter of `BlobStore` implements `put_from` and `open`, through which the trait provides
-  `put`, `get` and `check`.
+- An adapter of `BlobStore` implements `put_from`, `open` and `size`. The trait provides `put`,
+  `get` and `check` through `put_from` and `open`.
+- `BlobBreaker::corrupt` replaces a blob's bytes with as many bytes that do not match its digest.
 
 ### Added
 
@@ -194,6 +195,8 @@
   against their digest before the first byte and again at their end. `FileBlobStore` holds no
   more than one chunk of a blob in memory as it puts, reads and checks the blob.
   `clerkenwell_fs_kernel::hashing::Sha256Stream` digests bytes given in parts.
+- `BlobStore::size` gives the size of a blob's bytes without reading them, and `None` for an absent
+  blob.
 - The blob conformance suite runs over a collaborative document's blobs, which `FileBlobStore`
   keeps under a layout that registers the document's entity with no files.
   [`docs/filesystem-contract.md`](docs/filesystem-contract.md#blobs) describes where.

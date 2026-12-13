@@ -8,7 +8,7 @@ use super::{copy_named, name, require_limit, BlobKinds, BlobReader, BlobStore, C
 use crate::fault::BlobFault;
 use crate::layout::{internal, DocumentDir, DocumentLayout};
 use crate::types::{BlobKind, BlobRef};
-use cap_std::fs::{Dir, OpenOptions};
+use cap_std::fs::{Dir, Metadata, OpenOptions};
 use clerkenwell_fs_kernel::durability::{staged_by_write, WriteDurability};
 use clerkenwell_fs_kernel::hashing::Sha256Stream;
 use clerkenwell_fs_kernel::leases::{Lease, Leases};
@@ -114,17 +114,12 @@ impl FileBlobStore {
             .map(|dir| KindDir { dir, relative }))
     }
 
-    /// The regular file `file` in `dir`, open for reading, or `None` when there is none.
-    /// Anything else there, a link included, is refused unopened.
-    fn open_file(&self, dir: &KindDir, file: &str) -> KernelResult<Option<File>> {
+    /// The metadata of the regular file `file` in `dir`, or `None` when there is none. Anything
+    /// else there, a link included, is refused and not followed.
+    fn regular(&self, dir: &KindDir, file: &str) -> KernelResult<Option<Metadata>> {
         let path = || self.layout.root().join(&dir.relative).join(file);
         match dir.dir.symlink_metadata(file) {
-            Ok(metadata) if metadata.is_file() => Ok(Some(
-                dir.dir
-                    .open(file)
-                    .map_err(|error| internal(&path(), error))?
-                    .into_std(),
-            )),
+            Ok(metadata) if metadata.is_file() => Ok(Some(metadata)),
             Ok(_) => Err(internal(
                 &path(),
                 "a blob is a regular file; this is not followed or opened",
@@ -132,6 +127,21 @@ impl FileBlobStore {
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(error) => Err(internal(&path(), error)),
         }
+    }
+
+    /// The regular file `file` in `dir`, open for reading, or `None` when there is none.
+    /// Anything else there, a link included, is refused unopened.
+    fn open_file(&self, dir: &KindDir, file: &str) -> KernelResult<Option<File>> {
+        if self.regular(dir, file)?.is_none() {
+            return Ok(None);
+        }
+        let path = self.layout.root().join(&dir.relative).join(file);
+        Ok(Some(
+            dir.dir
+                .open(file)
+                .map_err(|error| internal(&path, error))?
+                .into_std(),
+        ))
     }
 
     /// Makes the contents of `file` in `dir` and the directory's entry for it durable, for a file
@@ -311,6 +321,19 @@ impl BlobStore for FileBlobStore {
         )))
     }
 
+    fn size(&self, document: &DocumentId, blob: &BlobRef) -> KernelResult<Option<u64>> {
+        let kind = self.kinds.get(blob.kind())?;
+        let Some(directory) = self.layout.document_dir(document)? else {
+            return Ok(None);
+        };
+        let Some(dir) = self.kind_dir(&directory, kind)? else {
+            return Ok(None);
+        };
+        Ok(self
+            .regular(&dir, &file_name(kind, blob.sha256()))?
+            .map(|metadata| metadata.len()))
+    }
+
     fn list(
         &self,
         document: &DocumentId,
@@ -444,7 +467,13 @@ mod tests {
 
     impl BlobBreaker for FileHarness {
         fn corrupt(&self, document: &DocumentId, blob: &BlobRef) {
-            std::fs::write(self.path(document, blob), b"corrupt").unwrap();
+            let path = self.path(document, blob);
+            let inverted: Vec<u8> = std::fs::read(&path)
+                .unwrap()
+                .into_iter()
+                .map(|byte| !byte)
+                .collect();
+            std::fs::write(path, inverted).unwrap();
         }
 
         fn delete(&self, document: &DocumentId, blob: &BlobRef) {
@@ -573,6 +602,7 @@ mod tests {
         )
         .unwrap();
         assert!(store.get(&document, &other).is_err());
+        assert!(store.size(&document, &other).is_err());
         assert!(store
             .check(&document, std::slice::from_ref(&other))
             .is_err());
@@ -597,6 +627,7 @@ mod tests {
         let linked = BlobRef::new("capture", sha256_hex(b"elsewhere")).unwrap();
         std::os::unix::fs::symlink(&outside, harness.path(&document, &linked)).unwrap();
         assert!(store.get(&document, &linked).is_err());
+        assert!(store.size(&document, &linked).is_err());
         assert!(store
             .check(&document, std::slice::from_ref(&linked))
             .is_err());
