@@ -66,6 +66,10 @@
   once it is deleted. `CollaborationReplica::text_anchor`, `CollaborationService::text_anchor`
   and `TextBinding.anchor` make an anchor; `resolve_text_anchor` and `TextBinding.resolve`
   resolve one, to no place when it was made in another incarnation of the document.
+- `@clerkenwell/prosemirror`'s `placeOfSelection` gives the place of an editor's selection in the
+  text field that holds it, as a `FieldPlace`: the field's key and the anchors of a point or of a
+  run's start and end. `selectionOfPlace` gives back the selection of a place after edits before
+  it, and whether a character the place holds to is deleted.
 - Each session of a `ProjectionServer` is carried by a connection of its own, which its requests
   reach the host on. `ProjectionHost::disconnected` tells the host a session has ended, once every
   command the session started has run. `ProjectionServer::shut_down` resolves once the host has

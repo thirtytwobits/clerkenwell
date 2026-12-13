@@ -1,11 +1,14 @@
 {
   ".": [
+    "FieldPlace",
     "TextFieldsOptions",
     "TextMarksView",
     "UndoOrder",
     "UndoStep",
     "arrangeFields",
+    "placeOfSelection",
     "redo",
+    "selectionOfPlace",
     "textFields",
     "undo"
   ]

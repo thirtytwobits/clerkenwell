@@ -58,6 +58,17 @@ export interface TextFieldsOptions {
   readonly marks?: TextMarksView;
 }
 
+/**
+ * A place in a text field an editor shows: the key of the field, and the
+ * anchors of a point or of a run's start and end, which keep to the place as
+ * the field's text changes before it.
+ */
+export interface FieldPlace {
+  readonly key: string;
+  readonly start: string;
+  readonly end?: string;
+}
+
 /** One undo step of an editor: the edits of one gesture, in every text field the gesture changed. */
 export interface UndoStep {
   /**
@@ -162,6 +173,32 @@ interface Fields {
 }
 
 const KEY = new PluginKey<Value>("clerkenwell-text-fields");
+
+/**
+ * The place of `selection`, the state's own by default, in the text field
+ * that holds both its ends, or `null` where no one field holds them. An empty
+ * selection is a point, which holds to the character after it. A run's start
+ * holds to the run's first character and its end to the run's last, so text
+ * written at either end of the run goes outside it.
+ */
+export function placeOfSelection(state: EditorState, selection: Selection = state.selection): FieldPlace | null {
+  const value = KEY.getState(state);
+  return value?.handle.owner?.place(value, selection) ?? null;
+}
+
+/**
+ * The selection of `place` in `state`, and whether a character an anchor of
+ * the place holds to is deleted, in which case the selection is where the
+ * character was. `null` where the editor shows no field of the place's key,
+ * or where the field's history holds no character the place holds to.
+ */
+export function selectionOfPlace(
+  state: EditorState,
+  place: FieldPlace
+): { readonly selection: Selection; readonly deleted: boolean } | null {
+  const value = KEY.getState(state);
+  return value?.handle.owner?.selection(value, state.doc, place) ?? null;
+}
 
 /** Names the undo groups of one plugin apart from every other writer's. */
 const GROUP = "clerkenwell-prosemirror:";
@@ -515,6 +552,35 @@ class Owner {
       this.send(entry);
     }
     if (value.arrangement !== this.arrangement) this.arrange(value);
+  }
+
+  /** The place of `selection` in the one field of `value` that holds both its ends. */
+  place(value: Value, selection: Selection): FieldPlace | null {
+    const key = holder(value.fields, selection.from);
+    const attached = key === null ? undefined : this.attached.get(key);
+    if (key === null || holder(value.fields, selection.to) !== key || attached === undefined) return null;
+    const field = value.fields.find((shown) => shown.key === key)!;
+    const offset = (position: number, side: -1 | 1): number =>
+      this.fields.texts.offsetAt(field.node, position - field.at - 1, side);
+    const from = offset(selection.from, 1);
+    const to = offset(selection.to, -1);
+    const start = attached.binding.anchor(from, 1);
+    return to > from ? { key, start, end: attached.binding.anchor(to, -1) } : { key, start };
+  }
+
+  /** The selection of `place` in `doc`, whose fields `value` holds. */
+  selection(value: Value, doc: Node, place: FieldPlace): { selection: Selection; deleted: boolean } | null {
+    const field = value.fields.find((shown) => shown.key === place.key);
+    const attached = this.attached.get(place.key);
+    if (field === undefined || attached === undefined) return null;
+    const start = attached.binding.resolve(place.start);
+    const end = place.end === undefined ? start : attached.binding.resolve(place.end);
+    if (start === null || end === null) return null;
+    const position = (offset: number): number => field.at + 1 + this.fields.texts.positionAt(field.node, offset);
+    return {
+      selection: TextSelection.create(doc, position(start.offset), position(Math.max(start.offset, end.offset))),
+      deleted: start.deleted || end.deleted
+    };
   }
 
   destroy(): void {
