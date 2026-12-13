@@ -4,4 +4,15 @@
  * ProseMirror binding for `@clerkenwell/client`'s text fields.
  */
 export type { TextMarksView } from "./marks.js";
-export { arrangeFields, redo, textFields, undo, type TextFieldsOptions, type UndoOrder, type UndoStep } from "./plugin.js";
+export {
+  arrangeFields,
+  placeOfSelection,
+  redo,
+  selectionOfPlace,
+  textFields,
+  undo,
+  type FieldPlace,
+  type TextFieldsOptions,
+  type UndoOrder,
+  type UndoStep
+} from "./plugin.js";
