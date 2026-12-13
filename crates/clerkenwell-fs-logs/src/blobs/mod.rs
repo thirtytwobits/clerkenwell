@@ -103,6 +103,10 @@ pub trait BlobStore: Send + Sync + fmt::Debug {
         Ok(faults)
     }
 
+    /// Up to `limit` of the documents the store holds at least one blob for, in document order,
+    /// after `after`. A page of none is refused as an invalid request.
+    fn documents(&self, after: Option<&DocumentId>, limit: usize) -> KernelResult<Vec<DocumentId>>;
+
     /// Removes `blobs` from the lease's document. A blob already absent is left so.
     fn remove(&self, lease: &Lease, blobs: &[BlobRef]) -> KernelResult<()>;
 }
@@ -262,11 +266,11 @@ impl BlobKinds {
 }
 
 /// Refuses a page of none.
-fn require_limit(limit: usize) -> KernelResult<()> {
+fn require_limit(limit: usize, what: &str) -> KernelResult<()> {
     if limit == 0 {
-        return Err(KernelError::invalid_request(
-            "A page of blobs holds at least one.",
-        ));
+        return Err(KernelError::invalid_request(format!(
+            "A page of {what} holds at least one."
+        )));
     }
     Ok(())
 }

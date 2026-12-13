@@ -6,7 +6,7 @@
 
 use super::{copy_named, name, require_limit, BlobKinds, BlobReader, BlobStore, CHUNK};
 use crate::fault::BlobFault;
-use crate::layout::{internal, DocumentDir, DocumentLayout};
+use crate::layout::{internal, resource_of, DocumentDir, DocumentLayout};
 use crate::types::{BlobKind, BlobRef};
 use cap_std::fs::{Dir, Metadata, OpenOptions};
 use clerkenwell_fs_kernel::durability::{staged_by_write, WriteDurability};
@@ -222,6 +222,50 @@ impl FileBlobStore {
             .map_err(|error| internal(&self.layout.root().join(&dir.relative), error))
     }
 
+    /// Whether `document` holds a blob of any registered kind.
+    fn holds_a_blob(&self, document: &DocumentDir) -> KernelResult<bool> {
+        for kind in self.kinds.iter() {
+            if !self.blobs_of(document, kind)?.is_empty() {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Every document of `entity` whose directory holds a blob. An entry of the entity's
+    /// directory that is not a directory the layout names for a resource is passed over: the
+    /// layout's other stores keep their own entries there.
+    fn documents_of(&self, entity: &str) -> KernelResult<Vec<DocumentId>> {
+        let Some((dir, relative)) = self.layout.entity_dir(entity)? else {
+            return Ok(Vec::new());
+        };
+        let directory = self.layout.root().join(relative);
+        let mut documents = Vec::new();
+        for entry in dir.entries().map_err(|error| internal(&directory, error))? {
+            let entry = entry.map_err(|error| internal(&directory, error))?;
+            let is_dir = entry
+                .file_type()
+                .map_err(|error| internal(&directory, error))?
+                .is_dir();
+            let Some(resource) = entry
+                .file_name()
+                .to_str()
+                .filter(|_| is_dir)
+                .and_then(resource_of)
+            else {
+                continue;
+            };
+            let document = DocumentId::new(entity, resource);
+            let Some(held) = self.layout.document_dir(&document)? else {
+                continue;
+            };
+            if self.holds_a_blob(&held)? {
+                documents.push(document);
+            }
+        }
+        Ok(documents)
+    }
+
     /// Every blob of `kind` in `document`, in digest order. An entry the store did not write is
     /// refused unopened; a file a write staged and did not finish is passed over.
     fn blobs_of(&self, document: &DocumentDir, kind: &BlobKind) -> KernelResult<Vec<BlobRef>> {
@@ -340,7 +384,7 @@ impl BlobStore for FileBlobStore {
         after: Option<&BlobRef>,
         limit: usize,
     ) -> KernelResult<Vec<BlobRef>> {
-        require_limit(limit)?;
+        require_limit(limit, "blobs")?;
         let Some(document) = self.layout.document_dir(document)? else {
             return Ok(Vec::new());
         };
@@ -351,6 +395,20 @@ impl BlobStore for FileBlobStore {
         Ok(blobs
             .into_iter()
             .filter(|blob| after.is_none_or(|after| blob > after))
+            .take(limit)
+            .collect())
+    }
+
+    fn documents(&self, after: Option<&DocumentId>, limit: usize) -> KernelResult<Vec<DocumentId>> {
+        require_limit(limit, "documents")?;
+        let mut documents = Vec::new();
+        for entity in self.layout.entities() {
+            documents.extend(self.documents_of(entity)?);
+        }
+        documents.sort();
+        Ok(documents
+            .into_iter()
+            .filter(|document| after.is_none_or(|after| document > after))
             .take(limit)
             .collect())
     }
@@ -612,6 +670,46 @@ mod tests {
             store.get(&document, &blob).unwrap().as_deref(),
             Some(&b"one"[..])
         );
+    }
+
+    // A log document whose directory holds the log store's files and no blob is not among the
+    // store's documents. The test writes a head into a document's directory as the log store
+    // would, beside a document that holds a blob.
+    #[test]
+    fn a_log_document_that_holds_no_blob_is_not_listed() {
+        let harness = FileHarness::new();
+        let held = document("held");
+        let (store, lease) = open(&harness, &held);
+        let blob = store.put(&lease, "capture", b"one").unwrap();
+        let entity = harness.path(&held, &blob);
+        let entity = entity.ancestors().nth(3).unwrap();
+        let records = entity.join(resource_directory_name("records").unwrap());
+        std::fs::create_dir(&records).unwrap();
+        std::fs::write(records.join("head.json"), b"{}").unwrap();
+        assert_eq!(store.documents(None, usize::MAX).unwrap(), [held]);
+    }
+
+    // An entry of an entity's directory that the layout did not write for a resource is passed
+    // over: a file, a directory whose name no resource encodes to, and, on Unix, a link to a
+    // document's directory. The test makes each beside a document that holds a blob.
+    #[test]
+    fn entries_the_layout_did_not_write_are_not_documents() {
+        let harness = FileHarness::new();
+        let held = document("held");
+        let (store, lease) = open(&harness, &held);
+        let blob = store.put(&lease, "capture", b"one").unwrap();
+        let path = harness.path(&held, &blob);
+        let entity = path.ancestors().nth(3).unwrap();
+        let document_dir = path.ancestors().nth(2).unwrap();
+        std::fs::write(entity.join(resource_directory_name("file").unwrap()), b"x").unwrap();
+        std::fs::create_dir(entity.join("Not Encoded")).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(
+            document_dir,
+            entity.join(resource_directory_name("link").unwrap()),
+        )
+        .unwrap();
+        assert_eq!(store.documents(None, usize::MAX).unwrap(), [held]);
     }
 
     #[cfg(unix)]

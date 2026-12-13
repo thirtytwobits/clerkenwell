@@ -235,6 +235,11 @@ is refused, on a read as on a write, so a product that retires a kind can no lon
 - `list` pages a document's blobs by kind, then digest. A page of none is refused as an invalid
   request. The store does not know what names a blob: a caller removes, under the lease, the
   blobs `list` returns that no head, record or collaborative document names.
+- `documents` pages the documents the store holds at least one blob for, in document order, so a
+  caller finds the orphans of a document that does not exist. A page of none is refused as an
+  invalid request. `FileBlobStore` reads the documents from the directories of the entities its
+  layout registers, and passes over an entry there that is not a directory the layout names for a
+  resource, a link included.
 - A collaborative document names a blob in a field of the `blobRef` codec. The collaboration
   store's `named_blobs` reports each blob its documents name, and whether a document's accepted
   state names it or only the document's history does: an earlier state of the document's

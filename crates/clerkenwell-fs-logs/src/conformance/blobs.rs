@@ -65,6 +65,8 @@ macro_rules! blob_store_conformance {
             a_put_whose_source_fails_leaves_no_blob,
             a_put_whose_source_gives_other_than_its_size_leaves_no_blob,
             size_gives_a_blobs_size_and_none_for_an_absent_blob,
+            documents_lists_each_document_that_holds_a_blob,
+            documents_pages_after_the_document_it_is_given,
         );
     };
     (broken = $harness:expr) => {
@@ -298,6 +300,52 @@ pub fn an_absent_blob_is_none_to_get_and_missing_to_check(harness: &dyn BlobHarn
     assert_eq!(fixture.store.check(&document, &[present]).unwrap(), []);
 }
 
+/// `documents` lists each document the store holds a blob for, and passes over a document whose
+/// blobs the store removed and a document whose only put failed.
+pub fn documents_lists_each_document_that_holds_a_blob(harness: &dyn BlobHarness) {
+    let fixture = Fixture::new(harness);
+    let held = document(harness, "held");
+    let emptied = document(harness, "emptied");
+    let failed = document(harness, "failed");
+    assert_eq!(fixture.store.documents(None, usize::MAX).unwrap(), []);
+    fixture.put(&held, "capture", b"one");
+    fixture.put(&held, "text", b"two");
+    let removed = fixture.put(&emptied, "capture", b"removed");
+    fixture
+        .store
+        .remove(&fixture.lease(&emptied), &[removed])
+        .unwrap();
+    assert!(fixture
+        .store
+        .put_from(&fixture.lease(&failed), "capture", 3, &mut Failing(b"one"))
+        .is_err());
+    assert_eq!(fixture.store.documents(None, usize::MAX).unwrap(), [held]);
+}
+
+/// `documents` pages the documents in document order, after the document it is given, whether
+/// or not the store holds a blob for that document.
+pub fn documents_pages_after_the_document_it_is_given(harness: &dyn BlobHarness) {
+    let fixture = Fixture::new(harness);
+    let [a, b, c] = ["a", "b", "c"].map(|resource| document(harness, resource));
+    for document in [&c, &a, &b] {
+        fixture.put(document, "capture", b"one");
+    }
+    assert_eq!(
+        fixture.store.documents(None, 2).unwrap(),
+        [a.clone(), b.clone()]
+    );
+    assert_eq!(
+        fixture.store.documents(Some(&b), 2).unwrap(),
+        std::slice::from_ref(&c)
+    );
+    assert_eq!(fixture.store.documents(Some(&c), 2).unwrap(), []);
+    let between = document(harness, "aa");
+    assert_eq!(
+        fixture.store.documents(Some(&between), 1).unwrap(),
+        std::slice::from_ref(&b)
+    );
+}
+
 /// `list` pages a document's blobs by kind, then digest, after the blob it is given.
 pub fn list_pages_by_kind_then_digest(harness: &dyn BlobHarness) {
     let fixture = Fixture::new(harness);
@@ -341,6 +389,7 @@ pub fn an_empty_page_is_invalid(harness: &dyn BlobHarness) {
     let fixture = Fixture::new(harness);
     let document = document(harness, "a");
     assert!(is_invalid(&fixture.store.list(&document, None, 0)));
+    assert!(is_invalid(&fixture.store.documents(None, 0)));
 }
 
 /// A removal removes the blobs it names, whether or not each is present, and no other.
@@ -386,6 +435,7 @@ pub fn reads_change_nothing(harness: &dyn BlobHarness) {
         .check(&document, &[blob, named("text", b"x")])
         .unwrap();
     fixture.store.list(&document, None, 1).unwrap();
+    fixture.store.documents(None, 1).unwrap();
     assert_eq!(fixture.all(&document), before);
 }
 
@@ -534,8 +584,9 @@ pub fn a_corrupt_blob_is_refused_by_get_and_reported_by_check(breaker: &dyn Blob
     );
 }
 
-/// A blob deleted outside the store is `None` to `get` and to `size` and missing to `check`, and
-/// stays so until its bytes are put again: no read restores it.
+/// A blob deleted outside the store is `None` to `get` and to `size` and missing to `check`, a
+/// document whose every blob was deleted is not among the store's documents, and the blob stays
+/// so until its bytes are put again: no read restores it.
 pub fn a_deleted_blob_is_reported_and_never_restored(breaker: &dyn BlobBreaker) {
     let fixture = Fixture::new(breaker);
     let document = document(breaker, "a");
@@ -551,6 +602,7 @@ pub fn a_deleted_blob_is_reported_and_never_restored(breaker: &dyn BlobBreaker) 
     assert_eq!(fixture.store.get(&document, &blob).unwrap(), None);
     assert!(fixture.store.open(&document, &blob).unwrap().is_none());
     assert_eq!(fixture.store.size(&document, &blob).unwrap(), None);
+    assert_eq!(fixture.store.documents(None, usize::MAX).unwrap(), []);
     assert_eq!(
         fixture
             .store
@@ -643,6 +695,23 @@ mod tests {
                 .into_iter()
                 .filter(|blob| !matches!(self.broken(document, blob), Some(Broken::Deleted)))
                 .collect())
+        }
+
+        fn documents(
+            &self,
+            after: Option<&DocumentId>,
+            limit: usize,
+        ) -> KernelResult<Vec<DocumentId>> {
+            if limit == 0 {
+                return self.inner.documents(after, limit);
+            }
+            let mut documents = Vec::new();
+            for document in self.inner.documents(after, usize::MAX)? {
+                if !self.list(&document, None, usize::MAX)?.is_empty() {
+                    documents.push(document);
+                }
+            }
+            Ok(documents.into_iter().take(limit).collect())
         }
 
         fn remove(&self, lease: &Lease, blobs: &[BlobRef]) -> KernelResult<()> {

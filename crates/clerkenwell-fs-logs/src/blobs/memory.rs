@@ -108,7 +108,7 @@ impl BlobStore for MemoryBlobStore {
         after: Option<&BlobRef>,
         limit: usize,
     ) -> KernelResult<Vec<BlobRef>> {
-        require_limit(limit)?;
+        require_limit(limit, "blobs")?;
         let start = after.map_or(Bound::Unbounded, |after| Bound::Excluded(after.clone()));
         Ok(locked(&self.blobs)
             .get(document)
@@ -120,6 +120,17 @@ impl BlobStore for MemoryBlobStore {
                     .collect()
             })
             .unwrap_or_default())
+    }
+
+    fn documents(&self, after: Option<&DocumentId>, limit: usize) -> KernelResult<Vec<DocumentId>> {
+        require_limit(limit, "documents")?;
+        let start = after.map_or(Bound::Unbounded, |after| Bound::Excluded(after.clone()));
+        Ok(locked(&self.blobs)
+            .range((start, Bound::Unbounded))
+            .filter(|(_, blobs)| !blobs.is_empty())
+            .take(limit)
+            .map(|(document, _)| document.clone())
+            .collect())
     }
 
     fn remove(&self, lease: &Lease, blobs: &[BlobRef]) -> KernelResult<()> {
