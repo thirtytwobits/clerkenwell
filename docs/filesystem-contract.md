@@ -228,6 +228,10 @@ is refused, on a read as on a write, so a product that retires a kind can no lon
   give `None` for an absent blob, and `get` reads a blob whole. `check` reports each blob it is
   given that is absent (`blob_missing`) or corrupt, as a `BlobFault`, in the order given. A fault
   is never repaired: a blob stays absent or corrupt until its bytes are put again.
+- `size` gives the size of a blob's bytes without reading them, and `None` for an absent blob. It
+  does not check the bytes: a blob whose bytes changed at the same size gives that size, and
+  `open` and `check` find the change. `FileBlobStore` reads the size from the file's metadata and
+  refuses an entry that is not a regular file, as it refuses one to `open`.
 - `list` pages a document's blobs by kind, then digest. A page of none is refused as an invalid
   request. The store does not know what names a blob: a caller removes, under the lease, the
   blobs `list` returns that no head, record or collaborative document names.

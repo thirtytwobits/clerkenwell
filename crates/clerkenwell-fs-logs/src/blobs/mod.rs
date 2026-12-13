@@ -59,6 +59,12 @@ pub trait BlobStore: Send + Sync + fmt::Debug {
     /// match with `blob_corrupt`. The reader checks the bytes again as it gives them.
     fn open(&self, document: &DocumentId, blob: &BlobRef) -> KernelResult<Option<BlobReader>>;
 
+    /// The size in bytes of the blob `blob` names, or `None` when the blob is absent. The store
+    /// reads the size without reading the bytes, and does not check the bytes against the digest:
+    /// a blob whose bytes changed at the same size gives that size, and `open` and `check` find
+    /// the change. Refused as an invalid request when the blob's kind is not registered.
+    fn size(&self, document: &DocumentId, blob: &BlobRef) -> KernelResult<Option<u64>>;
+
     /// The bytes `blob` names, checked against its digest, or `None` when the blob is absent.
     /// Bytes that do not match are refused with `blob_corrupt` and never returned.
     fn get(&self, document: &DocumentId, blob: &BlobRef) -> KernelResult<Option<Vec<u8>>> {

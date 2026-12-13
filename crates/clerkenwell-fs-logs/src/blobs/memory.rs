@@ -94,6 +94,14 @@ impl BlobStore for MemoryBlobStore {
         )))
     }
 
+    fn size(&self, document: &DocumentId, blob: &BlobRef) -> KernelResult<Option<u64>> {
+        self.kinds.get(blob.kind())?;
+        Ok(locked(&self.blobs)
+            .get(document)
+            .and_then(|blobs| blobs.get(blob))
+            .map(|bytes| bytes.len() as u64))
+    }
+
     fn list(
         &self,
         document: &DocumentId,
