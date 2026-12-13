@@ -5,12 +5,14 @@
 //! as the operations between two versions, prepares text edits at a captured
 //! frontier, and judges concurrent edits against each field's conflict policy.
 
+mod anchor;
 mod changes;
 mod policy;
 mod reversal;
 mod rich_text;
 mod substrate;
 mod tree;
+pub use anchor::{TextAffinity, TextPlace};
 pub use changes::document_changes;
 
 pub use policy::{conflicting_field_paths, creation_conflicting_field_paths, FieldDecision};
@@ -61,6 +63,10 @@ pub enum CollaborationReplicaError {
     UnrelatedHistory,
     #[error("the supplied text does not match the captured collaboration frontier")]
     TextCaptureMismatch,
+    #[error("offset {offset} is not a place in a text of {length} UTF-16 code units")]
+    InvalidOffset { offset: usize, length: usize },
+    #[error("invalid text anchor: {0}")]
+    InvalidAnchor(String),
 }
 
 fn update_error(error: loro::LoroError) -> CollaborationReplicaError {
@@ -488,6 +494,35 @@ impl CollaborationReplica {
     ) -> Result<String, CollaborationReplicaError> {
         let branch = self.fork_at_frontier(frontier_base64, None)?;
         Ok(substrate::declared_text(self.plan, &branch, field_path, identities)?.to_string())
+    }
+
+    /// An anchor at `offset`, in UTF-16 code units, of the declared text field
+    /// `field_path`, holding to the character `affinity` names. The anchor
+    /// resolves to the place after edits before it, in any replica of the
+    /// document's history.
+    pub fn text_anchor(
+        &self,
+        field_path: &str,
+        identities: &HashMap<String, String>,
+        offset: usize,
+        affinity: TextAffinity,
+    ) -> Result<String, CollaborationReplicaError> {
+        let text = substrate::declared_text(self.plan, &self.doc, field_path, identities)?;
+        anchor::anchor(&text, offset, affinity)
+    }
+
+    /// The place `anchor` names in the declared text field `field_path` now,
+    /// or `None` when the replica's history holds no character the anchor
+    /// holds to: an anchor made in another incarnation of the document. An
+    /// anchor of another text is refused.
+    pub fn resolve_text_anchor(
+        &self,
+        field_path: &str,
+        identities: &HashMap<String, String>,
+        anchor: &str,
+    ) -> Result<Option<TextPlace>, CollaborationReplicaError> {
+        let text = substrate::declared_text(self.plan, &self.doc, field_path, identities)?;
+        anchor::resolve(&self.doc, &text, anchor)
     }
 
     /// Prepare operations replacing exactly the captured text. An empty replacement

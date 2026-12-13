@@ -31,7 +31,9 @@ fn clerkenwell_doc::CollaborationReplica::replace_document(&mut self, document: 
 fn clerkenwell_doc::CollaborationReplica::require_frontier_base64(&self, accepted_frontier_base64: &str) -> Result<(), CollaborationReplicaError>
 fn clerkenwell_doc::CollaborationReplica::require_related_history(&self, update_base64: &str) -> Result<(), CollaborationReplicaError>
 fn clerkenwell_doc::CollaborationReplica::require_untrimmed_update(update: &[u8]) -> Result<(), CollaborationReplicaError>
+fn clerkenwell_doc::CollaborationReplica::resolve_text_anchor(&self, field_path: &str, identities: &HashMap<String, String>, anchor: &str) -> Result<Option<TextPlace>, CollaborationReplicaError>
 fn clerkenwell_doc::CollaborationReplica::set_peer(&self, peer: u64) -> Result<(), CollaborationReplicaError>
+fn clerkenwell_doc::CollaborationReplica::text_anchor(&self, field_path: &str, identities: &HashMap<String, String>, offset: usize, affinity: TextAffinity) -> Result<String, CollaborationReplicaError>
 fn clerkenwell_doc::CollaborationReplica::text_at_frontier(&self, field_path: &str, identities: &HashMap<String, String>, frontier_base64: &str) -> Result<String, CollaborationReplicaError>
 fn clerkenwell_doc::CollaborationReplica::version_of_update(update_base64: &str) -> Result<BTreeMap<u64, u64>, CollaborationReplicaError>
 struct clerkenwell_doc::CollaborationReplicaDebug
@@ -42,8 +44,10 @@ field clerkenwell_doc::CollaborationReplicaDebug::state_frontiers: String
 enum clerkenwell_doc::CollaborationReplicaError
 derive clerkenwell_doc::CollaborationReplicaError: Debug, Error
 variant clerkenwell_doc::CollaborationReplicaError::Encode(String)
+variant clerkenwell_doc::CollaborationReplicaError::InvalidAnchor(String)
 variant clerkenwell_doc::CollaborationReplicaError::InvalidBase64(String)
 variant clerkenwell_doc::CollaborationReplicaError::InvalidField { path: String, expected: &'static str }
+variant clerkenwell_doc::CollaborationReplicaError::InvalidOffset { offset: usize, length: usize }
 variant clerkenwell_doc::CollaborationReplicaError::InvalidVersion { peer: u64, counter: u64 }
 variant clerkenwell_doc::CollaborationReplicaError::MissingDependency
 variant clerkenwell_doc::CollaborationReplicaError::TextCaptureMismatch
@@ -59,6 +63,14 @@ struct clerkenwell_doc::PreparedReversal
 derive clerkenwell_doc::PreparedReversal: Clone, Debug, Eq, PartialEq
 field clerkenwell_doc::PreparedReversal::conflicts: Vec<String>
 field clerkenwell_doc::PreparedReversal::update_base64: Option<String>
+enum clerkenwell_doc::TextAffinity
+derive clerkenwell_doc::TextAffinity: Clone, Copy, Debug, Eq, PartialEq
+variant clerkenwell_doc::TextAffinity::After
+variant clerkenwell_doc::TextAffinity::Before
+struct clerkenwell_doc::TextPlace
+derive clerkenwell_doc::TextPlace: Clone, Copy, Debug, Eq, PartialEq
+field clerkenwell_doc::TextPlace::deleted: bool
+field clerkenwell_doc::TextPlace::offset: usize
 fn clerkenwell_doc::conflicting_field_paths(plan: &GeneratedCollaborationEntitySpec, base: &Value, client: &Value, current: &Value, kind: ActorKind) -> Vec<String>
 fn clerkenwell_doc::creation_conflicting_field_paths(plan: &GeneratedCollaborationEntitySpec, created: &Value, kind: ActorKind) -> Vec<String>
 fn clerkenwell_doc::document_changes(plan: &GeneratedCollaborationEntitySpec, before: Option<&Value>, after: Option<&Value>) -> Result<Vec<ChangeDelta>, CollaborationReplicaError>

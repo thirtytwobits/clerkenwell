@@ -1,5 +1,5 @@
 # The public API of clerkenwell_store. Written by `cargo run -p clerkenwell-public-api`.
-# Types named from: clerkenwell_events, clerkenwell_schema, serde_json
+# Types named from: clerkenwell_doc, clerkenwell_events, clerkenwell_schema, serde_json
 
 struct clerkenwell_store::AttributedOperation
 derive clerkenwell_store::AttributedOperation: Clone, Debug, Eq, PartialEq
@@ -203,11 +203,13 @@ fn clerkenwell_store::CollaborationService::reindex(&self, actor: &Principal) ->
 fn clerkenwell_store::CollaborationService::reject_proposal(&self, doc: &CollaborationDocumentId, id: &str, actor: &Principal, reason: String) -> StoreResult<Proposal>
 fn clerkenwell_store::CollaborationService::repair(&self, actor: &Principal, document: &CollaborationDocumentId, reason: &str) -> StoreResult<String>
 fn clerkenwell_store::CollaborationService::reset(&self, actor: &Principal, document: &CollaborationDocumentId) -> StoreResult<()>
+fn clerkenwell_store::CollaborationService::resolve_text_anchor(&self, plan: &'static GeneratedCollaborationEntitySpec, document: &CollaborationDocumentId, field_path: &str, identities: &HashMap<String, String>, anchor: &str) -> StoreResult<Option<TextPlace>>
 fn clerkenwell_store::CollaborationService::revert<E: From<StoreError>>(&self, revert: CollaborationRevert, validate: impl Fn(&CollaborationCandidate<'_>) -> Result<(), E>) -> Result<Option<ChangeCursor>, E>
 fn clerkenwell_store::CollaborationService::set_proposal_policy(&self, document: &CollaborationDocumentId, policy: ProposalPolicy) -> StoreResult<()>
 fn clerkenwell_store::CollaborationService::storage(&self) -> &dyn CollaborationStoragePort
 fn clerkenwell_store::CollaborationService::summaries(&self, entity: &str) -> StoreResult<Vec<CollaborationDocumentSummary>>
 fn clerkenwell_store::CollaborationService::summary(&self, document: &CollaborationDocumentId) -> StoreResult<Option<CollaborationDocumentSummary>>
+fn clerkenwell_store::CollaborationService::text_anchor(&self, plan: &'static GeneratedCollaborationEntitySpec, document: &CollaborationDocumentId, field_path: &str, identities: &HashMap<String, String>, offset: usize, affinity: TextAffinity) -> StoreResult<String>
 fn clerkenwell_store::CollaborationService::together<T, E: From<StoreError>>(&self, work: impl Fn(&CollaborationService) -> Result<T, E>) -> Result<T, E>
 fn clerkenwell_store::CollaborationService::verify(&self, document: &CollaborationDocumentId) -> CollaborationDocumentInspection
 fn clerkenwell_store::CollaborationService::watch(&self, doc: &CollaborationDocumentId, after: Option<&ChangeCursor>) -> StoreResult<DocumentWatch>
@@ -392,6 +394,8 @@ struct clerkenwell_store::StoredEnvelope
 derive clerkenwell_store::StoredEnvelope: Clone, Debug, Eq, PartialEq
 field clerkenwell_store::StoredEnvelope::bytes: Vec<u8>
 field clerkenwell_store::StoredEnvelope::version: String
+use clerkenwell_store::TextAffinity = clerkenwell_doc::TextAffinity
+use clerkenwell_store::TextPlace = clerkenwell_doc::TextPlace
 enum clerkenwell_store::Unmerged<E>
 derive clerkenwell_store::Unmerged: Debug
 variant clerkenwell_store::Unmerged::Conflict { paths: Vec<String> }

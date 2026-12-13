@@ -25,6 +25,7 @@ fn rust_and_typescript_replicas_of_the_notes_example_converge() {
     conformance.identities();
     conformance.concurrent_edits();
     conformance.concurrent_typing();
+    conformance.text_anchors();
     conformance.offline_reconnect();
     conformance.text_consumption();
     conformance.document_types();

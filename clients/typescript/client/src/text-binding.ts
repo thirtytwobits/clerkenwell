@@ -64,6 +64,17 @@ export type TextMarkEdit =
   | { readonly kind: "line"; readonly name: string; readonly line: number; readonly value: unknown }
   | { readonly kind: "embed"; readonly name: string; readonly at: number; readonly value: unknown };
 
+/** The place an anchor names in its text now. */
+export interface TextPlace {
+  /** The place's UTF-16 offset. */
+  readonly offset: number;
+  /**
+   * Whether the character the anchor holds to is deleted. The place is then
+   * where the character was.
+   */
+  readonly deleted: boolean;
+}
+
 export interface TextBindingChange {
   readonly revision: number;
   readonly changes: readonly TextEdit[];
@@ -106,6 +117,21 @@ export interface TextBinding {
   redo(selection: TextSelection): TextSelection | null;
   /** Imports wait until the composing view has committed or cancelled its edit. */
   beginComposition(): () => void;
+  /**
+   * An anchor at `offset`, holding to the character before the place (`-1`)
+   * or after it (`1`). Text inserted at the place goes on the other side of
+   * the anchor. At the start of the text an anchor that holds before stays at
+   * the start, and at the end one that holds after stays at the end. The
+   * anchor resolves after edits before it, in any replica of the document's
+   * history, in either language.
+   */
+  anchor(offset: number, affinity: -1 | 1): string;
+  /**
+   * The place `anchor` names now, or `null` when the document's history holds
+   * no character the anchor holds to: an anchor made in another incarnation
+   * of the document. An anchor of another text is refused.
+   */
+  resolve(anchor: string): TextPlace | null;
 }
 
 /** Validate the complete transaction before mutating the replica. */

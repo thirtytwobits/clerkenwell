@@ -17,7 +17,10 @@ mod documents;
 
 use std::path::{Path, PathBuf};
 
-use clerkenwell_doc::{conflicting_field_paths, CollaborationReplica, CollaborationReplicaError};
+use clerkenwell_doc::{
+    conflicting_field_paths, CollaborationReplica, CollaborationReplicaError, TextAffinity,
+    TextPlace,
+};
 use clerkenwell_schema::{ActorKind, GeneratedCollaborationEntitySpec};
 use serde_json::{json, Value};
 
@@ -730,6 +733,75 @@ impl Conformance {
                     target.field,
                     target.identities
                 );
+            }
+        }
+    }
+
+    /// An anchor either language makes at the start of each text, holding to
+    /// the character after it, resolves in both languages to the place after
+    /// the text the other language types at the start.
+    pub fn text_anchors(&self) {
+        let typed = "(typed 👩‍💻) ";
+        let place = Some(TextPlace {
+            offset: typed.encode_utf16().count(),
+            deleted: false,
+        });
+        for (plan, fixture) in self.fixtures() {
+            let base = &fixture.wire_document;
+            for target in text_targets(plan, base) {
+                let original = base
+                    .pointer(&target.pointer)
+                    .and_then(Value::as_str)
+                    .expect("text");
+                for rust_anchors in [true, false] {
+                    let context = format!(
+                        "{}.{} at {:?}, anchored in {}",
+                        plan.name,
+                        target.field,
+                        target.identities,
+                        if rust_anchors { "Rust" } else { "TypeScript" }
+                    );
+                    let mut pair = self.pair(plan, fixture);
+                    let anchor = if rust_anchors {
+                        let anchor = pair
+                            .rust
+                            .text_anchor(target.field, &target.identities, 0, TextAffinity::After)
+                            .unwrap_or_else(|error| panic!("{context}: Rust anchors: {error}"));
+                        pair.typescript
+                            .insert_text(target.field, &target.identities, 0, typed);
+                        anchor
+                    } else {
+                        let anchor =
+                            pair.typescript
+                                .text_anchor(target.field, &target.identities, 0, 1);
+                        let mut written = base.clone();
+                        documents::set(
+                            &mut written,
+                            &target.pointer,
+                            json!(format!("{typed}{original}")),
+                        );
+                        pair.rust
+                            .replace_document(&written)
+                            .unwrap_or_else(|error| panic!("{context}: Rust types: {error}"));
+                        anchor
+                    };
+                    self.exchange(plan, fixture, &context, &mut pair);
+
+                    assert_eq!(
+                        pair.rust
+                            .resolve_text_anchor(target.field, &target.identities, &anchor)
+                            .unwrap_or_else(|error| panic!("{context}: Rust resolves: {error}")),
+                        place,
+                        "{context}: Rust resolves"
+                    );
+                    assert_eq!(
+                        pair.typescript
+                            .resolve_text_anchor(target.field, &target.identities, &anchor)
+                            .map(|(offset, deleted)| TextPlace { offset, deleted }),
+                        place,
+                        "{context}: TypeScript resolves"
+                    );
+                }
             }
         }
     }
