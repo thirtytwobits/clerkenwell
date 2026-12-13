@@ -4,18 +4,19 @@
 //! `<document directory>/<kind>/<sha256>.<extension>`, reached through the layout's `cap-std`
 //! root.
 
-use super::{name, require_limit, BlobKinds, BlobStore};
+use super::{copy_named, name, require_limit, BlobKinds, BlobReader, BlobStore, CHUNK};
 use crate::fault::BlobFault;
 use crate::layout::{internal, DocumentDir, DocumentLayout};
 use crate::types::{BlobKind, BlobRef};
 use cap_std::fs::{Dir, OpenOptions};
 use clerkenwell_fs_kernel::durability::{staged_by_write, WriteDurability};
-use clerkenwell_fs_kernel::hashing::sha256_hex;
+use clerkenwell_fs_kernel::hashing::Sha256Stream;
 use clerkenwell_fs_kernel::leases::{Lease, Leases};
 use clerkenwell_fs_kernel::{DocumentId, KernelError, KernelResult};
 use std::collections::BTreeSet;
 use std::fmt;
-use std::io::Write;
+use std::fs::File;
+use std::io::{self, Read, Seek, Write};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -44,9 +45,23 @@ fn file_name(kind: &BlobKind, sha256: &str) -> String {
     format!("{sha256}.{}", kind.extension())
 }
 
-/// The digest a blob file of `kind` named `file` holds, or `None` when the name is not one this
-/// store writes.
-fn digest_of(kind: &BlobKind, file: &str) -> Option<String> {
+/// The digest of the bytes `file` holds from where it is read, read a chunk at a time.
+fn file_digest(file: &mut File) -> io::Result<String> {
+    let mut digest = Sha256Stream::new();
+    let mut buffer = vec![0; CHUNK];
+    loop {
+        match file.read(&mut buffer) {
+            Ok(0) => return Ok(digest.finish()),
+            Ok(read) => digest.update(&buffer[..read]),
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+/// The digest the name of a blob file of `kind` named `file` gives, or `None` when the name is not
+/// one this store writes.
+fn digest_in_name(kind: &BlobKind, file: &str) -> Option<String> {
     let digest = file.strip_suffix(kind.extension())?.strip_suffix('.')?;
     BlobRef::new(kind.name(), digest)
         .ok()
@@ -99,21 +114,22 @@ impl FileBlobStore {
             .map(|dir| KindDir { dir, relative }))
     }
 
-    /// The bytes of the regular file `file` in `dir`, or `None` when there is none. Anything
-    /// else there, a link included, is refused unopened.
-    fn read(&self, dir: &KindDir, file: &str) -> KernelResult<Option<Vec<u8>>> {
+    /// The regular file `file` in `dir`, open for reading, or `None` when there is none.
+    /// Anything else there, a link included, is refused unopened.
+    fn open_file(&self, dir: &KindDir, file: &str) -> KernelResult<Option<File>> {
         let path = || self.layout.root().join(&dir.relative).join(file);
         match dir.dir.symlink_metadata(file) {
             Ok(metadata) if metadata.is_file() => Ok(Some(
                 dir.dir
-                    .read(file)
-                    .map_err(|error| internal(&path(), error))?,
+                    .open(file)
+                    .map_err(|error| internal(&path(), error))?
+                    .into_std(),
             )),
             Ok(_) => Err(internal(
                 &path(),
                 "a blob is a regular file; this is not followed or opened",
             )),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(error) => Err(internal(&path(), error)),
         }
     }
@@ -139,48 +155,58 @@ impl FileBlobStore {
             .map_err(|error| internal(&self.layout.root().join(&dir.relative), error))
     }
 
-    /// The bytes `blob` names in `document`, or the fault that stands in their place.
-    fn fetch(
+    /// Writes the `size` bytes `source` gives to the new file `staged` in `dir` a chunk at a time,
+    /// synced, and returns their digest.
+    fn stage(
         &self,
-        document: &DocumentId,
-        blob: &BlobRef,
-    ) -> KernelResult<Result<Vec<u8>, BlobFault>> {
-        let kind = self.kinds.get(blob.kind())?;
-        let missing = || Ok(Err(BlobFault::Missing(blob.clone())));
-        let Some(document) = self.layout.document_dir(document)? else {
-            return missing();
-        };
-        let Some(dir) = self.kind_dir(&document, kind)? else {
-            return missing();
-        };
-        let Some(bytes) = self.read(&dir, &file_name(kind, blob.sha256()))? else {
-            return missing();
-        };
-        if sha256_hex(&bytes) != blob.sha256() {
-            return Ok(Err(BlobFault::Corrupt(blob.clone())));
-        }
-        Ok(Ok(bytes))
+        dir: &KindDir,
+        staged: &str,
+        size: u64,
+        source: &mut dyn Read,
+    ) -> KernelResult<String> {
+        let path = self.layout.root().join(&dir.relative).join(staged);
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        let mut opened = dir
+            .dir
+            .open_with(staged, &options)
+            .map_err(|error| internal(&path, error))?
+            .into_std();
+        let sha256 = copy_named(source, size, |chunk| {
+            opened
+                .write_all(chunk)
+                .map_err(|error| internal(&path, error))
+        })?;
+        self.durability
+            .sync(&opened)
+            .map_err(|error| internal(&path, error))?;
+        Ok(sha256)
     }
 
-    /// Writes `bytes` to `file` in `dir` by a rename, durable as the store asks once it returns:
-    /// a staged file beside it, synced, renamed into place, and the directory synced.
-    fn write(&self, dir: &KindDir, file: &str, bytes: &[u8]) -> KernelResult<()> {
+    /// Puts the staged file `staged` in `dir` in place as `file`, the blob `blob`, durable as the
+    /// store asks once it returns. A file present with the blob's bytes is settled and the staged
+    /// file removed; any other file present is replaced.
+    fn place(&self, dir: &KindDir, staged: &str, file: &str, blob: &BlobRef) -> KernelResult<()> {
         let path = |name: &str| self.layout.root().join(&dir.relative).join(name);
-        let stem = file.rsplit_once('.').map_or(file, |(stem, _)| stem);
-        let staged = format!("{stem}.{}.tmp", uuid::Uuid::new_v4());
-        let written = (|| -> std::io::Result<()> {
-            let mut options = OpenOptions::new();
-            options.write(true).create_new(true);
-            let mut opened = dir.dir.open_with(&staged, &options)?.into_std();
-            opened.write_all(bytes)?;
-            self.durability.sync(&opened)?;
-            drop(opened);
-            dir.dir.rename(&staged, &dir.dir, file)
-        })();
-        if let Err(error) = written {
-            let _ = dir.dir.remove_file(&staged);
-            return Err(internal(&path(file), error));
+        let held = match self.open_file(dir, file)? {
+            Some(mut held) => {
+                file_digest(&mut held).map_err(|error| internal(&path(file), error))?
+                    == blob.sha256()
+            }
+            None => false,
+        };
+        if held {
+            // The file may be one a put renamed into place and failed to sync the entry of, or
+            // one the owner put there by hand. Both are settled, so a put that succeeds has left
+            // a durable blob.
+            dir.dir
+                .remove_file(staged)
+                .map_err(|error| internal(&path(staged), error))?;
+            return self.settle(dir, file);
         }
+        dir.dir
+            .rename(staged, &dir.dir, file)
+            .map_err(|error| internal(&path(file), error))?;
         self.durability
             .sync_dir(&dir.dir)
             .map_err(|error| internal(&self.layout.root().join(&dir.relative), error))
@@ -214,7 +240,7 @@ impl FileBlobStore {
             if staged_by_write(&file) {
                 continue;
             }
-            let Some(digest) = digest_of(kind, &file) else {
+            let Some(digest) = digest_in_name(kind, &file) else {
                 return Err(internal(
                     &directory.join(file),
                     "this store did not write this entry",
@@ -228,10 +254,14 @@ impl FileBlobStore {
 }
 
 impl BlobStore for FileBlobStore {
-    fn put(&self, lease: &Lease, kind: &str, bytes: &[u8]) -> KernelResult<BlobRef> {
+    fn put_from(
+        &self,
+        lease: &Lease,
+        kind: &str,
+        size: u64,
+        source: &mut dyn Read,
+    ) -> KernelResult<BlobRef> {
         let kind = self.kinds.get(kind)?.clone();
-        let blob = name(&kind, bytes);
-        let file = file_name(&kind, blob.sha256());
         self.leases.as_ref().fenced(lease, || {
             let document = self
                 .layout
@@ -242,23 +272,43 @@ impl BlobStore for FileBlobStore {
                     .create_dir(self.durability, &document.relative, kind.name())?,
                 relative: document.relative.join(kind.name()),
             };
-            if self.read(&dir, &file)?.is_some_and(|held| held == bytes) {
-                // The file may be one a put renamed into place and failed to sync the entry of,
-                // or one the owner put there by hand. Both are settled, so a put that succeeds
-                // has left a durable blob.
-                return self.settle(&dir, &file);
+            // The staged file is named as a write stages one, so a put that stops before the
+            // rename leaves a file `list` passes over.
+            let staged = format!("blob.{}.tmp", uuid::Uuid::new_v4());
+            let placed = self.stage(&dir, &staged, size, source).and_then(|sha256| {
+                let blob = name(&kind, sha256);
+                self.place(&dir, &staged, &file_name(&kind, blob.sha256()), &blob)?;
+                Ok(blob)
+            });
+            if placed.is_err() {
+                let _ = dir.dir.remove_file(&staged);
             }
-            self.write(&dir, &file, bytes)
-        })?;
-        Ok(blob)
+            placed
+        })
     }
 
-    fn get(&self, document: &DocumentId, blob: &BlobRef) -> KernelResult<Option<Vec<u8>>> {
-        match self.fetch(document, blob)? {
-            Ok(bytes) => Ok(Some(bytes)),
-            Err(BlobFault::Missing(_)) => Ok(None),
-            Err(fault) => Err(fault.error(document)),
+    fn open(&self, document: &DocumentId, blob: &BlobRef) -> KernelResult<Option<BlobReader>> {
+        let kind = self.kinds.get(blob.kind())?;
+        let Some(directory) = self.layout.document_dir(document)? else {
+            return Ok(None);
+        };
+        let Some(dir) = self.kind_dir(&directory, kind)? else {
+            return Ok(None);
+        };
+        let file = file_name(kind, blob.sha256());
+        let Some(mut opened) = self.open_file(&dir, &file)? else {
+            return Ok(None);
+        };
+        let path = || self.layout.root().join(&dir.relative).join(&file);
+        if file_digest(&mut opened).map_err(|error| internal(&path(), error))? != blob.sha256() {
+            return Err(BlobFault::Corrupt(blob.clone()).error(document));
         }
+        opened.rewind().map_err(|error| internal(&path(), error))?;
+        Ok(Some(BlobReader::new(
+            document.clone(),
+            blob.clone(),
+            Box::new(opened),
+        )))
     }
 
     fn list(
@@ -280,16 +330,6 @@ impl BlobStore for FileBlobStore {
             .filter(|blob| after.is_none_or(|after| blob > after))
             .take(limit)
             .collect())
-    }
-
-    fn check(&self, document: &DocumentId, blobs: &[BlobRef]) -> KernelResult<Vec<BlobFault>> {
-        let mut faults = Vec::new();
-        for blob in blobs {
-            if let Err(fault) = self.fetch(document, blob)? {
-                faults.push(fault);
-            }
-        }
-        Ok(faults)
     }
 
     fn remove(&self, lease: &Lease, blobs: &[BlobRef]) -> KernelResult<()> {
@@ -335,6 +375,7 @@ mod tests {
     use crate::conformance::blobs::{kinds, BlobBreaker, BlobHarness};
     use crate::layout::{entity_directory_name, resource_directory_name};
     use clerkenwell_fs_kernel::clock::Moment;
+    use clerkenwell_fs_kernel::hashing::sha256_hex;
     use clerkenwell_fs_kernel::leases::{LeaseHolder, MemoryLeases};
 
     /// A store over a scratch root, which the harness holds while the test runs, whose layout
@@ -576,5 +617,99 @@ mod tests {
                 &BlobRef::new("text", sha256_hex(b"one")).unwrap()
             )
             .is_err());
+    }
+
+    /// The names of the entries in the directory of `kind` in `document`, sorted.
+    fn entries(harness: &FileHarness, document: &DocumentId, kind: &str) -> Vec<String> {
+        let blob = BlobRef::new(kind, sha256_hex(b"")).unwrap();
+        let path = harness.path(document, &blob);
+        let mut names: Vec<String> = std::fs::read_dir(path.parent().unwrap())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// A source of `bytes` that panics once it has given them, as a process stops partway through
+    /// a put.
+    struct Stopping<'a>(&'a [u8]);
+
+    impl Read for Stopping<'_> {
+        fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+            if self.0.is_empty() {
+                panic!("the process stops");
+            }
+            self.0.read(buffer)
+        }
+    }
+
+    // A put from a reader and a put of the same bytes whole leave one file in the kind's
+    // directory: the blob's.
+    #[test]
+    fn a_put_from_a_reader_and_a_put_whole_leave_one_file() {
+        let harness = FileHarness::new();
+        let document = document("turn-1");
+        let (store, lease) = open(&harness, &document);
+        let blob = store
+            .put_from(&lease, "capture", 6, &mut &b"pixels"[..])
+            .unwrap();
+        assert_eq!(store.put(&lease, "capture", b"pixels").unwrap(), blob);
+        assert_eq!(
+            entries(&harness, &document, "capture"),
+            [format!("{}.png", blob.sha256())]
+        );
+    }
+
+    // A put whose source fails removes the file it staged.
+    #[test]
+    fn a_put_whose_source_fails_leaves_no_file() {
+        struct Failing;
+        impl Read for Failing {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                Err(io::Error::other("the source failed"))
+            }
+        }
+        let harness = FileHarness::new();
+        let document = document("turn-1");
+        let (store, lease) = open(&harness, &document);
+        assert!(store.put_from(&lease, "capture", 6, &mut Failing).is_err());
+        assert_eq!(
+            entries(&harness, &document, "capture"),
+            Vec::<String>::new()
+        );
+    }
+
+    // A put that stops partway leaves no blob: a store opened afresh over the same root lists
+    // none, and the blob of the bytes is absent. The source panics after giving more than a
+    // chunk, which unwinds through the put before it names the file; the staged file left in the
+    // kind's directory shows the put stopped partway.
+    #[test]
+    fn a_put_stopped_partway_leaves_no_blob() {
+        let harness = FileHarness::new();
+        let document = document("turn-1");
+        let bytes = vec![7; CHUNK + 1];
+        let size = u64::try_from(bytes.len() * 2).unwrap();
+        let (store, lease) = open(&harness, &document);
+        let stopped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            store.put_from(&lease, "capture", size, &mut Stopping(&bytes))
+        }));
+        assert!(stopped.is_err());
+        let staged = entries(&harness, &document, "capture");
+        assert!(
+            staged.len() == 1 && staged_by_write(&staged[0]),
+            "{staged:?}"
+        );
+        let (reopened, _) = open(&harness, &document);
+        assert_eq!(reopened.list(&document, None, usize::MAX).unwrap(), []);
+        assert_eq!(
+            reopened
+                .get(
+                    &document,
+                    &BlobRef::new("capture", sha256_hex(&bytes)).unwrap()
+                )
+                .unwrap(),
+            None
+        );
     }
 }

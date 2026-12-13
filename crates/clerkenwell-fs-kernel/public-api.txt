@@ -115,6 +115,12 @@ fn clerkenwell_fs_kernel::files::open_dir_to_read(path: &Path) -> std::io::Resul
 fn clerkenwell_fs_kernel::files::read_files(dir: &Dir) -> Result<BTreeMap<PathBuf, Vec<u8>>>
 fn clerkenwell_fs_kernel::files::safe_id(id: &str) -> Result<()>
 fn clerkenwell_fs_kernel::files::windows_allows(component: &str) -> bool
+struct clerkenwell_fs_kernel::hashing::Sha256Stream { .. }
+derive clerkenwell_fs_kernel::hashing::Sha256Stream: Clone, Default
+impl fmt::Debug for clerkenwell_fs_kernel::hashing::Sha256Stream
+fn clerkenwell_fs_kernel::hashing::Sha256Stream::finish(self) -> String
+fn clerkenwell_fs_kernel::hashing::Sha256Stream::new() -> Self
+fn clerkenwell_fs_kernel::hashing::Sha256Stream::update(&mut self, bytes: &[u8])
 fn clerkenwell_fs_kernel::hashing::sha256_hex(bytes: &[u8]) -> String
 struct clerkenwell_fs_kernel::journals::Journal { .. }
 derive clerkenwell_fs_kernel::journals::Journal: Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd

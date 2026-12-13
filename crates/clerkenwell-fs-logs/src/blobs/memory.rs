@@ -2,21 +2,26 @@
 //!
 //! Blobs kept in memory, for an engine with no disk and for tests.
 
-use super::{name, require_limit, BlobKinds, BlobStore};
+use super::{copy_named, name, require_limit, BlobKinds, BlobReader, BlobStore};
 use crate::fault::BlobFault;
 use crate::types::BlobRef;
+use clerkenwell_fs_kernel::hashing::sha256_hex;
 use clerkenwell_fs_kernel::leases::{Lease, Leases};
 use clerkenwell_fs_kernel::{DocumentId, KernelResult};
 use std::collections::BTreeMap;
 use std::fmt;
+use std::io::{Cursor, Read};
 use std::ops::Bound;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+/// The bytes of each blob a document holds.
+type Held = BTreeMap<BlobRef, Arc<[u8]>>;
 
 /// Blobs kept in memory, written under the leases the store is given.
 pub struct MemoryBlobStore {
     leases: Arc<dyn Leases>,
     kinds: BlobKinds,
-    blobs: Mutex<BTreeMap<DocumentId, BTreeMap<BlobRef, Vec<u8>>>>,
+    blobs: Mutex<BTreeMap<DocumentId, Held>>,
 }
 
 impl fmt::Debug for MemoryBlobStore {
@@ -45,25 +50,48 @@ impl MemoryBlobStore {
 }
 
 impl BlobStore for MemoryBlobStore {
-    fn put(&self, lease: &Lease, kind: &str, bytes: &[u8]) -> KernelResult<BlobRef> {
-        let blob = name(self.kinds.get(kind)?, bytes);
+    fn put_from(
+        &self,
+        lease: &Lease,
+        kind: &str,
+        size: u64,
+        source: &mut dyn Read,
+    ) -> KernelResult<BlobRef> {
+        let kind = self.kinds.get(kind)?;
+        let mut bytes = Vec::new();
+        let sha256 = copy_named(source, size, |chunk| {
+            bytes.extend_from_slice(chunk);
+            Ok(())
+        })?;
+        let blob = name(kind, sha256);
         self.leases.as_ref().fenced(lease, || {
             locked(&self.blobs)
                 .entry(lease.document().clone())
                 .or_default()
                 .entry(blob.clone())
-                .or_insert_with(|| bytes.to_vec());
+                .or_insert_with(|| bytes.into());
             Ok::<_, clerkenwell_fs_kernel::KernelError>(())
         })?;
         Ok(blob)
     }
 
-    fn get(&self, document: &DocumentId, blob: &BlobRef) -> KernelResult<Option<Vec<u8>>> {
+    fn open(&self, document: &DocumentId, blob: &BlobRef) -> KernelResult<Option<BlobReader>> {
         self.kinds.get(blob.kind())?;
-        Ok(locked(&self.blobs)
+        let Some(bytes) = locked(&self.blobs)
             .get(document)
             .and_then(|blobs| blobs.get(blob))
-            .cloned())
+            .cloned()
+        else {
+            return Ok(None);
+        };
+        if sha256_hex(&bytes) != blob.sha256() {
+            return Err(BlobFault::Corrupt(blob.clone()).error(document));
+        }
+        Ok(Some(BlobReader::new(
+            document.clone(),
+            blob.clone(),
+            Box::new(Cursor::new(bytes)),
+        )))
     }
 
     fn list(
@@ -84,22 +112,6 @@ impl BlobStore for MemoryBlobStore {
                     .collect()
             })
             .unwrap_or_default())
-    }
-
-    fn check(&self, document: &DocumentId, blobs: &[BlobRef]) -> KernelResult<Vec<BlobFault>> {
-        for blob in blobs {
-            self.kinds.get(blob.kind())?;
-        }
-        let held = locked(&self.blobs);
-        Ok(blobs
-            .iter()
-            .filter(|blob| {
-                !held
-                    .get(document)
-                    .is_some_and(|blobs| blobs.contains_key(*blob))
-            })
-            .map(|blob| BlobFault::Missing(blob.clone()))
-            .collect())
     }
 
     fn remove(&self, lease: &Lease, blobs: &[BlobRef]) -> KernelResult<()> {

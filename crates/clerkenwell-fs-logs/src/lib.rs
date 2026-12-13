@@ -20,7 +20,9 @@ pub mod reason_codes;
 pub mod store;
 pub mod types;
 
-pub use blobs::{BlobKinds, BlobStore, FileBlobStore, MemoryBlobStore};
+pub use blobs::{
+    read_error, BlobKinds, BlobReader, BlobStore, FileBlobStore, MemoryBlobStore, CHUNK,
+};
 pub use fault::{BlobFault, FaultKind, LogFault};
 pub use file::{FileLogConfig, FileLogStore, LogFiles, LogRecovery};
 pub use layout::DocumentLayout;
