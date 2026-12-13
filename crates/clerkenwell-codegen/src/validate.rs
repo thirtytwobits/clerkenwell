@@ -16,9 +16,9 @@ use crate::names::{
 };
 use crate::rust::collect_rust_property_enums;
 use crate::schema::{
-    has_type, is_externally_tagged, is_null_schema, nullable_inner, object_at,
-    other_members_schema, primitive_union_types, read_string_array, record_values_schema,
-    ref_string, resolve_ref, schema_ref_name, value_meets_bounds,
+    has_type, is_externally_tagged, is_null_schema, local_reference_name, nullable_inner,
+    object_at, other_members_schema, primitive_union_types, read_string_array,
+    record_values_schema, ref_string, resolve_ref, schema_ref_name, value_meets_bounds,
 };
 
 /// The meta-schema every definition document must satisfy.
@@ -741,6 +741,12 @@ fn check_collaboration_entity(
         check_rich_text(definition, field, &format!("{context}.fields.{path}"))?;
         let (_, field_schema) = collaboration_schema_at(definition, entity_schema, path)?
             .expect("the path resolved above");
+        check_blob_ref(
+            definition,
+            field,
+            field_schema,
+            &format!("{context}.fields.{path}"),
+        )?;
         if let Some(schema) = field.value_schema() {
             check_value_schema(
                 definition,
@@ -793,6 +799,69 @@ fn check_collaboration_entity(
         ));
     }
     Ok(())
+}
+
+/// A field of the `blobRef` codec is a scalar whose schema is the `blobRef`
+/// type, and a field whose schema is the `blobRef` type has that codec, so a
+/// replica checks each reference the field holds. A structured JSON field's
+/// schema reaches no `blobRef` type, so each blob a document names is the
+/// value of a `blobRef` field.
+fn check_blob_ref(
+    definition: &Definition,
+    field: &CollaborationField,
+    field_schema: &Object,
+    context: &str,
+) -> Result<()> {
+    let typed = has_type(dereference(definition, field_schema)?, "blobRef");
+    let coded = field.codec() == "blobRef";
+    if coded && field.storage_kind() != "scalar" {
+        return refuse(format!("{context}.storage.kind is scalar for blobRef."));
+    }
+    if coded != typed {
+        return refuse(format!(
+            "{context} holds a blob reference exactly when its codec is blobRef and its schema the blobRef type."
+        ));
+    }
+    if field.codec() == "structuredJson"
+        && reaches_blob_ref(definition, field_schema, &mut HashSet::new())?
+    {
+        return refuse(format!(
+            "{context} is structured JSON, whose schema reaches no blobRef type: a blob reference is a field of the blobRef codec."
+        ));
+    }
+    Ok(())
+}
+
+/// Whether `schema`, or a schema it holds or names, is of the `blobRef` type.
+/// `visited` holds the `$defs` entries already walked.
+fn reaches_blob_ref<'a>(
+    definition: &'a Definition,
+    schema: &'a Object,
+    visited: &mut HashSet<&'a str>,
+) -> Result<bool> {
+    if has_type(schema, "blobRef") {
+        return Ok(true);
+    }
+    if let Some(name) = local_reference_name(schema.get("$ref")) {
+        if !visited.insert(name) {
+            return Ok(false);
+        }
+        let target = resolve_ref(definition, schema, "collaboration schema")?;
+        return reaches_blob_ref(definition, target, visited);
+    }
+    for (_, value) in schema.iter() {
+        let held: Vec<&Object> = match value {
+            Json::Object(object) => vec![object],
+            Json::Array(members) => members.iter().filter_map(Json::as_object).collect(),
+            _ => Vec::new(),
+        };
+        for held in held {
+            if reaches_blob_ref(definition, held, visited)? {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
 }
 
 /// A rich text field is a text, whose value the generator declares under the
@@ -1596,7 +1665,7 @@ fn check_schema_node(definition: &Definition, schema: Option<&Json>, context: &s
             };
             check_schema_node(definition, Some(items), &format!("{context}.items"))
         }
-        "string" | "boolean" | "integer" | "number" | "json" | "null" => Ok(()),
+        "string" | "boolean" | "integer" | "number" | "json" | "blobRef" | "null" => Ok(()),
         other => refuse(format!(
             "{context} uses unsupported schema type {}.",
             string_literal(other)

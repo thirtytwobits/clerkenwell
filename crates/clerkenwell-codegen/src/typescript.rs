@@ -27,11 +27,12 @@ fn module_header(project: &Project) -> String {
 
 /// The `@clerkenwell/client` types the module imports for its own
 /// declarations, each with the name it binds.
-const CLIENT_TYPE_IMPORTS: [(&str, &str); 10] = [
+const CLIENT_TYPE_IMPORTS: [(&str, &str); 11] = [
     ("AuthoringPeerBlock", "AuthoringPeerBlock"),
     ("AuthoringPlan", "AuthoringPlan"),
     ("AuthoringState", "AuthoringState"),
     ("AuthoringStatePatch", "AuthoringStatePatch"),
+    ("BlobRef", "BlobRef"),
     ("ChangeCursor", "ChangeCursor"),
     (
         "CollaborationEntityPlan",
@@ -586,6 +587,7 @@ fn schema_to_typescript(schema: &Object) -> Result<String> {
             })
         }
         Some("string") => Ok("string".to_owned()),
+        Some("blobRef") => Ok("BlobRef".to_owned()),
         Some("boolean") => Ok("boolean".to_owned()),
         Some("integer" | "number") => Ok("number".to_owned()),
         Some("json") => Ok("unknown".to_owned()),

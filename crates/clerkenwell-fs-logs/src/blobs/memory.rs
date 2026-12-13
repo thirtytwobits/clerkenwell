@@ -126,13 +126,32 @@ mod tests {
     use super::*;
     use crate::conformance::blobs::BlobHarness;
 
-    struct MemoryHarness;
+    /// A store whose blobs the suite keeps under documents of `entity`.
+    struct MemoryHarness {
+        entity: &'static str,
+    }
 
     impl BlobHarness for MemoryHarness {
         fn store(&self, leases: Arc<dyn Leases>, kinds: BlobKinds) -> Box<dyn BlobStore> {
             Box::new(MemoryBlobStore::new(leases, kinds))
         }
+
+        fn entity(&self) -> &str {
+            self.entity
+        }
     }
 
-    crate::blob_store_conformance!(harness = MemoryHarness);
+    /// The suite over log documents.
+    mod log {
+        use super::*;
+
+        crate::blob_store_conformance!(harness = MemoryHarness { entity: "Log" });
+    }
+
+    /// The suite over collaborative documents.
+    mod collaborative {
+        use super::*;
+
+        crate::blob_store_conformance!(harness = MemoryHarness { entity: "Note" });
+    }
 }

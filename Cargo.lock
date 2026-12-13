@@ -923,6 +923,8 @@ dependencies = [
  "cap-std",
  "clerkenwell-events",
  "clerkenwell-fs-kernel",
+ "clerkenwell-schema",
+ "clerkenwell-store",
  "jiff 1.0.2",
  "percent-encoding",
  "rand 0.9.5",

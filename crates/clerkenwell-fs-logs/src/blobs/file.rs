@@ -337,15 +337,30 @@ mod tests {
     use clerkenwell_fs_kernel::clock::Moment;
     use clerkenwell_fs_kernel::leases::{LeaseHolder, MemoryLeases};
 
-    /// A store over a scratch root, which the harness holds while the test runs.
+    /// A store over a scratch root, which the harness holds while the test runs, whose layout
+    /// registers `entity` with the log files `files`.
     struct FileHarness {
         root: tempfile::TempDir,
+        entity: &'static str,
+        files: &'static [&'static str],
     }
 
     impl FileHarness {
+        /// A store of log documents.
         fn new() -> Self {
             Self {
                 root: tempfile::tempdir().unwrap(),
+                entity: "Log",
+                files: &["head.json", "log.ndjson"],
+            }
+        }
+
+        /// A store of collaborative documents' blobs, whose entity holds no log files.
+        fn collaborative() -> Self {
+            Self {
+                entity: "Note",
+                files: &[],
+                ..Self::new()
             }
         }
 
@@ -353,7 +368,7 @@ mod tests {
             Arc::new(
                 DocumentLayout::open(self.root.path())
                     .unwrap()
-                    .with_entity("Log", ["head.json", "log.ndjson"])
+                    .with_entity(self.entity, self.files.iter().copied())
                     .unwrap(),
             )
         }
@@ -380,6 +395,10 @@ mod tests {
                 FileBlobStore::new(self.layout(), WriteDurability::System, leases, kinds).unwrap(),
             )
         }
+
+        fn entity(&self) -> &str {
+            self.entity
+        }
     }
 
     impl BlobBreaker for FileHarness {
@@ -394,6 +413,14 @@ mod tests {
 
     crate::blob_store_conformance!(harness = FileHarness::new());
     crate::blob_store_conformance!(broken = FileHarness::new());
+
+    /// The suite over collaborative documents.
+    mod collaborative {
+        use super::*;
+
+        crate::blob_store_conformance!(harness = FileHarness::collaborative());
+        crate::blob_store_conformance!(broken = FileHarness::collaborative());
+    }
 
     fn document(resource: &str) -> DocumentId {
         DocumentId::new("Log", resource)

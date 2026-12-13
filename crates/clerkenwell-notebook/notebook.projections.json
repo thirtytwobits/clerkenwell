@@ -691,6 +691,18 @@
             "required": false,
             "conflict": "explicit"
           },
+          "cover": {
+            "storage": {
+              "kind": "scalar",
+              "container": "note",
+              "key": "cover"
+            },
+            "value": {
+              "codec": "blobRef"
+            },
+            "required": false,
+            "conflict": "lastWriterWins"
+          },
           "attachments": {
             "storage": {
               "kind": "structuredList",
@@ -1570,6 +1582,10 @@
         },
         "archived_at": {
           "type": "string"
+        },
+        "cover": {
+          "type": "blobRef",
+          "description": "The note's cover picture."
         },
         "attachments": {
           "type": "array",

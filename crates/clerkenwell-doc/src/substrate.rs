@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use clerkenwell_schema::{
-    GeneratedCollaborationEntitySpec, GeneratedCollaborationFieldSpec,
+    BlobRef, GeneratedCollaborationEntitySpec, GeneratedCollaborationFieldSpec,
     GeneratedCollaborationStorageKind, GeneratedCollaborationValueCodec, GeneratedRichTextSpec,
 };
 use loro::{Container, LoroDoc, LoroList, LoroMap, LoroValue, ToJson, ValueOrContainer};
@@ -658,6 +658,10 @@ fn write_field_if_changed(
                         }
                     }
                 }
+                GeneratedCollaborationValueCodec::BlobRef => {
+                    map.insert(key, blob_ref(field, next)?.to_string())
+                        .map_err(update_error)?;
+                }
                 _ => return Err(invalid_field(field.path, "a scalar-compatible codec")),
             }
         }
@@ -1033,6 +1037,17 @@ fn push_escaped_identity(name: &mut String, identity: &str) {
     }
 }
 
+/// The blob reference `value` writes, for the `BlobRef` field `field`.
+fn blob_ref(
+    field: &GeneratedCollaborationFieldSpec,
+    value: Option<&Value>,
+) -> Result<BlobRef, CollaborationReplicaError> {
+    value
+        .and_then(Value::as_str)
+        .and_then(|text| text.parse().ok())
+        .ok_or_else(|| invalid_field(field.path, "a blob reference"))
+}
+
 /// A required field must hold a value its codec accepts. An optional field may
 /// be absent or null, but a value it does hold must be accepted too.
 fn validate_declared_value(
@@ -1070,6 +1085,7 @@ fn validate_field_value(
             Err(invalid_field(field.path, "a string"))
         }
         GeneratedCollaborationValueCodec::PropertyText => property_text(field, value).map(|_| ()),
+        GeneratedCollaborationValueCodec::BlobRef => blob_ref(field, value).map(|_| ()),
         GeneratedCollaborationValueCodec::RichText => {
             let value = value.ok_or_else(|| invalid_field(field.path, "a rich text object"))?;
             RichText::parse(value, rich_text_spec(field)?, field.path).map(|_| ())

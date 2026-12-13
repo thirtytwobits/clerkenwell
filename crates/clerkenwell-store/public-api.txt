@@ -7,6 +7,10 @@ field clerkenwell_store::AttributedOperation::actor: Principal
 field clerkenwell_store::AttributedOperation::intent: Option<String>
 field clerkenwell_store::AttributedOperation::operation_id: String
 field clerkenwell_store::AttributedOperation::sequence: u64
+enum clerkenwell_store::BlobNaming
+derive clerkenwell_store::BlobNaming: Clone, Copy, Debug, Eq, PartialEq
+variant clerkenwell_store::BlobNaming::Accepted
+variant clerkenwell_store::BlobNaming::History
 struct clerkenwell_store::ChangePage
 derive clerkenwell_store::ChangePage: Clone, Debug, Deserialize, JsonSchema, Serialize
 field clerkenwell_store::ChangePage::more: bool
@@ -193,6 +197,7 @@ fn clerkenwell_store::CollaborationService::initialise_history(&self, doc: &Coll
 fn clerkenwell_store::CollaborationService::inspect(&self, entity: Option<&str>, resource_id: Option<&str>, limit: Option<usize>) -> StoreResult<(Vec<CollaborationDocumentInspection>, bool)>
 fn clerkenwell_store::CollaborationService::merge<E: From<StoreError>>(&self, copy: &dyn CollaborationStoragePort, merger: &Principal, validate: impl Fn(&CollaborationDocumentId, &CollaborationCandidate<'_>) -> Result<(), E>) -> Result<MergeReport<E>, E>
 fn clerkenwell_store::CollaborationService::migrate<E: From<StoreError>>(&self, plan: &'static GeneratedCollaborationEntitySpec, document: &CollaborationDocumentId, from_schema_version: u32, migrated_update_base64: &str, validate: impl Fn(&CollaborationCandidate<'_>) -> Result<(), E>) -> Result<CollaborationDocumentSummary, E>
+fn clerkenwell_store::CollaborationService::named_blobs(&self, after: Option<(&CollaborationDocumentId, &BlobRef)>, limit: usize) -> StoreResult<Vec<NamedBlob>>
 fn clerkenwell_store::CollaborationService::new(storage: impl CollaborationStoragePort + 'static, plans: &'static [GeneratedCollaborationEntitySpec], policy: CommitPolicy, key: PeerKey, source: impl Into<String>) -> Self
 fn clerkenwell_store::CollaborationService::proposal(&self, doc: &CollaborationDocumentId, id: &str) -> StoreResult<Proposal>
 fn clerkenwell_store::CollaborationService::proposals(&self, doc: &CollaborationDocumentId) -> StoreResult<Vec<Proposal>>
@@ -314,6 +319,11 @@ struct clerkenwell_store::MergedDocument
 derive clerkenwell_store::MergedDocument: Clone, Debug, Eq, PartialEq
 field clerkenwell_store::MergedDocument::change: Option<ChangeCursor>
 field clerkenwell_store::MergedDocument::document: CollaborationDocumentId
+struct clerkenwell_store::NamedBlob
+derive clerkenwell_store::NamedBlob: Clone, Debug, Eq, PartialEq
+field clerkenwell_store::NamedBlob::blob: BlobRef
+field clerkenwell_store::NamedBlob::document: CollaborationDocumentId
+field clerkenwell_store::NamedBlob::naming: BlobNaming
 enum clerkenwell_store::NewerChanges
 derive clerkenwell_store::NewerChanges: Clone, Copy, Debug, Eq, PartialEq
 variant clerkenwell_store::NewerChanges::Both

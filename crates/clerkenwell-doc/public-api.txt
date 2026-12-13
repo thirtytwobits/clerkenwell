@@ -18,6 +18,7 @@ fn clerkenwell_doc::CollaborationReplica::from_document(plan: &'static Generated
 fn clerkenwell_doc::CollaborationReplica::from_versioned_update_base64(plan: &'static GeneratedCollaborationEntitySpec, schema_version: u32, update_base64: &str) -> Result<Self, CollaborationReplicaError>
 fn clerkenwell_doc::CollaborationReplica::frontier_includes(&self, capture_base64: &str, required_base64: &str) -> Result<bool, CollaborationReplicaError>
 fn clerkenwell_doc::CollaborationReplica::materialized_document(&self, revision: &str) -> Result<Value, CollaborationReplicaError>
+fn clerkenwell_doc::CollaborationReplica::materialized_document_at(&self, frontier_base64: &str, revision: &str) -> Result<Value, CollaborationReplicaError>
 fn clerkenwell_doc::CollaborationReplica::materialized_documents_for_incremental_update(&self, accepted_frontier_base64: &str, schema_version: u32, update_base64: &str, revision: &str) -> Result<(Value, Value), CollaborationReplicaError>
 fn clerkenwell_doc::CollaborationReplica::missing_update_base64(&self, base_frontier_base64: Option<&str>, update_base64: &str) -> Result<String, CollaborationReplicaError>
 fn clerkenwell_doc::CollaborationReplica::peers_in_update(update_base64: &str) -> Result<Vec<u64>, CollaborationReplicaError>
@@ -74,3 +75,4 @@ field clerkenwell_doc::TextPlace::offset: usize
 fn clerkenwell_doc::conflicting_field_paths(plan: &GeneratedCollaborationEntitySpec, base: &Value, client: &Value, current: &Value, kind: ActorKind) -> Vec<String>
 fn clerkenwell_doc::creation_conflicting_field_paths(plan: &GeneratedCollaborationEntitySpec, created: &Value, kind: ActorKind) -> Vec<String>
 fn clerkenwell_doc::document_changes(plan: &GeneratedCollaborationEntitySpec, before: Option<&Value>, after: Option<&Value>) -> Result<Vec<ChangeDelta>, CollaborationReplicaError>
+fn clerkenwell_doc::named_blobs(plan: &GeneratedCollaborationEntitySpec, document: &Value) -> Result<BTreeSet<BlobRef>, CollaborationReplicaError>

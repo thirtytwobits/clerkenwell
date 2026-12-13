@@ -124,9 +124,9 @@ impl BlobFault {
     /// The refusal of a read of a blob of `document`, carrying this fault.
     pub fn error(&self, document: &DocumentId) -> KernelError {
         let message = match self {
-            Self::Missing(blob) => format!("The log document {document} has no blob {blob}."),
+            Self::Missing(blob) => format!("The document {document} has no blob {blob}."),
             Self::Corrupt(blob) => {
-                format!("The blob {blob} of the log document {document} does not match its digest.")
+                format!("The blob {blob} of the document {document} does not match its digest.")
             }
         };
         KernelError::internal(message)

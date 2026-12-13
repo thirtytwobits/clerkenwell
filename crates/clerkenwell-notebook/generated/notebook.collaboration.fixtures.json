@@ -24,6 +24,7 @@
         "status": "draft",
         "created_at": "created-at-value",
         "archived_at": "archived-at-value",
+        "cover": "fixture/636f7665722d76616c7565000000000000000000000000000000000000000000",
         "attachments": [
           {
             "file_name": "file-name-value",
@@ -85,6 +86,7 @@
           "excerpt",
           "estimate",
           "archived_at",
+          "cover",
           "meta.reviewer",
           "source",
           "source.excerpt",
@@ -95,6 +97,7 @@
           "excerpt",
           "estimate",
           "archived_at",
+          "cover",
           "meta.reviewer",
           "source",
           "source.excerpt",

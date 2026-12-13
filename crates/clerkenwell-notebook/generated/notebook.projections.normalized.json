@@ -383,6 +383,19 @@
             }
           },
           {
+            "conflict": "lastWriterWins",
+            "path": "cover",
+            "required": false,
+            "storage": {
+              "container": "note",
+              "key": "cover",
+              "kind": "scalar"
+            },
+            "value": {
+              "codec": "blobRef"
+            }
+          },
+          {
             "conflict": "explicit",
             "path": "cover_image.alt_text",
             "required": false,
@@ -1520,6 +1533,10 @@
         },
         "body": {
           "$ref": "#/$defs/MimeValue"
+        },
+        "cover": {
+          "description": "The note's cover picture.",
+          "type": "blobRef"
         },
         "cover_image": {
           "$ref": "#/$defs/NoteCoverImage"

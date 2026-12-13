@@ -22,7 +22,9 @@ serde.workspace = true
 serde_json.workspace = true
 uuid.workspace = true
 clerkenwell-fs-kernel = { path = "../clerkenwell-fs-kernel" }
+clerkenwell-schema = { path = "../clerkenwell-schema" }
 
 [dev-dependencies]
+clerkenwell-store = { path = "../clerkenwell-store", features = ["testing"] }
 rand.workspace = true
 tempfile.workspace = true

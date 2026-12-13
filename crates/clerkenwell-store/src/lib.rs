@@ -38,6 +38,8 @@ pub use change_log::{StoreChange, StoreWatch};
 mod envelope;
 mod history;
 pub use history::{ChangePage, DocumentWatch};
+mod blobs;
+pub use blobs::{BlobNaming, NamedBlob};
 mod merge;
 pub use merge::{
     DifferingDocument, DocumentDifference, HeldDocument, MergeReport, MergedDocument, NewerChanges,

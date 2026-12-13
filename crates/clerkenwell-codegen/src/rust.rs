@@ -218,12 +218,13 @@ pub(crate) fn variant_enum_owner(definition_name: &str, tag: &str) -> String {
 }
 
 /// The `clerkenwell_schema` items the model re-exports.
-const SCHEMA_REEXPORTS: [&str; 33] = [
+const SCHEMA_REEXPORTS: [&str; 34] = [
     "ActorKind",
     "AuthoringPeerBlock",
     "AuthoringState",
     "AuthoringStatePatch",
     "AuthoringStatePatchKind",
+    "BlobRef",
     "ChangeCursor",
     "CollaborationExchangeMode",
     "DeclaredMemberError",
@@ -2071,6 +2072,7 @@ fn rust_type(
             )
         }
         Some("string") => "String".to_owned(),
+        Some("blobRef") => "BlobRef".to_owned(),
         Some("boolean") => "bool".to_owned(),
         Some("integer") => "i64".to_owned(),
         Some("number") => "f64".to_owned(),
