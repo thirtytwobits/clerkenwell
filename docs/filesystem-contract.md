@@ -214,14 +214,20 @@ is refused, on a read as on a write, so a product that retires a kind can no lon
 
 - A put and a removal run inside `Leases::fence` for the document the lease names, and are refused
   with `lease_lost` otherwise. Putting bytes the store already holds changes nothing.
+- A put takes the bytes from a reader, with their size, and names the blob once the reader ends.
+  A source that fails, or that gives other than its size, leaves no blob and is refused as an
+  invalid request. A put that stops leaves no blob, and the caller puts the bytes again. `put`
+  takes bytes the caller holds.
 - A put comes before the write that names its blob, and may precede the document's creation. A
   log document exists when its head does, and a collaborative document when the collaboration
   store holds it; blobs held for a document that does not exist are orphans.
-- Every read checks the bytes against the digest that names them. Bytes that do not match are
-  refused with `blob_corrupt` and never returned. `get` returns `None` for an absent blob. `check`
-  reports each blob it is given that is absent (`blob_missing`) or corrupt, as a `BlobFault`, in
-  the order given. A fault is never repaired: a blob stays absent or corrupt until its bytes are
-  put again.
+- Every read checks the bytes against the digest that names them. `open` checks a blob's bytes
+  before it gives a `BlobReader` over them, so bytes that do not match are refused with
+  `blob_corrupt` before their first byte is read. The reader checks the bytes again as it gives
+  them, and fails with `blob_corrupt` at their end when they changed after `open`. `open` and `get`
+  give `None` for an absent blob, and `get` reads a blob whole. `check` reports each blob it is
+  given that is absent (`blob_missing`) or corrupt, as a `BlobFault`, in the order given. A fault
+  is never repaired: a blob stays absent or corrupt until its bytes are put again.
 - `list` pages a document's blobs by kind, then digest. A page of none is refused as an invalid
   request. The store does not know what names a blob: a caller removes, under the lease, the
   blobs `list` returns that no head, record or collaborative document names.
@@ -256,10 +262,12 @@ file log store:
   storage's root, with each collaborative entity registered with no files. Under the collaboration
   storage's root, a resource named `entity` would share its directory's name with the entity
   directory's `entity` file.
-- A put is a durable write. A file present with the right bytes is settled, its contents and its
-  entry, so a put that succeeds has left a durable blob whatever an earlier put or the owner
-  left. A file present with the wrong bytes is replaced: the one place the store writes over what
-  it finds broken, since the writer supplies the bytes.
+- A put writes the bytes to a staged file as the reader gives them, a chunk at a time, syncs it
+  and renames it to the blob's file. A file present with the right bytes is settled, its contents
+  and its entry, and the staged file removed, so a put that succeeds has left a durable blob
+  whatever an earlier put or the owner left. A file present with the wrong bytes is replaced: the
+  one place the store writes over what it finds broken, since the writer supplies the bytes.
+- A put, a read through a reader and a check hold no more than one chunk of a blob in memory.
 - A blob is read only from a regular file. A link or any other entry under a kind directory is
   refused unopened. A file a put staged and did not finish is passed over.
 

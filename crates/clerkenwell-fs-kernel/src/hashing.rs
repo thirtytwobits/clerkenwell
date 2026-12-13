@@ -3,21 +3,62 @@
 //! Content digests for the engine's own files and records.
 
 use sha2::{Digest, Sha256};
-use std::fmt::Write;
+use std::fmt::{self, Write};
 
 /// The lowercase SHA-256 hex digest of `bytes`.
 pub fn sha256_hex(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .fold(String::with_capacity(64), |mut hex, byte| {
-            write!(hex, "{byte:02x}").expect("writing to a String succeeds");
-            hex
-        })
+    let mut digest = Sha256Stream::new();
+    digest.update(bytes);
+    digest.finish()
+}
+
+/// The SHA-256 digest of bytes given in parts, which holds none of them.
+#[derive(Clone, Default)]
+pub struct Sha256Stream(Sha256);
+
+impl fmt::Debug for Sha256Stream {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Sha256Stream")
+            .finish_non_exhaustive()
+    }
+}
+
+impl Sha256Stream {
+    /// The digest of no bytes yet.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Adds `bytes` after the bytes given before.
+    pub fn update(&mut self, bytes: &[u8]) {
+        self.0.update(bytes);
+    }
+
+    /// The lowercase hex digest of every byte given.
+    pub fn finish(self) -> String {
+        self.0
+            .finalize()
+            .iter()
+            .fold(String::with_capacity(64), |mut hex, byte| {
+                write!(hex, "{byte:02x}").expect("writing to a String succeeds");
+                hex
+            })
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::sha256_hex;
+    use super::{sha256_hex, Sha256Stream};
+
+    #[test]
+    fn a_digest_of_bytes_given_in_parts_is_the_digest_of_the_whole() {
+        let mut digest = Sha256Stream::new();
+        for part in [&b"a"[..], b"", b"bc"] {
+            digest.update(part);
+        }
+        assert_eq!(digest.finish(), sha256_hex(b"abc"));
+    }
 
     #[test]
     fn the_digest_is_sixty_four_lowercase_hex_digits() {

@@ -10,7 +10,7 @@
 //! collaborative document's, whose entity the layout holds no log files of.
 
 use super::{is_invalid, locked, reason, TERM};
-use crate::blobs::{BlobKinds, BlobStore};
+use crate::blobs::{BlobKinds, BlobStore, CHUNK};
 use crate::fault::BlobFault;
 use crate::types::{BlobKind, BlobRef};
 use clerkenwell_fs_kernel::clock::Moment;
@@ -18,6 +18,7 @@ use clerkenwell_fs_kernel::hashing::sha256_hex;
 use clerkenwell_fs_kernel::leases::{Lease, LeaseHolder, Leases, MemoryLeases};
 use clerkenwell_fs_kernel::reason_codes::LEASE_LOST;
 use clerkenwell_fs_kernel::DocumentId;
+use std::io::{self, Read};
 use std::sync::{Arc, Mutex};
 
 /// Builds the blob store under test.
@@ -59,6 +60,10 @@ macro_rules! blob_store_conformance {
             an_empty_page_is_invalid,
             a_removal_removes_the_blobs_it_names_and_nothing_else,
             reads_change_nothing,
+            a_blob_put_from_a_reader_is_the_blob_put_whole,
+            a_reader_gives_a_blobs_bytes_and_an_absent_blob_has_none,
+            a_put_whose_source_fails_leaves_no_blob,
+            a_put_whose_source_gives_other_than_its_size_leaves_no_blob,
         );
     };
     (broken = $harness:expr) => {
@@ -142,6 +147,31 @@ fn named(kind: &str, bytes: &[u8]) -> BlobRef {
     BlobRef::new(kind, sha256_hex(bytes)).unwrap()
 }
 
+/// Bytes longer than three chunks, which no chunk divides evenly.
+fn long_bytes() -> Vec<u8> {
+    (0..3 * CHUNK + 17).map(|at| (at % 251) as u8).collect()
+}
+
+/// A source that gives `bytes` and then fails.
+struct Failing<'a>(&'a [u8]);
+
+impl Read for Failing<'_> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        if self.0.is_empty() {
+            return Err(io::Error::other("the source failed"));
+        }
+        self.0.read(buffer)
+    }
+}
+
+/// The bytes the store opens `blob` of `document` to, read whole.
+fn read_open(store: &dyn BlobStore, document: &DocumentId, blob: &BlobRef) -> Option<Vec<u8>> {
+    let mut reader = store.open(document, blob).unwrap()?;
+    let mut bytes = Vec::new();
+    reader.read_to_end(&mut bytes).unwrap();
+    Some(bytes)
+}
+
 /// A put returns the blob's kind and the digest of its bytes, which `get` returns and `list`
 /// names.
 pub fn a_put_names_its_bytes_by_kind_and_digest(harness: &dyn BlobHarness) {
@@ -193,6 +223,10 @@ pub fn a_put_or_removal_under_a_lost_lease_is_refused_and_changes_nothing(
     fixture.leases.release(&released).unwrap();
     let refused = fixture.store.put(&released, "capture", b"refused");
     assert_eq!(reason(&refused), Some(LEASE_LOST), "{refused:?}");
+    let refused = fixture
+        .store
+        .put_from(&released, "capture", 7, &mut &b"refused"[..]);
+    assert_eq!(reason(&refused), Some(LEASE_LOST), "{refused:?}");
     let removed = fixture.store.remove(&released, std::slice::from_ref(&kept));
     assert_eq!(reason(&removed), Some(LEASE_LOST), "{removed:?}");
 
@@ -228,7 +262,14 @@ pub fn an_unregistered_kind_is_refused_on_every_operation(harness: &dyn BlobHarn
     let lease = fixture.lease(&document);
     let other = BlobRef::new("other", sha256_hex(b"one")).unwrap();
     assert!(is_invalid(&fixture.store.put(&lease, "other", b"one")));
+    assert!(is_invalid(&fixture.store.put_from(
+        &lease,
+        "other",
+        3,
+        &mut &b"one"[..]
+    )));
     assert!(is_invalid(&fixture.store.get(&document, &other)));
+    assert!(is_invalid(&fixture.store.open(&document, &other)));
     assert!(is_invalid(
         &fixture.store.check(&document, std::slice::from_ref(&other))
     ));
@@ -336,12 +377,90 @@ pub fn reads_change_nothing(harness: &dyn BlobHarness) {
     let before = fixture.all(&document);
     fixture.store.get(&document, &blob).unwrap();
     fixture.store.get(&document, &named("text", b"x")).unwrap();
+    read_open(fixture.store.as_ref(), &document, &blob);
     fixture
         .store
         .check(&document, &[blob, named("text", b"x")])
         .unwrap();
     fixture.store.list(&document, None, 1).unwrap();
     assert_eq!(fixture.all(&document), before);
+}
+
+/// A blob put from a reader and the same bytes put whole are one blob, under one name.
+pub fn a_blob_put_from_a_reader_is_the_blob_put_whole(harness: &dyn BlobHarness) {
+    let fixture = Fixture::new(harness);
+    let document = document(harness, "a");
+    let bytes = long_bytes();
+    let size = u64::try_from(bytes.len()).unwrap();
+    let streamed = fixture
+        .store
+        .put_from(&fixture.lease(&document), "capture", size, &mut &bytes[..])
+        .unwrap();
+    let whole = fixture.put(&document, "capture", &bytes);
+    assert_eq!(streamed, named("capture", &bytes));
+    assert_eq!(whole, streamed);
+    assert_eq!(fixture.all(&document), [streamed]);
+}
+
+/// A reader gives a blob's bytes, and `open` gives no reader for an absent blob.
+pub fn a_reader_gives_a_blobs_bytes_and_an_absent_blob_has_none(harness: &dyn BlobHarness) {
+    let fixture = Fixture::new(harness);
+    let document = document(harness, "a");
+    let bytes = long_bytes();
+    let blob = fixture.put(&document, "capture", &bytes);
+    assert_eq!(
+        read_open(fixture.store.as_ref(), &document, &blob),
+        Some(bytes)
+    );
+    assert!(fixture
+        .store
+        .open(&document, &named("capture", b"absent"))
+        .unwrap()
+        .is_none());
+}
+
+/// A put whose source fails is refused as an invalid request and leaves no blob, under the name
+/// of the bytes it gave or any other.
+pub fn a_put_whose_source_fails_leaves_no_blob(harness: &dyn BlobHarness) {
+    let fixture = Fixture::new(harness);
+    let document = document(harness, "a");
+    let bytes = long_bytes();
+    let given = &bytes[..CHUNK + 1];
+    let size = u64::try_from(bytes.len()).unwrap();
+    let refused = fixture.store.put_from(
+        &fixture.lease(&document),
+        "capture",
+        size,
+        &mut Failing(given),
+    );
+    assert!(is_invalid(&refused), "{refused:?}");
+    assert_eq!(fixture.all(&document), []);
+    assert_eq!(
+        fixture
+            .store
+            .get(&document, &named("capture", given))
+            .unwrap(),
+        None
+    );
+}
+
+/// A put whose source gives fewer bytes than its size, or more, is refused as an invalid request
+/// and leaves no blob.
+pub fn a_put_whose_source_gives_other_than_its_size_leaves_no_blob(harness: &dyn BlobHarness) {
+    let fixture = Fixture::new(harness);
+    let document = document(harness, "a");
+    let bytes = long_bytes();
+    let size = u64::try_from(bytes.len()).unwrap();
+    for claimed in [size + 1, size - 1] {
+        let refused = fixture.store.put_from(
+            &fixture.lease(&document),
+            "capture",
+            claimed,
+            &mut &bytes[..],
+        );
+        assert!(is_invalid(&refused), "{claimed}: {refused:?}");
+    }
+    assert_eq!(fixture.all(&document), []);
 }
 
 /// Bytes that do not match their digest are refused by `get` with `blob_corrupt`, never
@@ -353,6 +472,12 @@ pub fn a_corrupt_blob_is_refused_by_get_and_reported_by_check(breaker: &dyn Blob
     let blob = fixture.put(&document, "capture", b"one");
     breaker.corrupt(&document, &blob);
     let refused = fixture.store.get(&document, &blob);
+    assert_eq!(
+        refused.as_ref().err().and_then(BlobFault::of),
+        Some(BlobFault::Corrupt(blob.clone())),
+        "{refused:?}"
+    );
+    let refused = fixture.store.open(&document, &blob);
     assert_eq!(
         refused.as_ref().err().and_then(BlobFault::of),
         Some(BlobFault::Corrupt(blob.clone())),
@@ -388,6 +513,7 @@ pub fn a_deleted_blob_is_reported_and_never_restored(breaker: &dyn BlobBreaker) 
         [BlobFault::Missing(blob.clone())]
     );
     assert_eq!(fixture.store.get(&document, &blob).unwrap(), None);
+    assert!(fixture.store.open(&document, &blob).unwrap().is_none());
     assert_eq!(
         fixture
             .store
@@ -409,9 +535,10 @@ mod tests {
     //! rules are tested before an adapter that can be broken runs them.
 
     use super::*;
-    use crate::blobs::MemoryBlobStore;
+    use crate::blobs::{BlobReader, MemoryBlobStore};
     use clerkenwell_fs_kernel::KernelResult;
     use std::collections::BTreeMap;
+    use std::io::Read;
 
     #[derive(Debug, Clone, Copy)]
     enum Broken {
@@ -436,20 +563,26 @@ mod tests {
     }
 
     impl BlobStore for Breakable {
-        fn put(&self, lease: &Lease, kind: &str, bytes: &[u8]) -> KernelResult<BlobRef> {
-            let blob = self.inner.put(lease, kind, bytes)?;
+        fn put_from(
+            &self,
+            lease: &Lease,
+            kind: &str,
+            size: u64,
+            source: &mut dyn Read,
+        ) -> KernelResult<BlobRef> {
+            let blob = self.inner.put_from(lease, kind, size, source)?;
             locked(&self.faults).remove(&(lease.document().clone(), blob.clone()));
             Ok(blob)
         }
 
-        fn get(&self, document: &DocumentId, blob: &BlobRef) -> KernelResult<Option<Vec<u8>>> {
+        fn open(&self, document: &DocumentId, blob: &BlobRef) -> KernelResult<Option<BlobReader>> {
             match self.broken(document, blob) {
                 Some(Broken::Corrupt) => Err(BlobFault::Corrupt(blob.clone()).error(document)),
                 Some(Broken::Deleted) => {
-                    self.inner.get(document, blob)?;
+                    self.inner.open(document, blob)?;
                     Ok(None)
                 }
-                None => self.inner.get(document, blob),
+                None => self.inner.open(document, blob),
             }
         }
 
@@ -465,18 +598,6 @@ mod tests {
                 .into_iter()
                 .filter(|blob| !matches!(self.broken(document, blob), Some(Broken::Deleted)))
                 .collect())
-        }
-
-        fn check(&self, document: &DocumentId, blobs: &[BlobRef]) -> KernelResult<Vec<BlobFault>> {
-            let mut faults = Vec::new();
-            for blob in blobs {
-                match self.broken(document, blob) {
-                    Some(Broken::Corrupt) => faults.push(BlobFault::Corrupt(blob.clone())),
-                    Some(Broken::Deleted) => faults.push(BlobFault::Missing(blob.clone())),
-                    None => faults.extend(self.inner.check(document, std::slice::from_ref(blob))?),
-                }
-            }
-            Ok(faults)
         }
 
         fn remove(&self, lease: &Lease, blobs: &[BlobRef]) -> KernelResult<()> {
