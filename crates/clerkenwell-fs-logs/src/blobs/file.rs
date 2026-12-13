@@ -700,12 +700,11 @@ mod tests {
         let blob = store.put(&lease, "capture", b"one").unwrap();
         let path = harness.path(&held, &blob);
         let entity = path.ancestors().nth(3).unwrap();
-        let document_dir = path.ancestors().nth(2).unwrap();
         std::fs::write(entity.join(resource_directory_name("file").unwrap()), b"x").unwrap();
         std::fs::create_dir(entity.join("Not Encoded")).unwrap();
         #[cfg(unix)]
         std::os::unix::fs::symlink(
-            document_dir,
+            path.ancestors().nth(2).unwrap(),
             entity.join(resource_directory_name("link").unwrap()),
         )
         .unwrap();
