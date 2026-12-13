@@ -67,6 +67,9 @@
 - An adapter of `BlobStore` implements `put_from`, `open`, `size` and `documents`. The trait
   provides `put`, `get` and `check` through `put_from` and `open`.
 - `BlobBreaker::corrupt` replaces a blob's bytes with as many bytes that do not match its digest.
+- `CollaborationDeletion` holds `duplicate`. Code that builds one by hand sets the field.
+- `clerkenwell.document.delete` names a resource policy. A composition that registers its document
+  policies by hand registers one for it; `document_policies` gives it.
 
 ### Added
 
@@ -201,6 +204,17 @@
   blob.
 - `BlobStore::documents` pages the documents a store holds blobs for, so a caller finds the blobs
   of a document that does not exist.
+- `CollaborationService::delete_document` deletes a document as the operation it names, with its
+  intent, and answers a retry as a duplicate with the change the deletion journalled.
+- `clerkenwell.document.delete` deletes a collaborative document as the caller, and answers with
+  the change the store journalled, which `clerkenwell.document.revert` reverses.
+  `OperationsHost::validate_deletion` judges each deletion first; a refusal is
+  `validation_failed`.
+- A session creates and deletes a collaborative document through `document.create` and
+  `document.delete`, each answered with the change the store journalled. `ProjectionHost` routes
+  them through `document_store`, and judges them through `validate_creation` and
+  `validate_deletion`. `@clerkenwell/client`'s `ProjectionClient` sends them as `documentCreate`
+  and `documentDelete`.
 - The blob conformance suite runs over a collaborative document's blobs, which `FileBlobStore`
   keeps under a layout that registers the document's entity with no files.
   [`docs/filesystem-contract.md`](docs/filesystem-contract.md#blobs) describes where.

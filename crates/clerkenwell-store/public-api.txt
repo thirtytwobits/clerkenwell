@@ -54,6 +54,7 @@ field clerkenwell_store::CollaborationCandidate::document: &'a Value
 struct clerkenwell_store::CollaborationDeletion
 derive clerkenwell_store::CollaborationDeletion: Clone, Debug, Eq, PartialEq
 field clerkenwell_store::CollaborationDeletion::change: Option<ChangeCursor>
+field clerkenwell_store::CollaborationDeletion::duplicate: bool
 field clerkenwell_store::CollaborationDeletion::version: Option<CollaborationVersion>
 struct clerkenwell_store::CollaborationDocumentCreation
 derive clerkenwell_store::CollaborationDocumentCreation: Clone, Debug
@@ -62,6 +63,12 @@ field clerkenwell_store::CollaborationDocumentCreation::created: Value
 field clerkenwell_store::CollaborationDocumentCreation::document: CollaborationDocumentId
 field clerkenwell_store::CollaborationDocumentCreation::intent: Option<String>
 field clerkenwell_store::CollaborationDocumentCreation::operation_id: String
+struct clerkenwell_store::CollaborationDocumentDeletion
+derive clerkenwell_store::CollaborationDocumentDeletion: Clone, Debug
+field clerkenwell_store::CollaborationDocumentDeletion::actor: Principal
+field clerkenwell_store::CollaborationDocumentDeletion::document: CollaborationDocumentId
+field clerkenwell_store::CollaborationDocumentDeletion::intent: Option<String>
+field clerkenwell_store::CollaborationDocumentDeletion::operation_id: String
 struct clerkenwell_store::CollaborationDocumentEdit
 derive clerkenwell_store::CollaborationDocumentEdit: Clone, Debug
 field clerkenwell_store::CollaborationDocumentEdit::actor: Principal
@@ -182,6 +189,7 @@ fn clerkenwell_store::CollaborationService::copy_to(&self, target: &dyn Collabor
 fn clerkenwell_store::CollaborationService::counters(&self) -> CollaborationRuntimeCountersSnapshot
 fn clerkenwell_store::CollaborationService::create<E: From<StoreError>>(&self, plan: &'static GeneratedCollaborationEntitySpec, creation: CollaborationDocumentCreation, validate: impl Fn(&CollaborationCandidate<'_>) -> Result<(), E>) -> Result<CollaborationImportResult, E>
 fn clerkenwell_store::CollaborationService::delete(&self, actor: &Principal, document: &CollaborationDocumentId) -> StoreResult<Option<CollaborationDeletion>>
+fn clerkenwell_store::CollaborationService::delete_document(&self, deletion: CollaborationDocumentDeletion) -> StoreResult<Option<CollaborationDeletion>>
 fn clerkenwell_store::CollaborationService::detail(&self, plan: &'static GeneratedCollaborationEntitySpec, document: &CollaborationDocumentId) -> StoreResult<Option<Value>>
 fn clerkenwell_store::CollaborationService::digest(&self) -> StoreResult<StoreDigest>
 fn clerkenwell_store::CollaborationService::digest_of_storage(&self) -> StoreResult<String>

@@ -31,6 +31,7 @@ trait clerkenwell_ops::OperationsHost: Send + Sync + 'static
 fn clerkenwell_ops::OperationsHost::caller(&self, auth: &OAuthContext) -> Option<Caller>
 fn clerkenwell_ops::OperationsHost::ready_store(&self, caller: &Caller, store: &str) -> Result<(), Unavailable> { .. }
 fn clerkenwell_ops::OperationsHost::validate(&self, scope: &DocumentScope, candidate: &CollaborationCandidate<'_>) -> Result<(), Invalid>
+fn clerkenwell_ops::OperationsHost::validate_deletion(&self, scope: &DocumentScope) -> Result<(), Invalid> { .. }
 const clerkenwell_ops::PROPOSALS_RESOURCE: (&str, &str)
 const clerkenwell_ops::RECOVERY_ADMIN: &str
 const clerkenwell_ops::RECOVERY_READ: &str

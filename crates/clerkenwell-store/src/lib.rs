@@ -361,6 +361,19 @@ pub struct CollaborationDeletion {
     /// The change the store journalled for the deletion. `None` when the
     /// document had no journal the deletion could close.
     pub change: Option<ChangeCursor>,
+    /// Whether the deletion is a retry of one the store already made, which
+    /// removed nothing more.
+    pub duplicate: bool,
+}
+
+/// A principal's deletion of a document, as an operation it names.
+#[derive(Debug, Clone)]
+pub struct CollaborationDocumentDeletion {
+    pub document: CollaborationDocumentId,
+    pub operation_id: String,
+    pub actor: Principal,
+    /// Why the principal deleted the document.
+    pub intent: Option<String>,
 }
 
 /// Who deletes a document, and as what operation.
@@ -2705,15 +2718,61 @@ impl CollaborationService {
         actor: &Principal,
         document: &CollaborationDocumentId,
     ) -> StoreResult<Option<CollaborationDeletion>> {
+        let deletion = Deletion {
+            actor,
+            operation_id: None,
+            intent: None,
+        };
+        self.delete_as(document, deletion)
+    }
+
+    /// Removes `deletion`'s document as [`delete`](Self::delete) does, and
+    /// journals the deletion as the operation it names, with its intent. A
+    /// retry of a deletion whose tombstone the store still holds is answered
+    /// as a duplicate, with the change the deletion journalled. A deletion
+    /// under a blank operation id is refused.
+    pub fn delete_document(
+        &self,
+        deletion: CollaborationDocumentDeletion,
+    ) -> StoreResult<Option<CollaborationDeletion>> {
+        if deletion.operation_id.trim().is_empty() {
+            return Err(StoreError::invalid_request(
+                "A deletion requires a stable non-empty operation_id.",
+            )
+            .with_data(serde_json::json!({ "code": "invalid_collaboration_operation_id" })));
+        }
+        let document = deletion.document;
+        let deletion = Deletion {
+            actor: &deletion.actor,
+            operation_id: Some(deletion.operation_id),
+            intent: deletion.intent,
+        };
+        self.delete_as(&document, deletion)
+    }
+
+    /// Removes `document`'s envelope as `deletion` names. A tombstone the
+    /// deletion's operation wrote answers it as a duplicate; any other
+    /// tombstone answers it with `None`.
+    fn delete_as(
+        &self,
+        document: &CollaborationDocumentId,
+        deletion: Deletion<'_>,
+    ) -> StoreResult<Option<CollaborationDeletion>> {
         let source = self.storage.source(document);
         while let Some(stored) = self.storage.read(&source)? {
-            if self.has_valid_tombstone(&source, &stored.bytes) {
-                return Ok(None);
+            if let Ok(Some(head)) = self.deleted_head(&source, &stored.bytes) {
+                let retried = deletion.operation_id.is_some()
+                    && head.event.data.operation_id == deletion.operation_id;
+                return Ok(retried.then(|| CollaborationDeletion {
+                    version: None,
+                    change: head.event.cursor(),
+                    duplicate: true,
+                }));
             }
             let deletion = Deletion {
-                actor,
-                operation_id: None,
-                intent: None,
+                actor: deletion.actor,
+                operation_id: deletion.operation_id.clone(),
+                intent: deletion.intent.clone(),
             };
             if let Some(deleted) = self.delete_stored(document, &stored, deletion)? {
                 return Ok(Some(deleted));
@@ -2744,7 +2803,11 @@ impl CollaborationService {
                 .collect();
             let change = node.event.cursor();
             if self.write_tombstone(document, &stored.version, node, removed, &journalled)? {
-                return Ok(Some(CollaborationDeletion { version, change }));
+                return Ok(Some(CollaborationDeletion {
+                    version,
+                    change,
+                    duplicate: false,
+                }));
             }
         } else if self.remove(document, &stored.version)? {
             let deleted = self.event(ChangeKind::Deleted, document, "", deletion.actor, None);
@@ -2752,6 +2815,7 @@ impl CollaborationService {
             return Ok(Some(CollaborationDeletion {
                 version,
                 change: None,
+                duplicate: false,
             }));
         }
         Ok(None)

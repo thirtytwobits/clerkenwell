@@ -423,6 +423,36 @@ impl ProjectionHost for Tasks {
         })
     }
 
+    fn document_store(
+        &self,
+        caller: &Caller,
+        target: &clerkenwell_session::documents::DocumentTarget,
+    ) -> Option<CollaborationService> {
+        let principal = caller.principal();
+        (target.entity == TASK.name
+            && target.store.is_empty()
+            && may_read_task(&principal.id, &target.id)
+            && principal.id != "reader")
+            .then(|| self.service.clone())
+    }
+
+    fn validate_creation(
+        &self,
+        _target: &clerkenwell_session::documents::DocumentTarget,
+        candidate: &CollaborationCandidate<'_>,
+    ) -> Result<(), ProjectionRefusal> {
+        validate(candidate).map_err(|e| {
+            ProjectionRefusal::new(ProjectionErrorCode::ValidationFailed, e.message, e.data)
+        })
+    }
+
+    fn validate_deletion(
+        &self,
+        _target: &clerkenwell_session::documents::DocumentTarget,
+    ) -> Result<(), ProjectionRefusal> {
+        Ok(())
+    }
+
     fn authoring_states(&self) -> Option<&AuthoringStates> {
         Some(&self.authoring)
     }

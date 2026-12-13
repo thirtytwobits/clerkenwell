@@ -33,6 +33,13 @@ pub trait OperationsHost: Send + Sync + 'static {
         scope: &DocumentScope,
         candidate: &CollaborationCandidate<'_>,
     ) -> Result<(), Invalid>;
+
+    /// Judges the deletion of the document `scope` names, before the store
+    /// deletes it. The default accepts every deletion.
+    fn validate_deletion(&self, scope: &DocumentScope) -> Result<(), Invalid> {
+        let _ = scope;
+        Ok(())
+    }
 }
 
 /// Why the application refuses a document, as `validation_failed`.

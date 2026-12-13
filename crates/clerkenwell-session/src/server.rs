@@ -217,6 +217,44 @@ pub trait ProjectionHost: Sync {
         ))
     }
 
+    /// Route `caller`'s creation or deletion of the document `target` names
+    /// to the store that keeps it, after checking the caller's principal may
+    /// write the document.
+    fn document_store(
+        &self,
+        _caller: &Caller,
+        _target: &crate::documents::DocumentTarget,
+    ) -> Option<clerkenwell_store::CollaborationService> {
+        None
+    }
+
+    /// Judges `candidate`, the document a creation of `target` would leave,
+    /// before the creation is committed.
+    fn validate_creation(
+        &self,
+        _target: &crate::documents::DocumentTarget,
+        _candidate: &clerkenwell_store::CollaborationCandidate<'_>,
+    ) -> Result<(), ProjectionRefusal> {
+        Err(ProjectionRefusal::new(
+            ProjectionErrorCode::UnsupportedMutation,
+            "Creation validation is unavailable.",
+            None,
+        ))
+    }
+
+    /// Judges the deletion of the document `target` names, before the store
+    /// deletes it.
+    fn validate_deletion(
+        &self,
+        _target: &crate::documents::DocumentTarget,
+    ) -> Result<(), ProjectionRefusal> {
+        Err(ProjectionRefusal::new(
+            ProjectionErrorCode::UnsupportedMutation,
+            "Deletion validation is unavailable.",
+            None,
+        ))
+    }
+
     /// The feed for changes the host announces.
     fn announcements(&self) -> Option<&AnnouncementFeed<Self::Announcement>> {
         None

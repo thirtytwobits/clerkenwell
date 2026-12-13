@@ -178,4 +178,4 @@ export type {
 } from "./text-binding.js";
 export { validateTextEdits } from "./text-binding.js";
 
-export { changeCursor, type ChangeCursor, type ChangeDelta, type ChangeSegment, type DocumentChange, type DocumentReversal, type DocumentReversals, type DocumentRevertRequest, type DocumentRevertTarget, type DocumentWatchRequest, type DocumentWatchUpdate } from "./document-history.js";
+export { changeCursor, type ChangeCursor, type ChangeDelta, type ChangeSegment, type DocumentChange, type DocumentChanged, type DocumentCreateRequest, type DocumentDeleteRequest, type DocumentReversal, type DocumentReversals, type DocumentRevertRequest, type DocumentRevertTarget, type DocumentWatchRequest, type DocumentWatchUpdate } from "./document-history.js";

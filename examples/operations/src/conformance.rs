@@ -281,6 +281,14 @@ pub fn fixture(seed: Seed) -> Fixture {
                 "document": { "title": "Write the report", "notes": "", "status": "open" },
             }),
         ),
+        case(
+            "clerkenwell.document.delete",
+            json!({ "entity": "Task", "id": "task-2", "operation_id": "remove" }),
+        ),
+        case(
+            "clerkenwell.document.delete",
+            json!({ "entity": "Task", "id": "task-9", "operation_id": "remove" }),
+        ),
         case("clerkenwell.document.revert", revert(&made)),
         case("clerkenwell.document.revert", revert(&unheld)),
         case("clerkenwell.recovery.stores", json!({})),

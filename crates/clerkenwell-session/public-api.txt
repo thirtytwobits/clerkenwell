@@ -81,6 +81,7 @@ fn clerkenwell_session::ProjectionHost::delivered(&self, snapshot: &Self::Snapsh
 fn clerkenwell_session::ProjectionHost::delivered_by_patch(&self, patch: &Self::Patch) -> Option<Self::Delivery>
 fn clerkenwell_session::ProjectionHost::describe_stored(&self, event: &ChangeEvent) -> Option<(&'static [&'static str], Self::Announcement)> { .. }
 fn clerkenwell_session::ProjectionHost::disconnected(&self, connection: ConnectionId) { .. }
+fn clerkenwell_session::ProjectionHost::document_store(&self, _caller: &Caller, _target: &crate::documents::DocumentTarget) -> Option<clerkenwell_store::CollaborationService> { .. }
 fn clerkenwell_session::ProjectionHost::history_store(&self, _caller: &Caller, _request: &crate::history::WatchRequest) -> Option<clerkenwell_store::CollaborationService> { .. }
 fn clerkenwell_session::ProjectionHost::modifications(&self) -> &ModificationCounter
 fn clerkenwell_session::ProjectionHost::mutate(&self, caller: &Caller, mutation: &str, params: Value) -> impl Future<Output = Result<Modified<Self::MutationResult>, Self::Failure>> + Send
@@ -89,6 +90,8 @@ fn clerkenwell_session::ProjectionHost::proposal_store(&self, _caller: &Caller, 
 fn clerkenwell_session::ProjectionHost::registry(&self) -> &ProjectionRegistry
 fn clerkenwell_session::ProjectionHost::reversal_store(&self, _caller: &Caller, _target: &crate::reversals::RevertTarget) -> Option<clerkenwell_store::CollaborationService> { .. }
 fn clerkenwell_session::ProjectionHost::snapshot(&self, caller: &Caller, projection: &str, params: &Value, held: Option<&Self::Delivery>) -> impl Future<Output = Result<NumberedSnapshot<Self::Snapshot>, Self::Failure>> + Send
+fn clerkenwell_session::ProjectionHost::validate_creation(&self, _target: &crate::documents::DocumentTarget, _candidate: &clerkenwell_store::CollaborationCandidate<'_>) -> Result<(), ProjectionRefusal> { .. }
+fn clerkenwell_session::ProjectionHost::validate_deletion(&self, _target: &crate::documents::DocumentTarget) -> Result<(), ProjectionRefusal> { .. }
 fn clerkenwell_session::ProjectionHost::validate_proposal(&self, _target: &crate::proposals::ProposalTarget, _candidate: &clerkenwell_store::CollaborationCandidate<'_>) -> Result<(), ProjectionRefusal> { .. }
 fn clerkenwell_session::ProjectionHost::validate_reversal(&self, _target: &crate::reversals::RevertTarget, _candidate: &clerkenwell_store::CollaborationCandidate<'_>) -> Result<(), ProjectionRefusal> { .. }
 struct clerkenwell_session::ProjectionRefusal
@@ -186,6 +189,37 @@ fn clerkenwell_session::command_reply<H: ProjectionHost>(ran: &RanCommand<H::Com
 fn clerkenwell_session::decode_request<F: ProjectionFailure>(method: &str, params: Option<Value>) -> Option<Result<ProjectionRequest, F>>
 async fn clerkenwell_session::deliver_announcement<H, C>(host: &H, connection: &C, announced: &Announced<H::Announcement>) -> Vec<Event<H>> where H: ProjectionHost, C: ProjectionConnection<H::Patch, Held<H::Delivery>>,
 async fn clerkenwell_session::deliver_change<H, C>(host: &H, connection: &C, change: &ChangeEvent) -> Vec<Event<H>> where H: ProjectionHost, C: ProjectionConnection<H::Patch, Held<H::Delivery>>,
+const clerkenwell_session::documents::CREATE: &str
+struct clerkenwell_session::documents::CreateRequest
+derive clerkenwell_session::documents::CreateRequest: Clone, Debug, Deserialize, JsonSchema, Serialize
+field clerkenwell_session::documents::CreateRequest::document: Value
+field clerkenwell_session::documents::CreateRequest::entity: String
+field clerkenwell_session::documents::CreateRequest::id: String
+field clerkenwell_session::documents::CreateRequest::intent: Option<String>
+field clerkenwell_session::documents::CreateRequest::operation_id: String
+field clerkenwell_session::documents::CreateRequest::store: BTreeMap<String, String>
+fn clerkenwell_session::documents::CreateRequest::target(&self) -> DocumentTarget
+const clerkenwell_session::documents::DELETE: &str
+struct clerkenwell_session::documents::DeleteRequest
+derive clerkenwell_session::documents::DeleteRequest: Clone, Debug, Deserialize, JsonSchema, Serialize
+field clerkenwell_session::documents::DeleteRequest::entity: String
+field clerkenwell_session::documents::DeleteRequest::id: String
+field clerkenwell_session::documents::DeleteRequest::intent: Option<String>
+field clerkenwell_session::documents::DeleteRequest::operation_id: String
+field clerkenwell_session::documents::DeleteRequest::store: BTreeMap<String, String>
+fn clerkenwell_session::documents::DeleteRequest::target(&self) -> DocumentTarget
+struct clerkenwell_session::documents::DocumentChanged
+derive clerkenwell_session::documents::DocumentChanged: Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize
+field clerkenwell_session::documents::DocumentChanged::change: Option<ChangeCursor>
+field clerkenwell_session::documents::DocumentChanged::duplicate: bool
+struct clerkenwell_session::documents::DocumentTarget
+derive clerkenwell_session::documents::DocumentTarget: Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize
+fn clerkenwell_session::documents::DocumentTarget::document(&self) -> CollaborationDocumentId
+field clerkenwell_session::documents::DocumentTarget::entity: String
+field clerkenwell_session::documents::DocumentTarget::id: String
+field clerkenwell_session::documents::DocumentTarget::store: BTreeMap<String, String>
+fn clerkenwell_session::documents::create<E: From<StoreError>>(request: CreateRequest, actor: &Principal, plan: impl FnOnce(&str) -> Result<&'static GeneratedCollaborationEntitySpec, E>, store: impl FnOnce(&DocumentTarget) -> Result<CollaborationService, E>, validate: impl Fn(&DocumentTarget, &CollaborationCandidate<'_>) -> Result<(), E>) -> Result<DocumentChanged, E>
+fn clerkenwell_session::documents::delete<E: From<StoreError>>(request: DeleteRequest, actor: &Principal, store: impl FnOnce(&DocumentTarget) -> Result<CollaborationService, E>, validate: impl FnOnce(&DocumentTarget) -> Result<(), E>) -> Result<DocumentChanged, E>
 const clerkenwell_session::history::UNWATCH: &str
 const clerkenwell_session::history::UPDATE: &str
 const clerkenwell_session::history::WATCH: &str
@@ -305,6 +339,7 @@ fn clerkenwell_session::server::ProjectionHost::delivered(&self, snapshot: &Self
 fn clerkenwell_session::server::ProjectionHost::delivered_by_patch(&self, patch: &Self::Patch) -> Option<Self::Delivery>
 fn clerkenwell_session::server::ProjectionHost::describe_stored(&self, event: &ChangeEvent) -> Option<(&'static [&'static str], Self::Announcement)> { .. }
 fn clerkenwell_session::server::ProjectionHost::disconnected(&self, connection: ConnectionId) { .. }
+fn clerkenwell_session::server::ProjectionHost::document_store(&self, _caller: &Caller, _target: &crate::documents::DocumentTarget) -> Option<clerkenwell_store::CollaborationService> { .. }
 fn clerkenwell_session::server::ProjectionHost::history_store(&self, _caller: &Caller, _request: &crate::history::WatchRequest) -> Option<clerkenwell_store::CollaborationService> { .. }
 fn clerkenwell_session::server::ProjectionHost::modifications(&self) -> &ModificationCounter
 fn clerkenwell_session::server::ProjectionHost::mutate(&self, caller: &Caller, mutation: &str, params: Value) -> impl Future<Output = Result<Modified<Self::MutationResult>, Self::Failure>> + Send
@@ -313,6 +348,8 @@ fn clerkenwell_session::server::ProjectionHost::proposal_store(&self, _caller: &
 fn clerkenwell_session::server::ProjectionHost::registry(&self) -> &ProjectionRegistry
 fn clerkenwell_session::server::ProjectionHost::reversal_store(&self, _caller: &Caller, _target: &crate::reversals::RevertTarget) -> Option<clerkenwell_store::CollaborationService> { .. }
 fn clerkenwell_session::server::ProjectionHost::snapshot(&self, caller: &Caller, projection: &str, params: &Value, held: Option<&Self::Delivery>) -> impl Future<Output = Result<NumberedSnapshot<Self::Snapshot>, Self::Failure>> + Send
+fn clerkenwell_session::server::ProjectionHost::validate_creation(&self, _target: &crate::documents::DocumentTarget, _candidate: &clerkenwell_store::CollaborationCandidate<'_>) -> Result<(), ProjectionRefusal> { .. }
+fn clerkenwell_session::server::ProjectionHost::validate_deletion(&self, _target: &crate::documents::DocumentTarget) -> Result<(), ProjectionRefusal> { .. }
 fn clerkenwell_session::server::ProjectionHost::validate_proposal(&self, _target: &crate::proposals::ProposalTarget, _candidate: &clerkenwell_store::CollaborationCandidate<'_>) -> Result<(), ProjectionRefusal> { .. }
 fn clerkenwell_session::server::ProjectionHost::validate_reversal(&self, _target: &crate::reversals::RevertTarget, _candidate: &clerkenwell_store::CollaborationCandidate<'_>) -> Result<(), ProjectionRefusal> { .. }
 struct clerkenwell_session::server::ProjectionRefusal
