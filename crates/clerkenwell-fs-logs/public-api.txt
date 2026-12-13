@@ -26,6 +26,7 @@ fn clerkenwell_fs_logs::BlobReader::new(document: DocumentId, blob: BlobRef, byt
 use clerkenwell_fs_logs::BlobRef = clerkenwell_schema::BlobRef
 trait clerkenwell_fs_logs::BlobStore: Send + Sync + fmt::Debug
 fn clerkenwell_fs_logs::BlobStore::check(&self, document: &DocumentId, blobs: &[BlobRef]) -> KernelResult<Vec<BlobFault>> { .. }
+fn clerkenwell_fs_logs::BlobStore::documents(&self, after: Option<&DocumentId>, limit: usize) -> KernelResult<Vec<DocumentId>>
 fn clerkenwell_fs_logs::BlobStore::get(&self, document: &DocumentId, blob: &BlobRef) -> KernelResult<Option<Vec<u8>>> { .. }
 fn clerkenwell_fs_logs::BlobStore::list(&self, document: &DocumentId, after: Option<&BlobRef>, limit: usize) -> KernelResult<Vec<BlobRef>>
 fn clerkenwell_fs_logs::BlobStore::open(&self, document: &DocumentId, blob: &BlobRef) -> KernelResult<Option<BlobReader>>
@@ -163,6 +164,7 @@ derive clerkenwell_fs_logs::blobs::BlobKinds: Clone, Debug, Default
 struct clerkenwell_fs_logs::blobs::BlobReader { .. }
 trait clerkenwell_fs_logs::blobs::BlobStore: Send + Sync + fmt::Debug
 fn clerkenwell_fs_logs::blobs::BlobStore::check(&self, document: &DocumentId, blobs: &[BlobRef]) -> KernelResult<Vec<BlobFault>> { .. }
+fn clerkenwell_fs_logs::blobs::BlobStore::documents(&self, after: Option<&DocumentId>, limit: usize) -> KernelResult<Vec<DocumentId>>
 fn clerkenwell_fs_logs::blobs::BlobStore::get(&self, document: &DocumentId, blob: &BlobRef) -> KernelResult<Option<Vec<u8>>> { .. }
 fn clerkenwell_fs_logs::blobs::BlobStore::list(&self, document: &DocumentId, after: Option<&BlobRef>, limit: usize) -> KernelResult<Vec<BlobRef>>
 fn clerkenwell_fs_logs::blobs::BlobStore::open(&self, document: &DocumentId, blob: &BlobRef) -> KernelResult<Option<BlobReader>>
@@ -198,6 +200,8 @@ fn clerkenwell_fs_logs::blobs::read_error(document: &DocumentId, blob: &BlobRef,
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::blobs::an_absent_blob_is_none_to_get_and_missing_to_check(harness: &dyn BlobHarness)
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::blobs::an_empty_page_is_invalid(harness: &dyn BlobHarness)
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::blobs::an_unregistered_kind_is_refused_on_every_operation(harness: &dyn BlobHarness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::blobs::documents_lists_each_document_that_holds_a_blob(harness: &dyn BlobHarness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::blobs::documents_pages_after_the_document_it_is_given(harness: &dyn BlobHarness)
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::blobs::kinds() -> BlobKinds
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::blobs::list_pages_by_kind_then_digest(harness: &dyn BlobHarness)
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::blobs::reads_change_nothing(harness: &dyn BlobHarness)

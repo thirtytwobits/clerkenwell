@@ -100,6 +100,11 @@ impl DocumentLayout {
             .flat_map(|entity| entity.files.iter().map(String::as_str))
     }
 
+    /// The name of every registered entity, in order.
+    pub(crate) fn entities(&self) -> impl Iterator<Item = &str> {
+        self.entities.keys().map(String::as_str)
+    }
+
     /// The registered entity named `entity`.
     fn entity(&self, entity: &str) -> KernelResult<&Entity> {
         self.entities.get(entity).ok_or_else(|| {
