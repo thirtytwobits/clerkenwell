@@ -81,8 +81,9 @@ pub struct Reversals {
 /// Reverses the changes `request` names as `actor`, newest first, and
 /// reports what became of each. `store` routes a change to the store that
 /// keeps its document, once `actor` may write the document. `validate`
-/// judges the document a reversal would leave. `refused` gives the code,
-/// message and details a refusal is reported with.
+/// judges the document a reversal would leave, and `validate_deletion` the
+/// deletion of the document the reversal of a creation makes. `refused` gives
+/// the code, message and details a refusal is reported with.
 ///
 /// The changes of one store are reversed as one change of the store. When
 /// the reversal of one of them is refused, none of them is reversed: each
@@ -97,6 +98,7 @@ pub fn revert<E: From<StoreError>>(
     actor: &Principal,
     store: impl Fn(&RevertTarget) -> Result<CollaborationService, E>,
     validate: impl Fn(&RevertTarget, &CollaborationCandidate<'_>) -> Result<(), E>,
+    validate_deletion: impl Fn(&RevertTarget) -> Result<(), E>,
     refused: impl Fn(E) -> (String, String, Option<Value>),
 ) -> Result<Reversals, E> {
     if request.operation_id.trim().is_empty() {
@@ -144,6 +146,7 @@ pub fn revert<E: From<StoreError>>(
                                 intent: request.intent.clone(),
                             },
                             |candidate| validate(target, candidate),
+                            |_| validate_deletion(target),
                         )
                         .map(|by| (position, by))
                         .map_err(|error| Stopped::At(position, error))

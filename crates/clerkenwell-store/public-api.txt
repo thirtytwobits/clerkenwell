@@ -217,7 +217,7 @@ fn clerkenwell_store::CollaborationService::reject_proposal(&self, doc: &Collabo
 fn clerkenwell_store::CollaborationService::repair(&self, actor: &Principal, document: &CollaborationDocumentId, reason: &str) -> StoreResult<String>
 fn clerkenwell_store::CollaborationService::reset(&self, actor: &Principal, document: &CollaborationDocumentId) -> StoreResult<()>
 fn clerkenwell_store::CollaborationService::resolve_text_anchor(&self, plan: &'static GeneratedCollaborationEntitySpec, document: &CollaborationDocumentId, field_path: &str, identities: &HashMap<String, String>, anchor: &str) -> StoreResult<Option<TextPlace>>
-fn clerkenwell_store::CollaborationService::revert<E: From<StoreError>>(&self, revert: CollaborationRevert, validate: impl Fn(&CollaborationCandidate<'_>) -> Result<(), E>) -> Result<Option<ChangeCursor>, E>
+fn clerkenwell_store::CollaborationService::revert<E: From<StoreError>>(&self, revert: CollaborationRevert, validate: impl Fn(&CollaborationCandidate<'_>) -> Result<(), E>, validate_deletion: impl Fn(&CollaborationDocumentId) -> Result<(), E>) -> Result<Option<ChangeCursor>, E>
 fn clerkenwell_store::CollaborationService::set_proposal_policy(&self, document: &CollaborationDocumentId, policy: ProposalPolicy) -> StoreResult<()>
 fn clerkenwell_store::CollaborationService::storage(&self) -> &dyn CollaborationStoragePort
 fn clerkenwell_store::CollaborationService::summaries(&self, entity: &str) -> StoreResult<Vec<CollaborationDocumentSummary>>

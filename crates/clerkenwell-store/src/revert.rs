@@ -43,7 +43,8 @@ impl CollaborationService {
     /// change the store journalled for the reversal: `None` when the document
     /// already stood as the reversal leaves it. A change is reversed while
     /// its document's history holds it. `validate` judges the document the
-    /// reversal would leave. A refusal is audited.
+    /// reversal would leave, and `validate_deletion` the deletion of the
+    /// document the reversal of a creation makes. A refusal is audited.
     ///
     /// Successive changes of one document are reversed newest first: the
     /// reversal of an older change judges a newer change of the same member
@@ -52,6 +53,7 @@ impl CollaborationService {
         &self,
         revert: CollaborationRevert,
         validate: impl Fn(&CollaborationCandidate<'_>) -> Result<(), E>,
+        validate_deletion: impl Fn(&CollaborationDocumentId) -> Result<(), E>,
     ) -> Result<Option<ChangeCursor>, E> {
         let change = &revert.change;
         let document = CollaborationDocumentId::new(&change.entity, &change.resource_id);
@@ -72,7 +74,7 @@ impl CollaborationService {
             peer_nonces: Vec::new(),
             intent: revert.intent,
         };
-        self.reverse_change(plan, &mut request, change, &validate)
+        self.reverse_change(plan, &mut request, change, &validate, &validate_deletion)
             .map_err(|failure| self.refuse(&request, failure))
     }
 
@@ -84,6 +86,7 @@ impl CollaborationService {
         request: &mut CollaborationImportRequest,
         change: &ChangeCursor,
         validate: &impl Fn(&CollaborationCandidate<'_>) -> Result<(), E>,
+        validate_deletion: &impl Fn(&CollaborationDocumentId) -> Result<(), E>,
     ) -> Result<Option<ChangeCursor>, ImportFailure<E>> {
         if request.operation_id.trim().is_empty() {
             return Err(StoreError::invalid_request(
@@ -119,7 +122,7 @@ impl CollaborationService {
             // The first commit of a history made its document. A migration
             // opens a history at a later generation.
             (ChangeKind::Committed, (None, Some(made))) if event.generation == Some(1) => {
-                Ok(self.unmake(plan, request, change, made)?)
+                self.unmake(plan, request, change, made, validate_deletion)
             }
             _ => Err(irreversible(
                 change,
@@ -181,14 +184,16 @@ impl CollaborationService {
     }
 
     /// Deletes the document the creation `change` names made, which left it
-    /// at the frontier `made`, as `request`'s operation.
-    fn unmake(
+    /// at the frontier `made`, as `request`'s operation, once
+    /// `validate_deletion` accepts the deletion.
+    fn unmake<E>(
         &self,
         plan: &'static GeneratedCollaborationEntitySpec,
         request: &CollaborationImportRequest,
         change: &ChangeCursor,
         made: &str,
-    ) -> StoreResult<Option<ChangeCursor>> {
+        validate_deletion: &impl Fn(&CollaborationDocumentId) -> Result<(), E>,
+    ) -> Result<Option<ChangeCursor>, ImportFailure<E>> {
         let document = &request.document;
         let source = self.storage.source(document);
         while let Some(stored) = self.storage.read(&source)? {
@@ -207,8 +212,10 @@ impl CollaborationService {
                 return Err(irreversible(
                     change,
                     "the document's history no longer holds the change",
-                ));
+                )
+                .into());
             }
+            validate_deletion(document).map_err(ImportFailure::Invalid)?;
             let deletion = Deletion {
                 actor: &request.actor,
                 operation_id: Some(request.operation_id.clone()),

@@ -255,6 +255,13 @@ async fn revert_request<A: ProjectionHost + Send + 'static>(
                 })
             },
             |target, candidate| host.validate_reversal(target, candidate),
+            |target| {
+                host.validate_deletion(&d::DocumentTarget {
+                    entity: target.change.entity.clone(),
+                    id: target.change.resource_id.clone(),
+                    store: target.store.clone(),
+                })
+            },
             |refusal: ProjectionRefusal| {
                 (
                     refusal.code.as_str().to_owned(),

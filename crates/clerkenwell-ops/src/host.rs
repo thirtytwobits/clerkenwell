@@ -35,7 +35,8 @@ pub trait OperationsHost: Send + Sync + 'static {
     ) -> Result<(), Invalid>;
 
     /// Judges the deletion of the document `scope` names, before the store
-    /// deletes it. The default accepts every deletion.
+    /// deletes it: a deletion, or the reversal of the document's creation.
+    /// The default accepts every deletion.
     fn validate_deletion(&self, scope: &DocumentScope) -> Result<(), Invalid> {
         let _ = scope;
         Ok(())

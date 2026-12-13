@@ -243,7 +243,8 @@ pub trait ProjectionHost: Sync {
     }
 
     /// Judges the deletion of the document `target` names, before the store
-    /// deletes it.
+    /// deletes it: a session's deletion, or the reversal of the document's
+    /// creation.
     fn validate_deletion(
         &self,
         _target: &crate::documents::DocumentTarget,

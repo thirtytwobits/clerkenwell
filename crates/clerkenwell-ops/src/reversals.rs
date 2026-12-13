@@ -70,6 +70,10 @@ pub(crate) fn contribute(
                             host.validate(&scope(target), candidate)
                                 .map_err(|invalid| Refused(refused::invalid(invalid)))
                         },
+                        |target| {
+                            host.validate_deletion(&scope(target))
+                                .map_err(|invalid| Refused(refused::invalid(invalid)))
+                        },
                         |Refused(refusal)| (refusal.code, refusal.message, refusal.details),
                     )
                 })

@@ -10,7 +10,9 @@
 //! An `immutable` field takes the value its creation sets, with its document
 //! or with its keyed item. An edit that adds a keyed item sets the item's
 //! `immutable` fields, and is refused only where the accepted document already
-//! holds the item with another value. A policy that replaces the field's own
+//! holds the item with another value. An edit that removes a keyed item
+//! changes none of the item's `immutable` fields: the sequence's policy judges
+//! the removal. A policy that replaces the field's own
 //! for one kind of writer judges a field that kind creates: a kind judged
 //! `immutable` may not set the field at all.
 
@@ -44,7 +46,8 @@ impl FieldDecision {
 /// changes against their conflict policy for `kind`, given that the accepted
 /// document has meanwhile become `current`. Keyed item fields are reported as
 /// `sequence[identity].field`. An edit that adds a keyed item sets the item's
-/// `immutable` fields.
+/// `immutable` fields, and an edit that removes a keyed item changes none of
+/// them.
 pub fn conflicting_field_paths(
     plan: &GeneratedCollaborationEntitySpec,
     base: &Value,
@@ -114,6 +117,11 @@ pub(super) fn judged_field_paths(
             let client_value = client_values.get(&key).unwrap_or(&Value::Null);
             let current_value = current_values.get(&key).unwrap_or(&Value::Null);
             if client_value == base_value {
+                continue;
+            }
+            // The edit removes the keyed item that holds the field.
+            let removed = held.is_some() && !client_values.contains_key(&key);
+            if removed && conflict == GeneratedCollaborationConflict::Immutable {
                 continue;
             }
             if requires_proposal {

@@ -12,7 +12,9 @@
  * An `immutable` field takes the value its creation sets, with its document or
  * with its keyed item. An edit that adds a keyed item sets the item's
  * `immutable` fields, and is refused only where the accepted document already
- * holds the item with another value. A policy that replaces the field's own
+ * holds the item with another value. An edit that removes a keyed item changes
+ * none of the item's `immutable` fields: the sequence's policy judges the
+ * removal. A policy that replaces the field's own
  * for one kind of writer judges a field that kind creates: a kind judged
  * `immutable` may not set the field at all.
  */
@@ -31,7 +33,8 @@ import {
  * changes against their conflict policy for `kind`, given that the accepted
  * document has meanwhile become `current`. A keyed item's field is named
  * `sequence[identity].field`. An edit that adds a keyed item sets the item's
- * `immutable` fields.
+ * `immutable` fields, and an edit that removes a keyed item changes none of
+ * them.
  */
 export function conflictingFieldPaths(
   plan: CollaborationEntityPlan,
@@ -72,6 +75,7 @@ function judgedFieldPaths(
   for (const field of Object.values(plan.fields)) {
     const writer: CollaborationWriterPolicy | undefined = field.writers?.[kind];
     const conflict = writer ?? (creation ? undefined : field.conflict);
+    const immutable = (writer === undefined || writer === "propose" ? field.conflict : writer) === "immutable";
     if (
       (conflict !== "explicit" && conflict !== "immutable" && conflict !== "propose")
       || field.storage.kind === "derivedIdentity"
@@ -90,6 +94,10 @@ function judgedFieldPaths(
       const clientValue = clientValues.get(key) ?? null;
       const currentValue = currentValues.get(key) ?? null;
       if (areJsonValuesEqual(clientValue, baseValue)) {
+        continue;
+      }
+      // The edit removes the keyed item that holds the field.
+      if (immutable && held && !clientValues.has(key)) {
         continue;
       }
       const differs = !areJsonValuesEqual(clientValue, currentValue);

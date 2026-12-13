@@ -480,6 +480,31 @@ async fn a_deletion_the_application_refuses_is_refused_as_validation_failed_and_
     assert_eq!(title(&set, "task-1").await, "Write the report");
 }
 
+// The reversal of a task's creation is judged as a deletion of the task. A
+// reversal whose deletion the application refuses is reported refused as
+// validation_failed, and the store still holds the task.
+#[tokio::test]
+async fn the_reversal_of_a_creation_is_judged_as_a_deletion() {
+    let application = Arc::new(Keeping::default());
+    let set = compose(configured_as(server(), application.clone()));
+    let create = creation("task-trip", "plan", "Plan the trip");
+    let created = result(&set, "clerkenwell.document.create", create).await;
+
+    let request = revert("undo", &[&created["change"]]);
+    let reverted = result(&set, "clerkenwell.document.revert", request).await;
+
+    let reversal = &reverted["reversals"][0];
+    assert_eq!(reversal["outcome"], "refused");
+    assert_eq!(reversal["code"], "validation_failed");
+    let scope = DocumentScope {
+        entity: "Task".to_owned(),
+        id: Some("task-trip".to_owned()),
+        store: BTreeMap::new(),
+    };
+    assert_eq!(*application.0.lock().unwrap(), [scope]);
+    assert_eq!(title(&set, "task-trip").await, "Plan the trip");
+}
+
 /// An application that accepts every task and keeps what its validator is
 /// given: the scope, the title the store holds and the title the candidate
 /// holds.

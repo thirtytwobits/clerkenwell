@@ -165,7 +165,12 @@ fn accept(_: &CollaborationCandidate<'_>) -> StoreResult<()> {
     Ok(())
 }
 
-/// Reverses `change` as `actor`, accepting the document the reversal leaves.
+fn accept_deletion(_: &CollaborationDocumentId) -> StoreResult<()> {
+    Ok(())
+}
+
+/// Reverses `change` as `actor`, accepting the document the reversal leaves
+/// and the deletion the reversal of a creation makes.
 fn revert(
     service: &CollaborationService,
     actor: &Principal,
@@ -180,6 +185,7 @@ fn revert(
             intent: None,
         },
         accept,
+        accept_deletion,
     )
 }
 
@@ -282,6 +288,38 @@ fn a_reversal_of_a_creation_deletes_the_document() {
     let journalled = service.change(&reversal).expect("the reversal's change");
     assert_eq!(journalled.kind, ChangeKind::Deleted);
     assert_eq!(journalled.actorid, operator().id);
+}
+
+// The deletion's validator judges the deletion the reversal of a creation
+// makes, naming the document. A deletion the validator refuses leaves the
+// document as the store holds it and journals nothing.
+#[test]
+fn the_deletion_validator_judges_the_reversal_of_a_creation() {
+    let service = service();
+    let creation = write_note(&service, "a", "First.");
+    let length = journalled(&service, &note("a"));
+
+    let refusal = service
+        .revert(
+            CollaborationRevert {
+                change: creation,
+                operation_id: "undo".to_owned(),
+                actor: writer(),
+                intent: None,
+            },
+            accept,
+            |document| {
+                Err::<(), _>(StoreError::invalid_request(format!(
+                    "{} {}",
+                    document.entity, document.resource_id
+                )))
+            },
+        )
+        .expect_err("a refusal");
+
+    assert_eq!(refusal.message, format!("{} a", note("a").entity));
+    assert_eq!(body(&service, "a").as_deref(), Some("First."));
+    assert_eq!(journalled(&service, &note("a")), length);
 }
 
 // A reversal of a deletion restores the document the deletion removed: the
@@ -570,6 +608,7 @@ fn the_validator_judges_the_document_a_reversal_would_leave() {
                 );
                 Err::<(), _>(StoreError::invalid_request(format!("{judged:?}")))
             },
+            accept_deletion,
         )
         .expect_err("a refusal");
 
