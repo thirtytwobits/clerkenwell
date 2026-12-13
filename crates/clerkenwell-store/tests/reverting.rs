@@ -16,8 +16,8 @@ use clerkenwell_schema::{
 use clerkenwell_store::testing::MemoryStorage;
 use clerkenwell_store::{
     CollaborationAuditEvent, CollaborationAuditQuery, CollaborationCandidate,
-    CollaborationDocumentCreation, CollaborationDocumentEdit, CollaborationDocumentId,
-    CollaborationRevert, CollaborationService, StoreError, StoreResult,
+    CollaborationDocumentCreation, CollaborationDocumentDeletion, CollaborationDocumentEdit,
+    CollaborationDocumentId, CollaborationRevert, CollaborationService, StoreError, StoreResult,
 };
 use serde_json::{json, Value};
 use support::{field, key, note, operator, rewrite, writer, NOTE_PLAN, POLICY};
@@ -318,6 +318,86 @@ fn a_reversal_of_a_deletion_restores_the_document_it_removed() {
     let journalled = service.change(&reversal).expect("the reversal's change");
     assert_eq!(journalled.kind, ChangeKind::Committed);
     assert_eq!(journalled.actorid, writer().id);
+}
+
+/// The deletion of the note `resource_id` by the writer, as the operation
+/// `operation_id`, for the reason `intent`.
+fn deletion(resource_id: &str, operation_id: &str, intent: &str) -> CollaborationDocumentDeletion {
+    CollaborationDocumentDeletion {
+        document: note(resource_id),
+        operation_id: operation_id.to_owned(),
+        actor: writer(),
+        intent: Some(intent.to_owned()),
+    }
+}
+
+// A deletion that names its operation is journalled as that operation, by its
+// principal and with its intent, and the reversal of its change restores the
+// document.
+#[test]
+fn a_deletion_is_journalled_as_the_operation_it_names() {
+    let service = service();
+    write_note(&service, "a", "First.");
+
+    let deleted = service
+        .delete_document(deletion("a", "remove", "tidy up"))
+        .expect("delete")
+        .expect("a removal");
+
+    assert!(!deleted.duplicate);
+    let change = deleted.change.expect("its change");
+    let journalled = service.change(&change).expect("the deletion's change");
+    assert_eq!(journalled.kind, ChangeKind::Deleted);
+    assert_eq!(journalled.actorid, writer().id);
+    assert_eq!(journalled.intent.as_deref(), Some("tidy up"));
+    assert_eq!(journalled.data.operation_id.as_deref(), Some("remove"));
+    assert_eq!(body(&service, "a"), None);
+    reversed_by(revert(&service, &writer(), "undo", &change));
+    assert_eq!(body(&service, "a").as_deref(), Some("First."));
+}
+
+// A retry of a deletion is answered as a duplicate, with the change the
+// deletion journalled, and journals nothing more. A deletion under another
+// operation finds no document to delete.
+#[test]
+fn a_retried_deletion_is_answered_as_a_duplicate() {
+    let service = service();
+    write_note(&service, "a", "First.");
+    let first = service
+        .delete_document(deletion("a", "remove", "tidy up"))
+        .expect("delete")
+        .expect("a removal");
+    let changes = journalled(&service, &note("a"));
+
+    let retried = service
+        .delete_document(deletion("a", "remove", "tidy up"))
+        .expect("retry")
+        .expect("the first deletion");
+    let other = service
+        .delete_document(deletion("a", "remove-again", "tidy up"))
+        .expect("another deletion");
+
+    assert!(retried.duplicate);
+    assert_eq!(retried.change, first.change);
+    assert_eq!(other, None);
+    assert_eq!(journalled(&service, &note("a")), changes);
+}
+
+// A deletion under a blank operation id is refused, and the document stays.
+#[test]
+fn a_deletion_under_a_blank_operation_id_is_refused() {
+    let service = service();
+    write_note(&service, "a", "First.");
+
+    let refused = service
+        .delete_document(deletion("a", " ", "tidy up"))
+        .expect_err("refused");
+
+    assert_eq!(
+        refusal_code(&refused),
+        Some("invalid_collaboration_operation_id")
+    );
+    assert_eq!(body(&service, "a").as_deref(), Some("First."));
 }
 
 // A deletion and its reversals alternate: the reversal of a restoration

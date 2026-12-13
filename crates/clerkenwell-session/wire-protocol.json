@@ -513,6 +513,100 @@
       ],
       "type": "string"
     },
+    "CreateRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "document": {},
+        "entity": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "intent": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "operation_id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "store": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "entity",
+        "id",
+        "operation_id",
+        "document"
+      ],
+      "type": "object"
+    },
+    "DeleteRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "entity": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "intent": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "operation_id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "store": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "entity",
+        "id",
+        "operation_id"
+      ],
+      "type": "object"
+    },
+    "DocumentChanged": {
+      "additionalProperties": false,
+      "properties": {
+        "change": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ChangeCursor"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "duplicate": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "duplicate"
+      ],
+      "type": "object"
+    },
     "Principal": {
       "additionalProperties": false,
       "properties": {
@@ -1461,6 +1555,22 @@
       },
       "result": {
         "$ref": "#/$defs/Proposal"
+      }
+    },
+    "document.create": {
+      "params": {
+        "$ref": "#/$defs/CreateRequest"
+      },
+      "result": {
+        "$ref": "#/$defs/DocumentChanged"
+      }
+    },
+    "document.delete": {
+      "params": {
+        "$ref": "#/$defs/DeleteRequest"
+      },
+      "result": {
+        "$ref": "#/$defs/DocumentChanged"
       }
     },
     "document.proposal": {

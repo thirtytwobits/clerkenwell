@@ -17,6 +17,9 @@ use clerkenwell_schema::{
     GeneratedCollaborationValueCodec, GeneratedMaterializationPlan, GeneratedMutationSpec,
     GeneratedProjectionSpec,
 };
+use clerkenwell_session::documents::{
+    self, CreateRequest, DeleteRequest, DocumentChanged, DocumentTarget,
+};
 use clerkenwell_session::reversals::{self, Reversal, Reversals, RevertRequest, RevertTarget};
 use clerkenwell_session::transport::{
     ProjectionErrorCode, ProjectionErrorEnvelope, ProjectionMutationRequest,
@@ -1480,4 +1483,248 @@ fn a_refused_reversal_in_one_store_leaves_another_stores_reversals_made() {
         Some("validation_failed")
     );
     assert_eq!(library.note_body("note-1"), json!("First."));
+}
+
+/// Creates the note `id` holding `body` as the client, as the operation
+/// `operation_id`, in the workspace store, judging the document the creation
+/// leaves by `validate`.
+fn create_note(
+    library: &Library,
+    id: &str,
+    operation_id: &str,
+    body: &str,
+    validate: impl Fn(&DocumentTarget, &CollaborationCandidate<'_>) -> Result<(), ProjectionRefusal>,
+) -> Result<DocumentChanged, ProjectionRefusal> {
+    let request = CreateRequest {
+        entity: "Note".to_owned(),
+        id: id.to_owned(),
+        store: BTreeMap::new(),
+        operation_id: operation_id.to_owned(),
+        document: json!({ "note_id": id, "body": body, "etag": "" }),
+        intent: None,
+    };
+    documents::create(
+        request,
+        &client(),
+        |entity| {
+            library.authoring.entity(entity).ok_or_else(|| {
+                ProjectionRefusal::new(ProjectionErrorCode::NotFound, "No such entity.", None)
+            })
+        },
+        |_| Ok(library.store(WORKSPACE)),
+        validate,
+    )
+}
+
+/// Deletes the note `id` as the client, as the operation `operation_id`,
+/// from the workspace store, judging the deletion by `validate`.
+fn delete_note(
+    library: &Library,
+    id: &str,
+    operation_id: &str,
+    validate: impl FnOnce(&DocumentTarget) -> Result<(), ProjectionRefusal>,
+) -> Result<DocumentChanged, ProjectionRefusal> {
+    let request = DeleteRequest {
+        entity: "Note".to_owned(),
+        id: id.to_owned(),
+        store: BTreeMap::new(),
+        operation_id: operation_id.to_owned(),
+        intent: Some("tidy up".to_owned()),
+    };
+    documents::delete(
+        request,
+        &client(),
+        |_| Ok(library.store(WORKSPACE)),
+        validate,
+    )
+}
+
+/// The application's refusal of a document or a deletion.
+fn refused_by_the_application() -> ProjectionRefusal {
+    ProjectionRefusal::new(
+        ProjectionErrorCode::ValidationFailed,
+        "The application refuses the note.",
+        None,
+    )
+}
+
+/// Whether the workspace store holds the note `id`.
+fn holds_note(library: &Library, id: &str) -> bool {
+    library
+        .store(WORKSPACE)
+        .read_document(NOTE, &CollaborationDocumentId::new(NOTE.name, id))
+        .expect("read")
+        .is_some()
+}
+
+// A session's creation commits the document as the session's principal, and
+// answers with the change the store journalled. A subscription that followed
+// the absent document is sent the created document's state.
+#[test]
+fn a_created_document_is_committed_as_the_caller_and_sent_to_its_subscription() {
+    let library = Library::new(&[]);
+    let connection = subscriptions_of_a_client();
+    let (accepted, _) = subscribe(
+        &library,
+        &connection,
+        "notes.authoringState",
+        note("note-1"),
+        None,
+    )
+    .expect("subscribe");
+    assert!(accepted.absent);
+
+    let created =
+        create_note(&library, "note-1", "make", "Made.", |_, _| Ok(())).expect("the creation");
+
+    assert!(!created.duplicate);
+    let journalled = library.last_change();
+    assert_eq!(created.change, journalled.cursor());
+    assert_eq!(journalled.actorid, client().id);
+    assert_eq!(journalled.data.operation_id.as_deref(), Some("make"));
+    let events = block_on(deliver_change(&library, &connection, &journalled));
+    let state = authoring_patch(&events[0])
+        .state
+        .expect("the document's state");
+    assert_eq!(body(&replica(NOTE, &state)), "Made.");
+}
+
+// A retry of a creation is answered as a duplicate, and the store journals
+// nothing more.
+#[test]
+fn a_retried_creation_is_answered_as_a_duplicate() {
+    let library = Library::new(&[]);
+    create_note(&library, "note-1", "make", "Made.", |_, _| Ok(())).expect("the creation");
+    let journalled = library.changes.lock().unwrap().len();
+
+    let retried =
+        create_note(&library, "note-1", "make", "Made.", |_, _| Ok(())).expect("the retry");
+
+    assert!(retried.duplicate);
+    assert_eq!(library.changes.lock().unwrap().len(), journalled);
+}
+
+// A creation of a document the store holds is refused as a conflict, and the
+// document stays as it was.
+#[test]
+fn a_creation_of_a_document_its_store_holds_is_refused_as_a_conflict() {
+    let library = Library::new(&[]);
+    library.create(WORKSPACE, NOTE, "note-1");
+
+    let refused =
+        create_note(&library, "note-1", "make", "Made.", |_, _| Ok(())).expect_err("a refusal");
+
+    assert_eq!(refused.code, ProjectionErrorCode::Conflict);
+    assert_eq!(
+        refused.details.as_ref().map(|details| &details["code"]),
+        Some(&json!("collaboration_document_exists"))
+    );
+    assert_eq!(library.note_body("note-1"), json!("First."));
+}
+
+// A creation the application refuses is refused with the application's
+// refusal, and the store holds no document.
+#[test]
+fn a_creation_the_application_refuses_stores_nothing() {
+    let library = Library::new(&[]);
+
+    let refused = create_note(&library, "note-1", "make", "Made.", |_, _| {
+        Err(refused_by_the_application())
+    })
+    .expect_err("a refusal");
+
+    assert_eq!(refused.code, ProjectionErrorCode::ValidationFailed);
+    assert!(!holds_note(&library, "note-1"));
+}
+
+// A session's deletion deletes the document as the session's principal, and
+// the store journals it as the operation the request names. A subscription
+// following the document is told it is gone.
+#[test]
+fn a_deleted_document_is_journalled_as_the_caller_and_its_subscription_is_told_it_is_gone() {
+    let library = Library::new(&[]);
+    library.create(WORKSPACE, NOTE, "note-1");
+    let connection = subscriptions_of_a_client();
+    subscribe(
+        &library,
+        &connection,
+        "notes.authoringState",
+        note("note-1"),
+        None,
+    )
+    .expect("subscribe");
+
+    let deleted = delete_note(&library, "note-1", "remove", |_| Ok(())).expect("the deletion");
+
+    assert!(!deleted.duplicate);
+    let journalled = library.last_change();
+    assert_eq!(deleted.change, journalled.cursor());
+    assert_eq!(journalled.actorid, client().id);
+    assert_eq!(journalled.intent.as_deref(), Some("tidy up"));
+    assert_eq!(journalled.data.operation_id.as_deref(), Some("remove"));
+    assert!(!holds_note(&library, "note-1"));
+    let events = block_on(deliver_change(&library, &connection, &journalled));
+    assert_eq!(authoring_patch(&events[0]), AuthoringStatePatch::remove());
+}
+
+// A retry of a deletion is answered as a duplicate, with the change the
+// deletion journalled.
+#[test]
+fn a_retried_deletion_is_answered_as_a_duplicate() {
+    let library = Library::new(&[]);
+    library.create(WORKSPACE, NOTE, "note-1");
+    let deleted = delete_note(&library, "note-1", "remove", |_| Ok(())).expect("the deletion");
+
+    let retried = delete_note(&library, "note-1", "remove", |_| Ok(())).expect("the retry");
+
+    assert!(retried.duplicate);
+    assert_eq!(retried.change, deleted.change);
+}
+
+// A deletion of a document the store does not hold is refused as not found.
+#[test]
+fn a_deletion_of_a_document_its_store_does_not_hold_is_refused_as_not_found() {
+    let library = Library::new(&[]);
+
+    let refused = delete_note(&library, "note-1", "remove", |_| Ok(())).expect_err("a refusal");
+
+    assert_eq!(refused.code, ProjectionErrorCode::NotFound);
+    assert_eq!(
+        refused.details.as_ref().map(|details| &details["code"]),
+        Some(&json!("collaboration_document_not_found"))
+    );
+}
+
+// A deletion the application refuses is refused with the application's
+// refusal, and the store still holds the document.
+#[test]
+fn a_deletion_the_application_refuses_leaves_the_document() {
+    let library = Library::new(&[]);
+    library.create(WORKSPACE, NOTE, "note-1");
+
+    let refused = delete_note(&library, "note-1", "remove", |_| {
+        Err(refused_by_the_application())
+    })
+    .expect_err("a refusal");
+
+    assert_eq!(refused.code, ProjectionErrorCode::ValidationFailed);
+    assert_eq!(library.note_body("note-1"), json!("First."));
+}
+
+// The reversal of the change a session's deletion answers with restores the
+// document as it stood.
+#[test]
+fn the_reversal_of_a_deletion_restores_the_document() {
+    let library = Library::new(&[]);
+    library.create(WORKSPACE, NOTE, "note-1");
+    library.commit(WORKSPACE, NOTE, "note-1", "Edited.");
+    delete_note(&library, "note-1", "remove", |_| Ok(())).expect("the deletion");
+
+    let reversals = revert(&library, &[library.last_change()], |_, _| Ok(()));
+
+    assert!(
+        matches!(reversals.reversals[0], Reversal::Reversed { .. }),
+        "{reversals:?}"
+    );
+    assert_eq!(library.note_body("note-1"), json!("Edited."));
 }

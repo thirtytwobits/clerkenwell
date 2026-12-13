@@ -14,6 +14,7 @@
 mod announcements;
 mod authoring;
 mod caller;
+pub mod documents;
 pub mod history;
 mod modifications;
 pub mod proposals;

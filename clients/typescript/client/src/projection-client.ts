@@ -17,6 +17,9 @@ import type {
 } from "./projection-model.js";
 import type {
   ChangeCursor,
+  DocumentChanged,
+  DocumentCreateRequest,
+  DocumentDeleteRequest,
   DocumentReversals,
   DocumentRevertRequest,
   DocumentWatchRequest,
@@ -87,6 +90,22 @@ export class ProjectionClient<M extends ProjectionModel = ProjectionModel> imple
    */
   documentRevert(request: DocumentRevertRequest): Promise<DocumentReversals> {
     return this.socket.call("document.revert", request);
+  }
+
+  /**
+   * Creates a collaborative document as the session's principal. A creation
+   * of a document the store holds is refused.
+   */
+  documentCreate(request: DocumentCreateRequest): Promise<DocumentChanged> {
+    return this.socket.call("document.create", request);
+  }
+
+  /**
+   * Deletes a collaborative document as the session's principal. The
+   * reversal of the change the deletion answers with restores the document.
+   */
+  documentDelete(request: DocumentDeleteRequest): Promise<DocumentChanged> {
+    return this.socket.call("document.delete", request);
   }
 
   projectionResync(subscriptionId: number, authoringFrontier?: string): Promise<ProjectionResyncAccepted> {

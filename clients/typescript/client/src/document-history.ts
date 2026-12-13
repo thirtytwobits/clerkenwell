@@ -96,3 +96,36 @@ export type DocumentReversal =
 export interface DocumentReversals {
   readonly reversals: readonly DocumentReversal[];
 }
+
+/** A document to create, and the parameters that choose the store that keeps it. */
+export interface DocumentCreateRequest {
+  entity: string;
+  /** The id the document is kept under. */
+  id: string;
+  store?: Record<string, string>;
+  /** Names the creation: a retry under it is answered as a duplicate. */
+  operation_id: string;
+  /** The document as its first version holds it. */
+  document: unknown;
+  /** Why the document is made. */
+  intent?: string;
+}
+
+/** A document to delete, and the parameters that choose the store keeping it. */
+export interface DocumentDeleteRequest {
+  entity: string;
+  id: string;
+  store?: Record<string, string>;
+  /** Names the deletion: a retry under it is answered as a duplicate. */
+  operation_id: string;
+  /** Why the document is deleted. */
+  intent?: string;
+}
+
+/** The change a creation or a deletion journalled. */
+export interface DocumentChanged {
+  /** The change the store journalled, as a reversal names it. */
+  readonly change?: ChangeCursor;
+  /** Whether the request was a retry of one the store already made. */
+  readonly duplicate: boolean;
+}

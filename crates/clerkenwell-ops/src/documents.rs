@@ -1,4 +1,5 @@
-//! Creating, reading and editing an application's collaborative documents.
+//! Creating, reading, editing and deleting an application's collaborative
+//! documents.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
@@ -8,9 +9,10 @@ use clerkenwell_events::ChangeCursor;
 use clerkenwell_schema::GeneratedCollaborationEntitySpec;
 use clerkenwell_session::{AuthoringStates, Caller};
 use clerkenwell_store::{
-    CollaborationDocumentCreation, CollaborationDocumentEdit, CollaborationDocumentId,
-    CollaborationDocumentRead, CollaborationDocumentSummary, CollaborationImportResult,
-    CollaborationService, CollaborationTextEdit, CollaborationVersion, StoreError,
+    CollaborationDeletion, CollaborationDocumentCreation, CollaborationDocumentDeletion,
+    CollaborationDocumentEdit, CollaborationDocumentId, CollaborationDocumentRead,
+    CollaborationDocumentSummary, CollaborationImportResult, CollaborationService,
+    CollaborationTextEdit, CollaborationVersion, StoreError,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -67,6 +69,27 @@ pub(crate) struct CreateInput {
     /// The document as its first version holds it.
     pub document: Value,
     /// Why the document is made.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub intent: Option<String>,
+}
+
+/// A document to delete.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DeleteInput {
+    #[schemars(length(min = 1))]
+    pub entity: String,
+    #[schemars(length(min = 1))]
+    pub id: String,
+    /// The parameters that choose the store keeping the document, where its
+    /// entity declares any.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub store: BTreeMap<String, String>,
+    /// Names the deletion: a retry under it is answered with the change the
+    /// deletion journalled.
+    #[schemars(length(min = 1))]
+    pub operation_id: String,
+    /// Why the document is deleted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub intent: Option<String>,
 }
@@ -143,6 +166,12 @@ impl GetInput {
 }
 
 impl CreateInput {
+    pub(crate) fn scope(&self) -> DocumentScope {
+        DocumentScope::new(&self.entity, Some(&self.id), &self.store)
+    }
+}
+
+impl DeleteInput {
     pub(crate) fn scope(&self) -> DocumentScope {
         DocumentScope::new(&self.entity, Some(&self.id), &self.store)
     }
@@ -267,6 +296,27 @@ impl From<CollaborationImportResult> for Created {
     }
 }
 
+/// What a deletion journalled.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Deleted {
+    /// Whether the call was a retry of a deletion already made.
+    pub duplicate: bool,
+    /// The change the store journalled for the deletion, as a reversal
+    /// names it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub change: Option<ChangeCursor>,
+}
+
+impl From<CollaborationDeletion> for Deleted {
+    fn from(deleted: CollaborationDeletion) -> Self {
+        Self {
+            duplicate: deleted.duplicate,
+            change: deleted.change,
+        }
+    }
+}
+
 /// The document an edit left accepted.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -304,6 +354,7 @@ pub(crate) const GET: &str = "clerkenwell.document.get";
 pub(crate) const CREATE: &str = "clerkenwell.document.create";
 pub(crate) const EDIT: &str = "clerkenwell.document.edit";
 pub(crate) const EDIT_TEXT: &str = "clerkenwell.document.editText";
+pub(crate) const DELETE: &str = "clerkenwell.document.delete";
 
 /// Why a creation or an edit was not committed: the store refused or failed
 /// it, or the application refused the document it would leave.
@@ -364,7 +415,8 @@ pub(crate) fn contribute(
     let (get_authoring, get_host) = (authoring.clone(), host.clone());
     let (create_authoring, create_host) = (authoring.clone(), host.clone());
     let (edit_authoring, edit_host) = (authoring.clone(), host.clone());
-    let (text_authoring, text_host) = (authoring, host);
+    let (text_authoring, text_host) = (authoring.clone(), host.clone());
+    let (delete_authoring, delete_host) = (authoring, host);
     contribution
         .typed_operation(
             declared::<ListInput, Documents>(
@@ -502,6 +554,35 @@ pub(crate) fn contribute(
                         |candidate| host.validate(&scope, candidate).map_err(EditFailure::Invalid),
                     )?;
                     Ok(Edited::from(edited))
+                }
+            },
+        )
+        .typed_operation(
+            declared::<DeleteInput, Deleted>(
+                DELETE,
+                "Deletes a collaborative document. The store keeps its accepted state, which a reversal of the deletion's change restores.",
+                Effect::Mutation,
+                DOCUMENTS_WRITE,
+            )
+            .refusal(VALIDATION_FAILED.0, VALIDATION_FAILED.1),
+            move |call: Call, input: DeleteInput| {
+                let (authoring, host) = (delete_authoring.clone(), delete_host.clone());
+                async move {
+                    let caller = caller_of(&*host, &call)?;
+                    let actor = caller.principal().clone();
+                    let (_, service, document) = located(&authoring, &*host, &caller, &input.entity, &input.id, &input.store)?;
+                    host.validate_deletion(&input.scope())
+                        .map_err(refusals::invalid)?;
+                    let deleted = service
+                        .delete_document(CollaborationDocumentDeletion {
+                            document: document.clone(),
+                            operation_id: input.operation_id,
+                            actor,
+                            intent: input.intent,
+                        })
+                        .map_err(refusals::store)?
+                        .ok_or_else(|| absent(&document))?;
+                    Ok(Deleted::from(deleted))
                 }
             },
         )

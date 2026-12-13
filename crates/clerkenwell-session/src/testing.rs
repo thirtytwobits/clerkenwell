@@ -106,6 +106,17 @@ pub fn wire_protocol() -> Value {
         schema::<r::RevertRequest>(&mut generator),
         schema::<r::Reversals>(&mut generator),
     );
+    use crate::documents as d;
+    method(
+        d::CREATE,
+        schema::<d::CreateRequest>(&mut generator),
+        schema::<d::DocumentChanged>(&mut generator),
+    );
+    method(
+        d::DELETE,
+        schema::<d::DeleteRequest>(&mut generator),
+        schema::<d::DocumentChanged>(&mut generator),
+    );
     let mut notifications = Map::new();
     notifications.insert(
         p::UPDATE.into(),

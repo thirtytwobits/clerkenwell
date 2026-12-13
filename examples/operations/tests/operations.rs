@@ -325,6 +325,161 @@ async fn a_creation_is_refused_to_a_grant_without_the_write_scope() {
     assert_eq!(absent.code, "collaboration_document_not_found");
 }
 
+/// The deletion of the task `id`, as the operation `operation_id` names.
+fn deletion(id: &str, operation_id: &str) -> Value {
+    let mut delete = task(id);
+    delete["operation_id"] = json!(operation_id);
+    delete
+}
+
+// A deletion deletes the document as the caller, and the store journals it as
+// the operation the deletion names, with its intent. The reversal of the
+// change the deletion answers with restores the document as it stood.
+#[tokio::test]
+async fn a_document_is_deleted_as_the_caller_and_the_reversal_of_its_change_restores_it() {
+    let set = composed(server());
+    let before = result(&set, "clerkenwell.document.get", task("task-1")).await;
+    let mut delete = deletion("task-1", "remove");
+    delete["intent"] = json!("tidy up");
+
+    let deleted = result(&set, "clerkenwell.document.delete", delete).await;
+
+    assert_eq!(deleted["duplicate"], false);
+    let absent = refusal(&set, person(), "clerkenwell.document.get", task("task-1")).await;
+    assert_eq!(absent.code, "collaboration_document_not_found");
+    let history = result(&set, "clerkenwell.document.history", task("task-1")).await;
+    let last = history["records"]
+        .as_array()
+        .and_then(|records| records.last())
+        .expect("the deletion's record");
+    assert_eq!(last["actorid"], "person");
+    assert_eq!(last["intent"], "tidy up");
+    assert_eq!(last["data"]["operation_id"], "remove");
+    let undo = revert("undo", &[&deleted["change"]]);
+    result(&set, "clerkenwell.document.revert", undo).await;
+    let restored = result(&set, "clerkenwell.document.get", task("task-1")).await;
+    assert_eq!(restored["document"], before["document"]);
+}
+
+// A retry of a deletion is answered as a duplicate, with the change the
+// deletion journalled.
+#[tokio::test]
+async fn a_retried_deletion_is_answered_as_a_duplicate() {
+    let set = composed(server());
+
+    let deleted = result(
+        &set,
+        "clerkenwell.document.delete",
+        deletion("task-1", "remove"),
+    )
+    .await;
+    let retried = result(
+        &set,
+        "clerkenwell.document.delete",
+        deletion("task-1", "remove"),
+    )
+    .await;
+
+    assert_eq!(retried["duplicate"], true);
+    assert_eq!(retried["change"], deleted["change"]);
+}
+
+// A deletion of a document the store does not hold is refused as not found.
+#[tokio::test]
+async fn a_deletion_of_a_document_the_store_does_not_hold_is_refused_as_not_found() {
+    let set = composed(server());
+
+    let refused = refusal(
+        &set,
+        person(),
+        "clerkenwell.document.delete",
+        deletion("task-9", "remove"),
+    )
+    .await;
+
+    assert_eq!(refused.code, "collaboration_document_not_found");
+    assert_eq!(refused.category, Category::NotFound);
+}
+
+// The application's policy judges a deletion by the id it names, before the
+// operation runs: another grant's deletion of the private task is refused,
+// and its owner's deletes it.
+#[tokio::test]
+async fn the_application_s_policy_judges_a_deletion_by_the_id_it_names() {
+    let set = composed(server());
+
+    let refused = refusal(
+        &set,
+        person(),
+        "clerkenwell.document.delete",
+        deletion(PRIVATE_TASK, "remove"),
+    )
+    .await;
+    let owned = call(
+        &set,
+        grant("owner", EVERY_SCOPE),
+        "clerkenwell.document.delete",
+        deletion(PRIVATE_TASK, "remove"),
+    )
+    .await;
+
+    assert_eq!(refused.code, "forbidden");
+    assert_eq!(refused.evidence, Evidence::NotDispatched);
+    assert!(owned.is_ok(), "{owned:?}");
+}
+
+/// An application that keeps every task: it refuses each deletion, and keeps
+/// the scope of each deletion it judges.
+#[derive(Default)]
+struct Keeping(Mutex<Vec<DocumentScope>>);
+
+impl OperationsHost for Keeping {
+    fn caller(&self, auth: &OAuthContext) -> Option<Caller> {
+        TasksOperations.caller(auth)
+    }
+
+    fn validate(
+        &self,
+        scope: &DocumentScope,
+        candidate: &CollaborationCandidate<'_>,
+    ) -> Result<(), Invalid> {
+        TasksOperations.validate(scope, candidate)
+    }
+
+    fn validate_deletion(&self, scope: &DocumentScope) -> Result<(), Invalid> {
+        self.0.lock().unwrap().push(scope.clone());
+        Err(Invalid::new("Every task is kept."))
+    }
+}
+
+// The application judges a deletion by the scope of its document, before the
+// store deletes it. A deletion the application refuses is refused as
+// validation_failed, and the store still holds the document.
+#[tokio::test]
+async fn a_deletion_the_application_refuses_is_refused_as_validation_failed_and_the_document_stays()
+{
+    let application = Arc::new(Keeping::default());
+    let set = compose(configured_as(server(), application.clone()));
+
+    let refused = refusal(
+        &set,
+        person(),
+        "clerkenwell.document.delete",
+        deletion("task-1", "remove"),
+    )
+    .await;
+
+    assert_eq!(refused.code, "validation_failed");
+    assert_eq!(refused.category, Category::InvalidInput);
+    let scope = DocumentScope {
+        entity: "Task".to_owned(),
+        id: Some("task-1".to_owned()),
+        store: BTreeMap::new(),
+    };
+    assert_eq!(*application.0.lock().unwrap(), [scope]);
+    assert_eq!(title(&set, "task-1").await, "Write the report");
+}
+
 /// An application that accepts every task and keeps what its validator is
 /// given: the scope, the title the store holds and the title the candidate
 /// holds.
@@ -677,7 +832,7 @@ async fn the_generated_operations_leave_the_private_task_out() {
 }
 
 #[tokio::test]
-async fn a_creation_and_a_whole_document_edit_are_idempotent_and_a_text_edit_is_not() {
+async fn a_creation_a_whole_document_edit_and_a_deletion_are_idempotent_and_a_text_edit_is_not() {
     let set = composed(server());
     let idempotent = |name: &str| {
         set.operations()
@@ -688,6 +843,7 @@ async fn a_creation_and_a_whole_document_edit_are_idempotent_and_a_text_edit_is_
 
     assert!(idempotent("clerkenwell.document.create"));
     assert!(idempotent("clerkenwell.document.edit"));
+    assert!(idempotent("clerkenwell.document.delete"));
     assert!(!idempotent("clerkenwell.document.editText"));
 }
 
@@ -748,6 +904,7 @@ async fn a_write_under_a_blank_operation_id_is_refused_as_invalid_input() {
         ),
         ("clerkenwell.document.edit", edit),
         ("clerkenwell.document.editText", text),
+        ("clerkenwell.document.delete", deletion("task-1", " ")),
     ] {
         let refused = refusal(&set, person(), name, input).await;
         assert_eq!(refused.code, "invalid_collaboration_operation_id", "{name}");
@@ -1456,6 +1613,62 @@ async fn a_session_reverses_changes_and_reports_an_unreachable_document_as_refus
     assert_eq!(reverted["reversals"][1]["outcome"], "refused");
     assert_eq!(reverted["reversals"][1]["code"], "not_found");
     assert_eq!(title(&set, "task-1").await, original);
+    drop(tx);
+    driver.await.unwrap();
+}
+
+// A session creates a task and deletes it as the session's principal, and
+// the reversal of the deletion's change restores the task. A deletion of a
+// task the host does not route for the principal is refused as not found.
+#[tokio::test]
+async fn a_session_creates_and_deletes_a_document_and_reverses_the_deletion() {
+    let server = server();
+    let set = composed(server.clone());
+    let (mut tx, incoming) = futures_channel::mpsc::channel(4);
+    let (out, mut rx) = futures_channel::mpsc::channel(4);
+    let driver = tokio::spawn(
+        server
+            .try_serve_frames(
+                incoming.map(Ok::<_, std::convert::Infallible>),
+                out,
+                Principal::new("person", ActorKind::Human),
+            )
+            .unwrap(),
+    );
+
+    let create = creation("task-trip", "plan", "Plan the trip");
+    let created = frame_request(&mut tx, &mut rx, "document.create", create).await;
+    assert_eq!(created["duplicate"], false);
+    assert_eq!(title(&set, "task-trip").await, "Plan the trip");
+    let deleted = frame_request(
+        &mut tx,
+        &mut rx,
+        "document.delete",
+        deletion("task-trip", "remove"),
+    )
+    .await;
+    let absent = refusal(
+        &set,
+        person(),
+        "clerkenwell.document.get",
+        task("task-trip"),
+    )
+    .await;
+    assert_eq!(absent.code, "collaboration_document_not_found");
+    let undo = revert("undo", &[&deleted["change"]]);
+    frame_request(&mut tx, &mut rx, "document.revert", undo).await;
+    assert_eq!(title(&set, "task-trip").await, "Plan the trip");
+    tx.send(
+        json!({
+            "jsonrpc": "2.0", "id": 2, "method": "document.delete",
+            "params": deletion(PRIVATE_TASK, "remove"),
+        })
+        .to_string(),
+    )
+    .await
+    .unwrap();
+    let reply = session_frames(&mut rx, 1).await.remove(0);
+    assert_eq!(reply["error"]["data"]["code"], "not_found", "{reply}");
     drop(tx);
     driver.await.unwrap();
 }

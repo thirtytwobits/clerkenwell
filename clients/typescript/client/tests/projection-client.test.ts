@@ -203,6 +203,52 @@ test("a reversal names its changes and resolves with what became of each", async
   assert.deepEqual(await reverting, reversals);
 });
 
+// A creation sends `document.create` with the request as its parameters, and
+// resolves with the change the server answers with.
+test("a creation names its document and resolves with the change it journalled", async () => {
+  const { client, latest } = projectionClient();
+  const request = {
+    entity: "Note",
+    id: "n1",
+    operation_id: "make-1",
+    document: { note_id: "n1", body: "Made." },
+    intent: "Start"
+  };
+  const changed = {
+    change: { store: "notes", entity: "Note", resource_id: "n1", incarnation: "first", generation: 1 },
+    duplicate: false
+  };
+
+  const creating = client.documentCreate(request);
+  latest().accept();
+  await settle();
+  assert.equal(latest().request(0).method, "document.create");
+  assert.deepEqual(latest().request(0).params, request);
+  latest().answer(0, changed);
+
+  assert.deepEqual(await creating, changed);
+});
+
+// A deletion sends `document.delete` with the request as its parameters, and
+// resolves with the change the server answers with.
+test("a deletion names its document and resolves with the change it journalled", async () => {
+  const { client, latest } = projectionClient();
+  const request = { entity: "Board", id: "b1", store: { workspace: "w1" }, operation_id: "remove-1" };
+  const changed = {
+    change: { store: "boards", entity: "Board", resource_id: "b1", incarnation: "first", generation: 4 },
+    duplicate: true
+  };
+
+  const deleting = client.documentDelete(request);
+  latest().accept();
+  await settle();
+  assert.equal(latest().request(0).method, "document.delete");
+  assert.deepEqual(latest().request(0).params, request);
+  latest().answer(0, changed);
+
+  assert.deepEqual(await deleting, changed);
+});
+
 test("a document watch delivers the proposer and accepting principal", async () => {
   const { client, latest } = projectionClient();
   const connected = client.socket.connect();

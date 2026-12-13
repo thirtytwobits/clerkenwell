@@ -1,5 +1,6 @@
 //! Per-connection watch state. The outgoing sink pulls one durable record at a time.
 use super::*;
+use clerkenwell_session::documents as d;
 use clerkenwell_session::history::{
     self, WatchAccepted, WatchRequest, WatchSubscription, WatchUpdate,
 };
@@ -30,6 +31,8 @@ impl Watches {
                 | p::REJECT
                 | p::WITHDRAW
                 | r::REVERT
+                | d::CREATE
+                | d::DELETE
         )
     }
 
@@ -57,6 +60,9 @@ impl Watches {
                 }),
             p::WATCH => self.proposal_watch(host.as_ref(), caller, params).await,
             r::REVERT => revert_request(host.clone(), caller.clone(), params).await,
+            d::CREATE | d::DELETE => {
+                document_request(host.clone(), caller.clone(), &request.method, params).await
+            }
             method => proposal_request(host.clone(), caller.clone(), method, params).await,
         };
         Some(result)
@@ -259,6 +265,55 @@ async fn revert_request<A: ProjectionHost + Send + 'static>(
         )
         .map_err(|refusal| RpcFailure::refused(refusal).error_object())?;
         Ok(serde_json::json!(reversals))
+    })
+    .await
+    .map_err(|e| ErrorObject::framing(-32603, e.to_string()))?
+}
+
+async fn document_request<A: ProjectionHost + Send + 'static>(
+    host: Arc<A>,
+    caller: Caller,
+    method: &str,
+    params: Value,
+) -> Result<Value, ErrorObject> {
+    let method = method.to_owned();
+    tokio::task::spawn_blocking(move || {
+        let store = |target: &d::DocumentTarget| {
+            host.document_store(&caller, target).ok_or_else(|| {
+                ProjectionRefusal::new(
+                    ProjectionErrorCode::NotFound,
+                    "The document is unavailable.",
+                    None,
+                )
+            })
+        };
+        let changed = if method == d::CREATE {
+            let request: d::CreateRequest = serde_json::from_value(params).map_err(invalid)?;
+            d::create(
+                request,
+                caller.principal(),
+                |entity| {
+                    host.authoring_states()
+                        .and_then(|states| states.entity(entity))
+                        .ok_or_else(|| {
+                            ProjectionRefusal::new(
+                                ProjectionErrorCode::NotFound,
+                                "No collaborative entity has that name.",
+                                None,
+                            )
+                        })
+                },
+                store,
+                |target, candidate| host.validate_creation(target, candidate),
+            )
+        } else {
+            let request: d::DeleteRequest = serde_json::from_value(params).map_err(invalid)?;
+            d::delete(request, caller.principal(), store, |target| {
+                host.validate_deletion(target)
+            })
+        }
+        .map_err(|refusal| RpcFailure::refused(refusal).error_object())?;
+        Ok(serde_json::json!(changed))
     })
     .await
     .map_err(|e| ErrorObject::framing(-32603, e.to_string()))?
