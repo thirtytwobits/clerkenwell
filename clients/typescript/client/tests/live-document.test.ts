@@ -280,6 +280,43 @@ test("a document the store removes has no session, and has one again when the st
   assert.equal(live.session?.state().status, "clean");
 });
 
+/**
+ * Reads the draft of the session `live` names each time `runtime` tells its
+ * listeners of a change, as a view over the runtime does, and records what
+ * each read threw.
+ */
+function readOnEachChange(runtime: AuthoringRuntime, live: LiveBoard): unknown[] {
+  const thrown: unknown[] = [];
+  runtime.subscribe(() => {
+    try {
+      live.session?.currentDraft();
+    } catch (error) {
+      thrown.push(error);
+    }
+  });
+  return thrown;
+}
+
+// The session a live document names is never one the runtime has closed, so a
+// listener of the runtime reads it whenever the runtime tells of a change. The
+// listener reads the session's draft at each change the runtime tells of, while
+// the store removes the document, then holds it again under a replaced history,
+// and the document is closed. No read throws.
+test("a listener of the runtime reads the document's session through a removal, a replaced history and a close", async () => {
+  const { server, host, runtime, live } = setup();
+  await live.opened;
+  const thrown = readOnEachChange(runtime, live);
+
+  host.remove();
+  server.reseed(renameTask(boardDocument(), "task-1", "Held again"));
+  host.deliver(true);
+  server.reseed(renameTask(boardDocument(), "task-1", "Replaced"));
+  host.deliver(true);
+  await live.close();
+
+  assert.deepEqual(thrown, []);
+});
+
 test("a document its store does not hold yet opens with no session, and has one once the store holds it", async () => {
   const { server, host, live } = setup({ holdsBoard: false });
 

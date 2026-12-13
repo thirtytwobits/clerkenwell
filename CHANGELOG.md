@@ -228,6 +228,10 @@
 - An edit that removes a keyed item changes none of the item's `immutable` fields, in
   `conflicting_field_paths` and `@clerkenwell/client`'s `conflictingFieldPaths`: the sequence's
   policy judges the removal. Each refused the removal of an item that holds an `immutable` field.
+- A `LiveDocument` names no session the runtime has closed: a listener of the runtime reads the
+  document's session while the store removes the document, replaces its history, and when the
+  document closes. The read threw, and the removal it interrupted left the document's session
+  closed.
 
 ## 0.27.0
 
