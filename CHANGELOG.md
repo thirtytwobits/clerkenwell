@@ -29,6 +29,10 @@
 - `GeneratedCollaborationStorageKind` holds `Tree` and `TreeParent`, and `@clerkenwell/client`'s
   `CollaborationStorageKind` holds `"tree"` and `"treeParent"`. Code that matches every storage
   kind handles the two.
+- `CollaborationService::revert` and `clerkenwell_session::reversals::revert` take a judgement of
+  the deletion the reversal of a creation makes. `document.revert` judges such a reversal through
+  `ProjectionHost::validate_deletion`, and `clerkenwell.document.revert` through
+  `OperationsHost::validate_deletion`.
 - `TextBinding` holds `group`. Code that implements the interface provides it.
 - `TextBinding` holds `anchor` and `resolve`. Code that implements the interface provides them.
 - `CollaborationReplicaError` holds `InvalidOffset` and `InvalidAnchor`. Code that matches every
@@ -218,6 +222,12 @@
 - The blob conformance suite runs over a collaborative document's blobs, which `FileBlobStore`
   keeps under a layout that registers the document's entity with no files.
   [`docs/filesystem-contract.md`](docs/filesystem-contract.md#blobs) describes where.
+
+### Fixed
+
+- An edit that removes a keyed item changes none of the item's `immutable` fields, in
+  `conflicting_field_paths` and `@clerkenwell/client`'s `conflictingFieldPaths`: the sequence's
+  policy judges the removal. Each refused the removal of an item that holds an `immutable` field.
 
 ## 0.27.0
 

@@ -191,6 +191,18 @@ test("an immutable field of a keyed item the base holds refuses any change", () 
   assert.deepEqual(judge("Board", recarded, sample("Board")), [`archive[${column}].cards[${card}].done`]);
 });
 
+test("an edit that removes a keyed item changes none of the item's immutable fields", () => {
+  const withoutColumn = sample("Board");
+  (withoutColumn["archive"] as DocumentRecord[]).splice(0, 1);
+  const withoutCard = sample("Board");
+  const column = (withoutCard["archive"] as DocumentRecord[])[0] as DocumentRecord;
+  (column["cards"] as DocumentRecord[]).splice(0, 1);
+  for (const kind of ["human", "agent"] as const) {
+    assert.deepEqual(judge("Board", withoutColumn, sample("Board"), kind), []);
+    assert.deepEqual(judge("Board", withoutCard, sample("Board"), kind), []);
+  }
+});
+
 test("an edit adds a keyed item the accepted document holds only with the same immutable value", () => {
   const mine = withArchived(addedColumn("Mine"));
   assert.deepEqual(judge("Board", mine, withArchived(addedColumn("Theirs"))), ["archive[added].title"]);

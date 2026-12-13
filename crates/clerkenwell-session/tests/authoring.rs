@@ -1338,12 +1338,24 @@ fn a_store_announcement_patches_the_subscription_for_its_resource() {
 }
 
 /// Reverses `changes` as the client, each in the store that journalled it,
-/// judging the document each reversal leaves by `validate`. A refusal is
-/// reported with its store error's code, message and details.
+/// judging the document each reversal leaves by `validate` and accepting each
+/// deletion a reversal makes. A refusal is reported with its store error's
+/// code, message and details.
 fn revert(
     library: &Library,
     changes: &[ChangeEvent],
     validate: impl Fn(&RevertTarget, &CollaborationCandidate<'_>) -> StoreResult<()>,
+) -> Reversals {
+    revert_judging_deletions(library, changes, validate, |_| Ok(()))
+}
+
+/// Reverses `changes` as `revert` does, judging each deletion a reversal makes
+/// by `validate_deletion`.
+fn revert_judging_deletions(
+    library: &Library,
+    changes: &[ChangeEvent],
+    validate: impl Fn(&RevertTarget, &CollaborationCandidate<'_>) -> StoreResult<()>,
+    validate_deletion: impl Fn(&RevertTarget) -> StoreResult<()>,
 ) -> Reversals {
     let request = RevertRequest {
         changes: changes
@@ -1361,6 +1373,7 @@ fn revert(
         &client(),
         |target| Ok(library.store(&target.change.store)),
         validate,
+        validate_deletion,
         |error: StoreError| {
             let code = error
                 .data
@@ -1709,6 +1722,37 @@ fn a_deletion_the_application_refuses_leaves_the_document() {
 
     assert_eq!(refused.code, ProjectionErrorCode::ValidationFailed);
     assert_eq!(library.note_body("note-1"), json!("First."));
+}
+
+// The reversal of a document's creation is judged as a deletion of the
+// document. A reversal whose deletion the application refuses is refused with
+// the application's refusal, and the store still holds the document.
+#[test]
+fn the_reversal_of_a_creation_is_judged_as_a_deletion() {
+    let library = Library::new(&[]);
+    create_note(&library, "note-1", "make", "First.", |_, _| Ok(())).expect("the creation");
+    let created = library.last_change();
+
+    let reversals = revert_judging_deletions(
+        &library,
+        &[created],
+        |_, _| Ok(()),
+        |target| {
+            Err(
+                StoreError::invalid_request(format!("{} is kept.", target.change.resource_id))
+                    .with_data(json!({ "code": "validation_failed" })),
+            )
+        },
+    );
+
+    assert!(
+        matches!(&reversals.reversals[0],
+            Reversal::Refused { code, message, .. }
+            if code == "validation_failed" && message == "note-1 is kept."
+        ),
+        "{reversals:?}"
+    );
+    assert!(holds_note(&library, "note-1"));
 }
 
 // The reversal of the change a session's deletion answers with restores the

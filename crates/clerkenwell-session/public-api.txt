@@ -307,7 +307,7 @@ derive clerkenwell_session::reversals::RevertTarget: Clone, Debug, Deserialize, 
 field clerkenwell_session::reversals::RevertTarget::change: ChangeCursor
 fn clerkenwell_session::reversals::RevertTarget::document(&self) -> CollaborationDocumentId
 field clerkenwell_session::reversals::RevertTarget::store: BTreeMap<String, String>
-fn clerkenwell_session::reversals::revert<E: From<StoreError>>(request: &RevertRequest, actor: &Principal, store: impl Fn(&RevertTarget) -> Result<CollaborationService, E>, validate: impl Fn(&RevertTarget, &CollaborationCandidate<'_>) -> Result<(), E>, refused: impl Fn(E) -> (String, String, Option<Value>)) -> Result<Reversals, E>
+fn clerkenwell_session::reversals::revert<E: From<StoreError>>(request: &RevertRequest, actor: &Principal, store: impl Fn(&RevertTarget) -> Result<CollaborationService, E>, validate: impl Fn(&RevertTarget, &CollaborationCandidate<'_>) -> Result<(), E>, validate_deletion: impl Fn(&RevertTarget) -> Result<(), E>, refused: impl Fn(E) -> (String, String, Option<Value>)) -> Result<Reversals, E>
 async fn clerkenwell_session::run_command<H: ProjectionHost>(host: &H, caller: &Caller, request: ProjectionCommandRequest) -> Result<RanCommand<H::CommandResult>, H::Failure>
 async fn clerkenwell_session::run_mutation<H: ProjectionHost>(host: &H, caller: &Caller, mutation: &str, params: Value) -> Result<Modified<H::MutationResult>, H::Failure>
 async fn clerkenwell_session::serve<H, C>(host: &H, connection: &C, request: ProjectionRequest) -> Result<Reply<H>, H::Failure> where H: ProjectionHost, C: ProjectionConnection<H::Patch, Held<H::Delivery>>,

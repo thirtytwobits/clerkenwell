@@ -168,7 +168,8 @@ Text, lists, keyed sequences and trees keep what other changes have made of them
 `lastWriterWins` member returns to the value it held before the edit. The store judges the
 reversal as an edit by that principal: a member changed since the edit is judged by its conflict
 policy, and the application's validator judges the document the reversal would leave. The
-reversal of a creation deletes the document. The reversal of a deletion restores the document
+reversal of a creation deletes the document, once the application's judgement of the deletion
+accepts it. The reversal of a deletion restores the document
 from the checkpoint the deletion's tombstone keeps, under a new incarnation. A reversal that
 would change nothing journals nothing.
 
@@ -188,7 +189,9 @@ one is refused, each other change of the store is refused as `collaboration_reve
 The Clapham operation
 `clerkenwell.document.revert` runs under the document policy of every document the request names.
 On a session, `document.revert` reaches each store through `ProjectionHost::reversal_store` and
-validates through `validate_reversal`.
+validates through `validate_reversal`, and through `validate_deletion` a reversal that deletes a
+document. The Clapham operation judges a reversal that deletes a document through
+`OperationsHost::validate_deletion`.
 
 A deletion that names its operation is journalled as that operation, and a retry of it is answered
 as a duplicate with the change the deletion journalled. The Clapham operation

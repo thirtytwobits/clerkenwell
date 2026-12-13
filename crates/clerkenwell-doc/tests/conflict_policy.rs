@@ -456,6 +456,40 @@ fn an_edit_that_adds_a_keyed_item_sets_the_items_immutable_fields() {
     }
 }
 
+/// `board` with the item at `index` of the sequence at `pointer` removed.
+fn removed(board: &Value, pointer: &str, index: usize) -> Value {
+    let mut edited = board.clone();
+    edited
+        .pointer_mut(pointer)
+        .and_then(Value::as_array_mut)
+        .expect("a sequence")
+        .remove(index);
+    edited
+}
+
+// An edit that removes a keyed item changes none of the item's `immutable` fields. The board's
+// first archived column holds an `immutable` title and its first card an `immutable` done, and
+// each kind of writer removes the column and, apart, the card. A writer whose changes to the
+// title need approval removes the column without approval.
+#[test]
+fn an_edit_that_removes_a_keyed_item_changes_none_of_its_immutable_fields() {
+    let base = wire_document(BOARD);
+    let without_column = removed(&base, "/archive", 0);
+    let without_card = removed(&base, "/archive/0/cards", 0);
+
+    for (client, kind) in [&without_column, &without_card]
+        .into_iter()
+        .flat_map(|client| KINDS.map(|kind| (client, kind)))
+    {
+        let conflicts = conflicting_field_paths(BOARD, &base, client, &base, kind);
+        assert!(conflicts.is_empty(), "{kind:?}: {conflicts:?}");
+    }
+    let proposing = board_whose_agents_propose_an_archived_title();
+    let by_an_agent =
+        conflicting_field_paths(proposing, &base, &without_column, &base, ActorKind::Agent);
+    assert!(by_an_agent.is_empty(), "{by_an_agent:?}");
+}
+
 #[test]
 fn an_immutable_field_of_a_keyed_item_the_base_holds_refuses_any_change() {
     let base = wire_document(BOARD);
