@@ -101,7 +101,9 @@ export interface LiveDocument<TDraft, TTextFieldPath extends string = string> {
   /**
    * The document's session in the runtime. `undefined` until the store's
    * state arrives and while the store holds no such document. The session of
-   * a document whose history the store replaced is a new one.
+   * a document whose history the store replaced is a new one. The document
+   * names no session the runtime has closed, so a listener of the runtime
+   * reads this session whenever the runtime tells of a change.
    */
   readonly session: AuthoringSessionHandle<TDraft, TTextFieldPath> | undefined;
   /**
@@ -238,11 +240,11 @@ implements LiveDocument<TDraft, TTextFieldPath> {
     const watch = this.#watch;
     this.#watch = undefined;
     const { runtime } = this.#options;
+    this.session = undefined;
     runtime.detachController(this.resource);
     if (runtime.session(this.resource)?.status === "clean") {
       runtime.remove(this.resource);
     }
-    this.session = undefined;
     await watch?.unsubscribe();
   }
 
@@ -254,8 +256,8 @@ implements LiveDocument<TDraft, TTextFieldPath> {
     const { runtime, replicas } = this.#options;
     const before = this.session;
     if (state === null) {
-      runtime.remove(this.resource);
       this.session = undefined;
+      runtime.remove(this.resource);
       this.#refused = null;
       this.#unaccepted = undefined;
     } else {
@@ -292,6 +294,8 @@ implements LiveDocument<TDraft, TTextFieldPath> {
           this.session.adoptAccepted(accepted);
         }
       } else if (state.replaces_held) {
+        // The runtime closes the session of the history it replaces before it holds the new one.
+        this.session = undefined;
         this.session = runtime.replaceHistory(this.resource, {
           create: controller,
           acceptedRevision: state.accepted_frontier_base64
