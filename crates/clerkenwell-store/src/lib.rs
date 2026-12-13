@@ -57,6 +57,7 @@ mod version;
 
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use clerkenwell_doc::{CollaborationReplica, CollaborationReplicaError};
+pub use clerkenwell_doc::{TextAffinity, TextPlace};
 use clerkenwell_events::{
     ActorKind, ChangeCursor, ChangeData, ChangeEvent, ChangeFeed, ChangeKind, Principal,
 };
@@ -1320,6 +1321,48 @@ impl CollaborationService {
                 .accepted_frontier_base64(),
             summary: CollaborationDocumentSummary::of(&resident),
         }))
+    }
+
+    /// An anchor at `offset`, in UTF-16 code units, of the declared text
+    /// field `field_path` of `document`'s accepted state, holding to the
+    /// character `affinity` names. The anchor resolves to its place after
+    /// edits before it, in the store and in a client's replica of the
+    /// document.
+    pub fn text_anchor(
+        &self,
+        plan: &'static GeneratedCollaborationEntitySpec,
+        document: &CollaborationDocumentId,
+        field_path: &str,
+        identities: &HashMap<String, String>,
+        offset: usize,
+        affinity: TextAffinity,
+    ) -> StoreResult<String> {
+        let resident = self
+            .read_envelope(document)?
+            .ok_or_else(|| not_stored(document))?;
+        Self::replica(plan, document, &resident)?
+            .text_anchor(field_path, identities, offset, affinity)
+            .map_err(|error| replica_error(document, error))
+    }
+
+    /// The place `anchor` names in the declared text field `field_path` of
+    /// `document`'s accepted state, or `None` when the document's history
+    /// holds no character the anchor holds to: an anchor made in another
+    /// incarnation of the document.
+    pub fn resolve_text_anchor(
+        &self,
+        plan: &'static GeneratedCollaborationEntitySpec,
+        document: &CollaborationDocumentId,
+        field_path: &str,
+        identities: &HashMap<String, String>,
+        anchor: &str,
+    ) -> StoreResult<Option<TextPlace>> {
+        let resident = self
+            .read_envelope(document)?
+            .ok_or_else(|| not_stored(document))?;
+        Self::replica(plan, document, &resident)?
+            .resolve_text_anchor(field_path, identities, anchor)
+            .map_err(|error| replica_error(document, error))
     }
 
     /// Stores `envelope` for a document that has none, and returns the
@@ -3644,6 +3687,20 @@ fn replica_error(
         error @ CollaborationReplicaError::TextCaptureMismatch => {
             StoreError::invalid_request(error.to_string()).with_data(serde_json::json!({
                 "code": "collaboration_text_mismatch",
+                "entity": document.entity,
+                "resource_id": document.resource_id,
+            }))
+        }
+        error @ CollaborationReplicaError::InvalidOffset { .. } => {
+            StoreError::invalid_request(error.to_string()).with_data(serde_json::json!({
+                "code": "invalid_text_offset",
+                "entity": document.entity,
+                "resource_id": document.resource_id,
+            }))
+        }
+        error @ CollaborationReplicaError::InvalidAnchor(_) => {
+            StoreError::invalid_request(error.to_string()).with_data(serde_json::json!({
+                "code": "invalid_text_anchor",
                 "entity": document.entity,
                 "resource_id": document.resource_id,
             }))

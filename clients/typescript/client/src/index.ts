@@ -171,6 +171,7 @@ export type {
   TextLineValue,
   TextMarkEdit,
   TextMarks,
+  TextPlace,
   TextRange,
   TextSelection
 } from "./text-binding.js";

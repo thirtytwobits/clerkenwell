@@ -349,6 +349,46 @@ impl TypeScriptReplica<'_> {
             }),
         );
     }
+
+    /// An anchor the field's text binding makes at a UTF-16 offset, holding
+    /// to the character before the place (`-1`) or after it (`1`).
+    pub fn text_anchor(
+        &self,
+        field: &str,
+        identities: &HashMap<String, String>,
+        utf16_offset: usize,
+        affinity: i8,
+    ) -> String {
+        string(self.call(
+            "textAnchor",
+            json!({
+                "field": field,
+                "identities": identities,
+                "offset": utf16_offset,
+                "affinity": affinity,
+            }),
+        ))
+    }
+
+    /// The UTF-16 offset of the place `anchor` names in the field's text, and
+    /// whether the character the anchor holds to is deleted.
+    pub fn resolve_text_anchor(
+        &self,
+        field: &str,
+        identities: &HashMap<String, String>,
+        anchor: &str,
+    ) -> Option<(usize, bool)> {
+        let place = self.call(
+            "resolveTextAnchor",
+            json!({ "field": field, "identities": identities, "anchor": anchor }),
+        );
+        (!place.is_null()).then(|| {
+            (
+                place["offset"].as_u64().expect("an offset") as usize,
+                place["deleted"].as_bool().expect("whether deleted"),
+            )
+        })
+    }
 }
 
 fn string(value: Value) -> String {

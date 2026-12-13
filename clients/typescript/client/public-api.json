@@ -118,6 +118,7 @@
     "TextLineValue",
     "TextMarkEdit",
     "TextMarks",
+    "TextPlace",
     "TextRange",
     "TextSelection",
     "Timers",

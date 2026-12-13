@@ -43,6 +43,8 @@ type Request =
   | { readonly op: "captureText"; readonly replica: string; readonly field: string; readonly identities: Identities }
   | { readonly op: "readText"; readonly replica: string; readonly field: string; readonly identities: Identities }
   | { readonly op: "insertText"; readonly replica: string; readonly field: string; readonly identities: Identities; readonly offset: number; readonly text: string }
+  | { readonly op: "textAnchor"; readonly replica: string; readonly field: string; readonly identities: Identities; readonly offset: number; readonly affinity: -1 | 1 }
+  | { readonly op: "resolveTextAnchor"; readonly replica: string; readonly field: string; readonly identities: Identities; readonly anchor: string }
   | { readonly op: "policyConflicts"; readonly entity: string; readonly base: object; readonly client: object; readonly current: object; readonly kind: CollaborationWriterKind }
   | { readonly op: "typeCheck"; readonly documents: readonly EntityDocument[]; readonly conditions: readonly string[] };
 
@@ -278,6 +280,10 @@ function handle(request: Request): unknown {
       });
       return null;
     }
+    case "textAnchor":
+      return text(request).anchor(request.offset, request.affinity);
+    case "resolveTextAnchor":
+      return text(request).resolve(request.anchor);
     case "policyConflicts":
       return conflictingFieldPaths(
         plan(request.entity),

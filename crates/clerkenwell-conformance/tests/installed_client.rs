@@ -170,6 +170,7 @@ fn a_consumer_drives_conformance_against_the_client_it_installed() {
     conformance.identities();
     conformance.concurrent_edits();
     conformance.concurrent_typing();
+    conformance.text_anchors();
     conformance.offline_reconnect();
     conformance.text_consumption();
     conformance.conflict_policy();

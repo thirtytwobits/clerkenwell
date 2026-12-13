@@ -30,6 +30,9 @@
   `CollaborationStorageKind` holds `"tree"` and `"treeParent"`. Code that matches every storage
   kind handles the two.
 - `TextBinding` holds `group`. Code that implements the interface provides it.
+- `TextBinding` holds `anchor` and `resolve`. Code that implements the interface provides them.
+- `CollaborationReplicaError` holds `InvalidOffset` and `InvalidAnchor`. Code that matches every
+  error handles them.
 - `TextBinding` holds `holdsMarks` and `readMarks`, and `TextBindingChange` holds
   `marksChanged`. Code that implements the interface provides them.
 - `GeneratedCollaborationValueCodec` holds `RichText`, `@clerkenwell/client`'s
@@ -57,6 +60,12 @@
 
 ### Added
 
+- An anchor names a place in a text field and resolves to the place's offset after edits before
+  it, in either language and any replica of the document's history. An anchor holds to the
+  character before its place or the character after it, and resolves to where the character was
+  once it is deleted. `CollaborationReplica::text_anchor`, `CollaborationService::text_anchor`
+  and `TextBinding.anchor` make an anchor; `resolve_text_anchor` and `TextBinding.resolve`
+  resolve one, to no place when it was made in another incarnation of the document.
 - Each session of a `ProjectionServer` is carried by a connection of its own, which its requests
   reach the host on. `ProjectionHost::disconnected` tells the host a session has ended, once every
   command the session started has run. `ProjectionServer::shut_down` resolves once the host has

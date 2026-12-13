@@ -68,6 +68,11 @@ fn every_document_typescript_materialises_is_a_value_of_its_generated_document_t
 }
 
 #[test]
+fn an_anchor_either_language_makes_resolves_in_both() {
+    Conformance::start(&bindings()).text_anchors();
+}
+
+#[test]
 fn each_language_reads_the_marks_of_a_rich_text_the_other_wrote() {
     Conformance::start(&bindings()).rich_text();
 }

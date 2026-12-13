@@ -6,6 +6,7 @@
  * main entry never loads the CRDT runtime.
  */
 import {
+  Cursor as RuntimeCursor,
   decodeFrontiers,
   decodeImportBlobMeta,
   encodeFrontiers,
@@ -37,6 +38,7 @@ import {
   type TextBindingChange,
   type TextEdit,
   type TextMarks,
+  type TextPlace,
   type TextSelection
 } from "./text-binding.js";
 import {
@@ -995,6 +997,29 @@ function insertedEmbeds(changes: readonly TextEdit[]): number[] {
   return offsets;
 }
 
+/** The form of an anchor that resolves through the position it holds. */
+const ANCHOR_HELD = 0;
+/** The form of an anchor at the start of its text. */
+const ANCHOR_START = 1;
+
+const isHighSurrogate = (code: number) => code >= 0xd800 && code <= 0xdbff;
+const isLowSurrogate = (code: number) => code >= 0xdc00 && code <= 0xdfff;
+
+/** Whether `offset` falls between the two code units of one character of `text`. */
+function splitsCharacter(text: string, offset: number): boolean {
+  return isHighSurrogate(text.charCodeAt(offset - 1)) && isLowSurrogate(text.charCodeAt(offset));
+}
+
+/** The UTF-16 width of the character of `text` that starts at `offset`. */
+function characterWidthAt(text: string, offset: number): number {
+  return isHighSurrogate(text.charCodeAt(offset)) ? 2 : 1;
+}
+
+/** The UTF-16 width of the character of `text` that ends at `offset`. */
+function characterWidthBefore(text: string, offset: number): number {
+  return isLowSurrogate(text.charCodeAt(offset - 1)) && offset >= 2 ? 2 : 1;
+}
+
 function applyTextRanges(text: LoroText, changes: readonly TextEdit[]): void {
   for (const change of [...changes].reverse()) {
     if (change.to > change.from) text.delete(change.from, change.to - change.from);
@@ -1125,6 +1150,50 @@ class LoroFieldTextBinding implements TextBinding {
       : { ranges: [], lines: [], embeds: [] };
   }
   get holdsMarks(): boolean { return this.rich; }
+  anchor(offset: number, affinity: -1 | 1): string {
+    this.requireAvailable();
+    const text = this.text.toString();
+    if (!Number.isInteger(offset) || offset < 0 || offset > text.length || splitsCharacter(text, offset)) {
+      throw new Error(`Offset ${offset} is not a place in a text of ${text.length} UTF-16 code units.`);
+    }
+    const [form, cursor] = affinity === -1
+      ? offset === 0
+        ? [ANCHOR_START, this.text.getCursor(0, -1)]
+        : [ANCHOR_HELD, this.text.getCursor(offset - characterWidthBefore(text, offset), 1)]
+      : [ANCHOR_HELD, this.text.getCursor(offset, offset === text.length ? 1 : -1)];
+    if (cursor === undefined) throw new Error("The bound text belongs to no document.");
+    const position = cursor.encode();
+    const encoded = new Uint8Array(position.length + 1);
+    encoded[0] = form;
+    encoded.set(position, 1);
+    return bytesToBase64(encoded);
+  }
+  resolve(anchor: string): TextPlace | null {
+    this.requireAvailable();
+    const invalid = (reason: string) => new Error(`Invalid text anchor: ${reason}.`);
+    let bytes: Uint8Array;
+    try {
+      bytes = base64ToBytes(anchor);
+    } catch {
+      throw invalid("an anchor is base64");
+    }
+    if (bytes.length === 0) throw invalid("an anchor names its form");
+    let cursor: Cursor;
+    try {
+      cursor = RuntimeCursor.decode(bytes.subarray(1));
+    } catch {
+      throw invalid("an anchor holds a position");
+    }
+    if (cursor.containerId() !== this.text.id) throw invalid("the anchor names a place in another text");
+    if (bytes[0] === ANCHOR_START) return { offset: 0, deleted: false };
+    if (bytes[0] !== ANCHOR_HELD) throw invalid("an anchor's form is one this release reads");
+    const found = this.doc.getCursorPos(cursor);
+    if (found === undefined) return null;
+    const deleted = found.update !== undefined;
+    const after = cursor.pos() !== undefined && !deleted && found.side === 1;
+    const offset = after ? found.offset + characterWidthAt(this.text.toString(), found.offset) : found.offset;
+    return { offset, deleted };
+  }
   private get rich(): boolean { return this.options.field.value.codec === "richText"; }
   subscribe(listener: (change: TextBindingChange) => void): () => void {
     this.requireAvailable();
