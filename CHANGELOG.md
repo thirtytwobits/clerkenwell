@@ -70,6 +70,8 @@
 
 ### Added
 
+- `Definition::json_schema` gives a `$defs` entry as JSON Schema, with each entry it reaches, as
+  the generated schema constants write a reference to the entry.
 - An anchor names a place in a text field and resolves to the place's offset after edits before
   it, in either language and any replica of the document's history. An anchor holds to the
   character before its place or the character after it, and resolves to where the character was

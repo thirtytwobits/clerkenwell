@@ -21,10 +21,16 @@ use crate::schema::{is_externally_tagged, local_reference_name};
 /// definition it resolves to, with the `$defs` entries that definition
 /// reaches, in the definition's order.
 pub(crate) fn schema_document(definition: &Definition, reference: &Object) -> Json {
-    let root = def(
-        definition,
-        local_reference_name(reference.get("$ref")).expect("validation resolved the reference"),
-    );
+    let name =
+        local_reference_name(reference.get("$ref")).expect("validation resolved the reference");
+    named_schema_document(definition, name).expect("validation resolved the reference")
+}
+
+/// The JSON Schema document of the `$defs` entry `name`: the entry as JSON
+/// Schema, with the `$defs` entries it reaches, in the definition's order.
+/// None when the definition declares no entry `name`.
+pub(crate) fn named_schema_document(definition: &Definition, name: &str) -> Option<Json> {
+    let root = definition.def(name)?;
     let mut reached = HashSet::new();
     let mut pending = vec![root];
     while let Some(schema) = pending.pop() {
@@ -45,7 +51,7 @@ pub(crate) fn schema_document(definition: &Definition, reference: &Object) -> Js
     if !defs.is_empty() {
         document.insert("$defs", Json::Object(defs));
     }
-    Json::Object(document)
+    Some(Json::Object(document))
 }
 
 fn def<'d>(definition: &'d Definition, name: &str) -> &'d Object {

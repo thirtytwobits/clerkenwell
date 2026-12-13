@@ -3,6 +3,8 @@
 A definition's `$defs` entries are JSON Schema in a subset each binding renders exactly. A
 schema outside it is refused at validation or generation, never widened to `unknown`.
 `clerkenwell-codegen` imports JSON Schema written by other tools into the same subset.
+`Definition::json_schema` gives an entry as JSON Schema, with each entry it reaches, as the
+generated schema constants write a reference to the entry.
 
 ## The subset
 

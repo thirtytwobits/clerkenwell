@@ -86,6 +86,14 @@ impl Definition {
         Definition::from_json(crate::schema_imports::compose(document, schemas)?)
     }
 
+    /// The JSON Schema document of the `$defs` entry `name`: the entry as JSON
+    /// Schema, with each `$defs` entry it reaches, as the generated schema
+    /// constants write a reference to the entry. None when the definition
+    /// declares no entry `name`.
+    pub fn json_schema(&self, name: &str) -> Option<serde_json::Value> {
+        crate::json_schema::named_schema_document(self, name).map(|document| document.to_serde())
+    }
+
     /// Validates `document` against the meta-schema and the semantic rules.
     pub(crate) fn from_json(document: Json) -> Result<Definition> {
         validate::check_meta_schema(&document)?;
