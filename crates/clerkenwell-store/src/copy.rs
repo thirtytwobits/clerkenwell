@@ -62,8 +62,8 @@ impl CollaborationService {
     /// every document this store holds and removes from `target` each
     /// document this store does not hold.
     ///
-    /// For each document, the copy stages the journal blocks `target` lacks,
-    /// oldest first, and then keeps the envelope, so `target` at no point
+    /// For each document, the copy supplies the missing journal blocks
+    /// with the envelope, so `target` at no point
     /// holds an envelope whose journal it lacks. An envelope of this store
     /// that does not name its document is refused, and `target` keeps what it
     /// held for that document. A copy that fails is run
@@ -112,8 +112,8 @@ impl CollaborationService {
     /// journal, the attribution and the proposals of each document this
     /// store holds, and journals its own changes after them.
     ///
-    /// For each document, the copy stages the journal's blocks, oldest first,
-    /// and then keeps the envelope, so `target` at no point holds an envelope
+    /// For each document, the copy supplies the journal's blocks
+    /// with the envelope, so `target` at no point holds an envelope
     /// whose journal it lacks. Each envelope the copy keeps logs, in
     /// `target`'s change log, every event of its journal. A document `target`
     /// already holds is refused, and `target` keeps what it held for that
@@ -126,20 +126,23 @@ impl CollaborationService {
                     continue;
                 };
                 let (document, head) = identified(self.storage.as_ref(), &source, &kept.bytes)?;
-                let (bytes, events) = match head {
+                let (bytes, journal) = match head {
                     Some(head) => {
                         let (head, journal) = self.journal_as(&document, &head, name)?;
-                        for (digest, block) in &journal.blocks {
-                            target.stage_history(&document, *digest, block)?;
-                        }
                         let bytes = history::with_head(&document, &source, &kept.bytes, head)?;
-                        (bytes, journal.events)
+                        (bytes, journal)
                     }
-                    None => (kept.bytes, Vec::new()),
+                    None => (kept.bytes, history::JournalSince::default()),
                 };
-                target
-                    .compare_and_swap(&document, None, &bytes, &events)?
-                    .ok_or_else(|| held(&document))?;
+                write_one(
+                    target,
+                    &document,
+                    None,
+                    &bytes,
+                    &journal.events,
+                    &journal.blocks,
+                )?
+                .ok_or_else(|| held(&document))?;
             }
         }
         Ok(())
@@ -196,12 +199,15 @@ impl CollaborationService {
             }
             None => history::JournalSince::default(),
         };
-        for (digest, block) in &since.blocks {
-            target.stage_history(document, *digest, block)?;
-        }
-        target
-            .compare_and_swap(document, version, &kept.bytes, &since.events)?
-            .map(|_| ())
-            .ok_or_else(|| moved(document))
+        write_one(
+            target,
+            document,
+            version,
+            &kept.bytes,
+            &since.events,
+            &since.blocks,
+        )?
+        .map(|_| ())
+        .ok_or_else(|| moved(document))
     }
 }

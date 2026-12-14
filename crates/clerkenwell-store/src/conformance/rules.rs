@@ -738,12 +738,14 @@ pub fn a_write_of_several_envelopes_makes_each_of_its_writes(harness: &dyn Harne
         .port
         .compare_and_write(&[
             EnvelopeWrite::Keep {
+                history: &[],
                 document: &replaced,
                 expected: Some(&first),
                 bytes: b"second",
                 changes: &[],
             },
             EnvelopeWrite::Keep {
+                history: &[],
                 document: &made,
                 expected: None,
                 bytes: b"made",
@@ -779,18 +781,21 @@ pub fn a_write_of_several_envelopes_with_a_stale_part_changes_nothing(harness: &
     let kept = before(&fixture);
 
     let stale_keep = EnvelopeWrite::Keep {
+        history: &[],
         document: &stale,
         expected: Some(&first),
         bytes: b"lost",
         changes: &[],
     };
     let current_keep = EnvelopeWrite::Keep {
+        history: &[],
         document: &current,
         expected: Some(&held),
         bytes: b"lost",
         changes: &[position("one", 1)],
     };
     let absent_keep = EnvelopeWrite::Keep {
+        history: &[],
         document: &absent,
         expected: None,
         bytes: b"lost",
@@ -830,6 +835,7 @@ pub fn a_kept_write_of_several_envelopes_logs_its_parts_in_order(harness: &dyn H
         .port
         .compare_and_write(&[
             EnvelopeWrite::Keep {
+                history: &[],
                 document: &second,
                 expected: None,
                 bytes: b"made",
@@ -840,6 +846,7 @@ pub fn a_kept_write_of_several_envelopes_logs_its_parts_in_order(harness: &dyn H
                 expected: &removed,
             },
             EnvelopeWrite::Keep {
+                history: &[],
                 document: &first,
                 expected: fixture.kept(&first).map(|kept| kept.version).as_deref(),
                 bytes: b"second",
@@ -1112,4 +1119,89 @@ pub fn reads_change_nothing(harness: &dyn Harness) {
         }
     }
     assert_eq!(state(), before);
+}
+
+/// Batch reads preserve request order and repetitions, including absent documents.
+pub fn a_batch_keeps_history_with_its_heads(harness: &dyn Harness) {
+    let fixture = Fixture::new(harness);
+    let (a, b, c) = (note("a"), task("b"), note("missing"));
+    let left = [(digest(b"left"), b"left".to_vec())];
+    let right = [(digest(b"right"), b"right".to_vec())];
+    let port = &fixture.port;
+    port.compare_and_write(&[
+        EnvelopeWrite::Keep {
+            document: &a,
+            expected: None,
+            bytes: b"A",
+            changes: &[],
+            history: &left,
+        },
+        EnvelopeWrite::Keep {
+            document: &b,
+            expected: None,
+            bytes: b"B",
+            changes: &[],
+            history: &right,
+        },
+    ])
+    .unwrap()
+    .expect("both heads");
+    let sources = [&b, &c, &a, &b].map(|doc| port.source(doc));
+    assert_eq!(
+        port.read_many(&sources).unwrap(),
+        [fixture.kept(&b), None, fixture.kept(&a), fixture.kept(&b)]
+    );
+    assert_eq!(
+        port.history_blocks(&[(&b, right[0].0), (&a, left[0].0), (&b, right[0].0)])
+            .unwrap(),
+        [b"right".to_vec(), b"left".to_vec(), b"right".to_vec()]
+    );
+    assert!(port
+        .history_blocks(&[(&b, right[0].0), (&a, digest(b"missing"))])
+        .is_err());
+}
+
+/// A late conflict or a bad digest leaves every head, log entry and block untouched.
+pub fn a_refused_batch_stages_no_history(harness: &dyn Harness) {
+    let fixture = Fixture::new(harness);
+    let (a, b) = (note("a"), task("b"));
+    let v = fixture.write(&b, b"old");
+    let before = fixture.log();
+    let left = [(digest(b"left"), b"left".to_vec())];
+    for invalid in [false, true] {
+        let right = [(
+            digest(b"right"),
+            if invalid {
+                b"wrong".to_vec()
+            } else {
+                b"right".to_vec()
+            },
+        )];
+        let result = fixture.port.compare_and_write(&[
+            EnvelopeWrite::Keep {
+                document: &a,
+                expected: None,
+                bytes: b"A",
+                changes: &[],
+                history: &left,
+            },
+            EnvelopeWrite::Keep {
+                document: &b,
+                expected: invalid.then_some(v.as_str()),
+                bytes: b"B",
+                changes: &[],
+                history: &right,
+            },
+        ]);
+        if invalid {
+            assert!(result.is_err());
+        } else {
+            assert!(result.unwrap().is_none());
+        }
+        assert_eq!(fixture.kept(&a), None);
+        assert_eq!(fixture.kept(&b), envelope(&v, b"old"));
+        assert_eq!(fixture.log(), before);
+        assert!(fixture.port.history_block(&a, left[0].0).is_err());
+        assert!(fixture.port.history_block(&b, right[0].0).is_err());
+    }
 }

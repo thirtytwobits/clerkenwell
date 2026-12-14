@@ -88,6 +88,19 @@ entity's replicas, which `CollaborationDrafts` of `@clerkenwell/client/replica` 
 
 ## Document history
 
+A change carries the history blocks each document needs with its conditional write.
+SQLite checks the versions and commits the blocks, envelopes and log in one transaction.
+The file adapter checks all versions under the write lock and makes the blocks durable
+before publishing the change. A change that reads its own journal sees its pending blocks.
+
+`write_together` declares documents the change must write. It takes held versions as
+optimistic bases and fetches missing bases with `read_many`. The final comparison fences
+every declared document. If any version moved, a retry reads fresh bases. A callback may
+run more than once and must keep its effects within the change. `read_documents` returns
+the documents in request order. A caller reading an aggregate across batches can check
+its manifest version afterwards. The independent first links needed to extend held
+journals can be read with `history_blocks`. Following a link can reveal a further read.
+
 A store publishes the document and its newest change event in one fenced write. Each event
 identifies the accepting principal, incarnation, generation and per-document sequence. The diff
 takes the accepted predecessor to the successor. Text offsets count Unicode scalar values.
@@ -119,7 +132,7 @@ has an entry, and no entry names a change the store did not accept.
 
 `CollaborationService::copy_to` copies a store into another storage port, and keeps the copy by
 following the change log from the cursor the copy last reported. For each document the log
-names, the copy stages the journal blocks the target lacks and then keeps the envelope, so the
+names, the copy supplies the journal blocks the target lacks with the envelope, so the
 target holds no envelope whose journal it lacks. A copy without a cursor copies every document. A
 service opened on the target under the store's name serves what the store serves. A copy refuses
 an envelope of the store that does not name its document.
@@ -127,7 +140,7 @@ an envelope of the store that does not name its document.
 `CollaborationService::copy_as` copies a store into another storage port as a store of another
 name. Each change of a document's journal names that store as its source and is otherwise the
 change the first store holds, and a service opened on the target under the name serves each
-document the first store holds. The copy stages a journal's blocks and then keeps the envelope,
+document the first store holds. The copy supplies a journal's blocks with its envelope,
 and refuses a document the target already holds.
 
 `CollaborationService::compare` reports each document whose state differs between a store and a

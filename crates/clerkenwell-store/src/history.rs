@@ -19,6 +19,19 @@ pub(crate) struct HistoryNode {
 }
 
 impl HistoryNode {
+    // The first block needed to build the next skip link, if any. A new
+    // link spanning two events can use the head's previous digest directly.
+    pub(super) fn append_read(&self) -> Option<[u8; 32]> {
+        let current = self.event.data.sequence;
+        let next = current.checked_add(1)?;
+        let target = next & current;
+        if target > 0 && next - target > 2 {
+            self.previous
+        } else {
+            None
+        }
+    }
+
     pub(super) fn first(mut event: ChangeEvent) -> Self {
         event.data.sequence = 1;
         Self {
@@ -142,7 +155,7 @@ pub(super) fn identify(bytes: &[u8]) -> Option<(CollaborationDocumentId, Option<
 #[derive(Default)]
 pub(super) struct JournalSince {
     /// Each block the other store lacks, under its digest, oldest first.
-    pub blocks: Vec<([u8; 32], Vec<u8>)>,
+    pub blocks: Vec<HistoryBlock>,
     /// The position of each event the other store's journal lacks, oldest
     /// first.
     pub events: Vec<JournalPosition>,
@@ -212,6 +225,7 @@ impl DocumentWatch {
 /// read from the storage and checked against its digest and its place.
 #[derive(Clone, Copy)]
 pub(super) struct Journals<'a> {
+    pub pending: &'a [HistoryBlock],
     pub storage: &'a dyn CollaborationStoragePort,
     pub source: &'a str,
 }
@@ -307,7 +321,10 @@ impl Journals<'_> {
         digest: [u8; 32],
         sequence: u64,
     ) -> StoreResult<(Vec<u8>, HistoryNode)> {
-        let bytes = self.storage.history_block(doc, digest)?;
+        let bytes = match self.pending.iter().rev().find(|(key, _)| *key == digest) {
+            Some((_, bytes)) => bytes.clone(),
+            None => self.storage.history_block(doc, digest)?,
+        };
         if Sha256::digest(&bytes)[..] != digest {
             return Err(corrupt_state(doc, "history checksum mismatch"));
         }
@@ -402,6 +419,7 @@ impl CollaborationService {
     /// The journals this store's storage keeps.
     pub(super) fn journals(&self) -> Journals<'_> {
         Journals {
+            pending: &[],
             storage: self.storage.as_ref(),
             source: &self.source,
         }
@@ -437,15 +455,6 @@ impl CollaborationService {
         known: Option<&ChangeEvent>,
     ) -> StoreResult<JournalSince> {
         self.journals().journal_since(doc, head, known)
-    }
-
-    fn ancestor_link(
-        &self,
-        doc: &CollaborationDocumentId,
-        head: &HistoryNode,
-        target: u64,
-    ) -> StoreResult<[u8; 32]> {
-        self.journals().ancestor_link(doc, head, target)
     }
 
     fn seek(
@@ -567,6 +576,7 @@ impl CollaborationService {
         doc: &CollaborationDocumentId,
         previous: Option<&HistoryNode>,
         mut event: ChangeEvent,
+        blocks: &mut Vec<HistoryBlock>,
     ) -> StoreResult<HistoryNode> {
         let Some(node) = previous else {
             return Ok(HistoryNode::first(event));
@@ -589,11 +599,17 @@ impl CollaborationService {
         let sequence = event.data.sequence;
         let skip_to = sequence & (sequence - 1);
         if skip_to > 0 && skip_to < sequence - 1 {
-            skip = Some(self.ancestor_link(doc, node, skip_to)?);
+            skip = Some(
+                Journals {
+                    pending: blocks,
+                    ..self.journals()
+                }
+                .ancestor_link(doc, node, skip_to)?,
+            );
         }
         let bytes = serde_json::to_vec(node).map_err(encoding)?;
         let digest = Sha256::digest(&bytes).into();
-        self.storage.stage_history(doc, digest, &bytes)?;
+        blocks.push((digest, bytes));
         Ok(HistoryNode {
             event,
             previous: Some(digest),
@@ -970,6 +986,7 @@ impl CollaborationService {
         node: HistoryNode,
         removed: Option<Removed>,
         journalled: &[JournalPosition],
+        blocks: &[HistoryBlock],
     ) -> StoreResult<bool> {
         let bytes = serde_json::to_vec(&Tombstone {
             deleted_history: node.clone(),
@@ -977,10 +994,15 @@ impl CollaborationService {
             removed,
         })
         .map_err(encoding)?;
-        if self
-            .storage
-            .compare_and_swap(doc, Some(version), &bytes, journalled)?
-            .is_none()
+        if write_one(
+            self.storage.as_ref(),
+            doc,
+            Some(version),
+            &bytes,
+            journalled,
+            blocks,
+        )?
+        .is_none()
         {
             return Ok(false);
         }

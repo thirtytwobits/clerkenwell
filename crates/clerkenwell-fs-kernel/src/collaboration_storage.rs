@@ -373,6 +373,18 @@ impl FileCollaborationStorage {
         }
     }
 
+    fn keep_block(&self, directory: &Place, name: &str, bytes: &[u8]) -> StoreResult<()> {
+        if let Some(existing) = directory.read_optional(name)? {
+            if existing != bytes {
+                return Err(StoreError::internal(
+                    "Stored history block failed checksum validation.",
+                ));
+            }
+            return directory.sync(self.durability, "the history block");
+        }
+        directory.write(self.durability, name, bytes)
+    }
+
     /// `entity`'s directory, or `None` when there is none, refused when it is a link or names
     /// another entity.
     fn entity_dir(&self, entity: &str) -> StoreResult<Option<Place>> {
@@ -699,6 +711,7 @@ impl CollaborationStoragePort for FileCollaborationStorage {
         &self,
         writes: &[EnvelopeWrite<'_>],
     ) -> StoreResult<Option<Vec<Option<String>>>> {
+        EnvelopeWrite::validate_history(writes)?;
         self.writing(|log| {
             let mut directories = Vec::with_capacity(writes.len());
             let mut stands = true;
@@ -723,6 +736,13 @@ impl CollaborationStoragePort for FileCollaborationStorage {
                     directory.sync(self.durability, "the envelope")?;
                 }
                 return Ok(None);
+            }
+            for (write, directory) in writes.iter().zip(&directories) {
+                if let Some(directory) = directory {
+                    for (digest, bytes) in write.history() {
+                        self.keep_block(directory, &history_filename(*digest), bytes)?;
+                    }
+                }
             }
             let versions: Vec<Option<String>> = writes
                 .iter()
@@ -779,15 +799,7 @@ impl CollaborationStoragePort for FileCollaborationStorage {
             Some(directory) if directory.read_optional(ENTITY_FILE)?.is_some() => directory,
             _ => self.writing(|_| self.claim_entity(&document.entity))?,
         };
-        if let Some(existing) = directory.read_optional(&name)? {
-            if existing != bytes {
-                return Err(StoreError::internal(
-                    "Stored history block failed checksum validation.",
-                ));
-            }
-            return directory.sync(self.durability, "the history block");
-        }
-        directory.write(self.durability, &name, bytes)
+        self.keep_block(&directory, &name, bytes)
     }
 
     fn history_block(

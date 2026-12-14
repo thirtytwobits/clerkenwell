@@ -665,6 +665,9 @@ impl JournalPosition {
     }
 }
 
+/// An immutable journal block, paired with the SHA-256 digest of its bytes.
+pub type HistoryBlock = ([u8; 32], Vec<u8>);
+
 /// One document's part of a [`CollaborationStoragePort::compare_and_write`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EnvelopeWrite<'a> {
@@ -677,6 +680,9 @@ pub enum EnvelopeWrite<'a> {
         expected: Option<&'a str>,
         bytes: &'a [u8],
         changes: &'a [JournalPosition],
+        /// Blocks the new head needs, oldest first. A port verifies their
+        /// digests and makes them durable by the time it publishes the head.
+        history: &'a [HistoryBlock],
     },
     /// Removes `document`'s envelope at the version `expected`, and logs one
     /// entry, which names no position.
@@ -708,6 +714,24 @@ impl<'a> EnvelopeWrite<'a> {
             Self::Keep { bytes, .. } => Some(bytes),
             Self::Remove { .. } => None,
         }
+    }
+
+    /// The journal blocks carried by this write.
+    pub fn history(&self) -> &'a [HistoryBlock] {
+        match self {
+            Self::Keep { history, .. } => history,
+            Self::Remove { .. } => &[],
+        }
+    }
+
+    /// Refuses a batch with a block whose bytes do not match its digest.
+    pub fn validate_history(writes: &[Self]) -> StoreResult<()> {
+        for (digest, bytes) in writes.iter().flat_map(Self::history) {
+            if Sha256::digest(bytes)[..] != *digest {
+                return Err(StoreError::internal("Invalid history block digest."));
+            }
+        }
+        Ok(())
     }
 
     /// The position each entry the write logs names, in order.
@@ -760,6 +784,24 @@ pub trait CollaborationStoragePort: std::fmt::Debug + Send + Sync {
     /// The envelope kept at `source`, or `None` when none is.
     fn read(&self, source: &str) -> StoreResult<Option<StoredEnvelope>>;
 
+    /// One result per source in request order, including missing and repeated
+    /// sources. A remote port can fetch the set in one request. Each returned
+    /// version fences its own bytes. The set need not share a snapshot.
+    fn read_many(&self, sources: &[String]) -> StoreResult<Vec<Option<StoredEnvelope>>> {
+        sources.iter().map(|source| self.read(source)).collect()
+    }
+
+    /// The immutable blocks in request order. Every block must exist.
+    fn history_blocks(
+        &self,
+        requests: &[(&CollaborationDocumentId, [u8; 32])],
+    ) -> StoreResult<Vec<Vec<u8>>> {
+        requests
+            .iter()
+            .map(|(doc, digest)| self.history_block(doc, *digest))
+            .collect()
+    }
+
     /// A token, taken without reading the bytes kept at `source`, that differs
     /// from every earlier token for `source` once those bytes change. `None`
     /// when the port cannot vouch for such a token now; the reader then reads
@@ -772,7 +814,11 @@ pub trait CollaborationStoragePort: std::fmt::Debug + Send + Sync {
     /// document. The change log takes the entries of each write, in the order
     /// of `writes`. Returns `None` and changes nothing when the stored
     /// version of any document is not the one its write expects. `writes`
-    /// names each document at most once.
+    /// names each document at most once. Check every history digest before
+    /// publishing any head. A transactional port can commit history, envelopes
+    /// and the log together. A port staging immutable blocks first may leave
+    /// unreachable blocks on interruption, but must never expose a head
+    /// before its history, or stage any blocks on a version mismatch.
     fn compare_and_write(
         &self,
         writes: &[EnvelopeWrite<'_>],
@@ -789,26 +835,7 @@ pub trait CollaborationStoragePort: std::fmt::Debug + Send + Sync {
         bytes: &[u8],
         changes: &[JournalPosition],
     ) -> StoreResult<Option<String>> {
-        let write = EnvelopeWrite::Keep {
-            document,
-            expected,
-            bytes,
-            changes,
-        };
-        match self.compare_and_write(&[write])? {
-            None => Ok(None),
-            Some(versions) => versions
-                .into_iter()
-                .next()
-                .flatten()
-                .map(Some)
-                .ok_or_else(|| {
-                    StoreError::internal(format!(
-                        "The storage port kept the envelope of {}/{} without a version.",
-                        document.entity, document.resource_id
-                    ))
-                }),
-        }
+        write_one(self, document, expected, bytes, changes, &[])
     }
 
     /// Removes `document`'s envelope if its stored version is still
@@ -863,6 +890,37 @@ pub trait CollaborationStoragePort: std::fmt::Debug + Send + Sync {
     /// Discards every audit record from before `unix_ms`, and returns how
     /// many it discarded.
     fn discard_audit_before(&self, unix_ms: u128) -> StoreResult<usize>;
+}
+
+fn write_one<S: CollaborationStoragePort + ?Sized>(
+    storage: &S,
+    document: &CollaborationDocumentId,
+    expected: Option<&str>,
+    bytes: &[u8],
+    changes: &[JournalPosition],
+    history: &[HistoryBlock],
+) -> StoreResult<Option<String>> {
+    let write = EnvelopeWrite::Keep {
+        document,
+        expected,
+        bytes,
+        changes,
+        history,
+    };
+    match storage.compare_and_write(&[write])? {
+        None => Ok(None),
+        Some(versions) => versions
+            .into_iter()
+            .next()
+            .flatten()
+            .map(Some)
+            .ok_or_else(|| {
+                StoreError::internal(format!(
+                    "The storage port kept the envelope of {}/{} without a version.",
+                    document.entity, document.resource_id
+                ))
+            }),
+    }
 }
 
 /// How a service commits imports: the history each envelope keeps, how it
@@ -1209,7 +1267,7 @@ impl CollaborationService {
                 )?;
                 Ok(node.clone())
             }
-            None => self.append_node(doc, None, self.baseline(doc, envelope)?),
+            None => Ok(history::HistoryNode::first(self.baseline(doc, envelope)?)),
         }
     }
 
@@ -1225,7 +1283,7 @@ impl CollaborationService {
             let journalled = [JournalPosition::of(&baseline.event)];
             envelope.history = Some(baseline);
             if self
-                .swap(doc, Some(&read.version), &envelope, &journalled)?
+                .swap(doc, Some(&read.version), &envelope, &journalled, &[])?
                 .is_some()
             {
                 self.journal_wake.send_replace(());
@@ -1330,12 +1388,50 @@ impl CollaborationService {
         let Some(resident) = self.read_envelope(document)? else {
             return Ok(None);
         };
-        Ok(Some(CollaborationDocumentRead {
-            document: (*Self::materialized(plan, document, &resident)?).clone(),
-            accepted_frontier_base64: Self::replica(plan, document, &resident)?
+        self.materialized_read(plan, document, &resident).map(Some)
+    }
+
+    fn materialized_read(
+        &self,
+        plan: &'static GeneratedCollaborationEntitySpec,
+        document: &CollaborationDocumentId,
+        resident: &Resident,
+    ) -> StoreResult<CollaborationDocumentRead> {
+        Ok(CollaborationDocumentRead {
+            document: (*Self::materialized(plan, document, resident)?).clone(),
+            accepted_frontier_base64: Self::replica(plan, document, resident)?
                 .accepted_frontier_base64(),
-            summary: CollaborationDocumentSummary::of(&resident),
-        }))
+            summary: CollaborationDocumentSummary::of(resident),
+        })
+    }
+
+    /// Reads a set in one storage request. Each result corresponds to the
+    /// document in the same position. A caller needing a consistent aggregate
+    /// can check its manifest revision after reading the members.
+    pub fn read_documents(
+        &self,
+        plan: &'static GeneratedCollaborationEntitySpec,
+        documents: &[CollaborationDocumentId],
+    ) -> StoreResult<Vec<Option<CollaborationDocumentRead>>> {
+        let sources: Vec<_> = documents
+            .iter()
+            .map(|doc| self.storage.source(doc))
+            .collect();
+        let rows = self.storage.read_many(&sources)?;
+        if rows.len() != documents.len() {
+            return Err(StoreError::internal("Incomplete envelope batch."));
+        }
+        documents
+            .iter()
+            .zip(&sources)
+            .zip(rows)
+            .map(|((doc, source), row)| {
+                let Some(resident) = self.hold_read(source, Some(doc), None, row)? else {
+                    return Ok(None);
+                };
+                self.materialized_read(plan, doc, &resident).map(Some)
+            })
+            .collect()
     }
 
     /// An anchor at `offset`, in UTF-16 code units, of the declared text
@@ -1393,7 +1489,7 @@ impl CollaborationService {
             if let Some(current) = self.load(&document)? {
                 return Ok(current);
             }
-            if self.swap(&document, None, &envelope, &[])?.is_some() {
+            if self.swap(&document, None, &envelope, &[], &[])?.is_some() {
                 return Ok(envelope);
             }
         }
@@ -1425,7 +1521,18 @@ impl CollaborationService {
         {
             return Ok(Some(held.clone()));
         }
-        let Some(stored) = self.storage.read(source)? else {
+        self.hold_read(source, document, stamp, self.storage.read(source)?)
+    }
+
+    fn hold_read(
+        &self,
+        source: &str,
+        document: Option<&CollaborationDocumentId>,
+        stamp: Option<String>,
+        stored: Option<StoredEnvelope>,
+    ) -> StoreResult<Option<Arc<Resident>>> {
+        let held = self.residency.get(source);
+        let Some(stored) = stored else {
             self.residency.forget(source);
             return Ok(None);
         };
@@ -1502,12 +1609,18 @@ impl CollaborationService {
         expected: Option<&str>,
         envelope: &DurableCollaborationEnvelope,
         journalled: &[JournalPosition],
+        blocks: &[HistoryBlock],
     ) -> StoreResult<Option<Arc<Resident>>> {
         let peers = self.validate_envelope(document, envelope)?;
         let bytes = encode_envelope(envelope)?;
-        let Some(version) = self
-            .storage
-            .compare_and_swap(document, expected, &bytes, journalled)?
+        let Some(version) = write_one(
+            self.storage.as_ref(),
+            document,
+            expected,
+            &bytes,
+            journalled,
+            blocks,
+        )?
         else {
             return Ok(None);
         };
@@ -1597,6 +1710,7 @@ impl CollaborationService {
             .filter(|_| current_envelope.is_some_and(|e| e.history.is_none()))
             .map(|baseline| JournalPosition::of(&baseline.event))
             .collect();
+        let mut blocks = Vec::new();
         let mut closed = None;
         let migrated = current_envelope.is_some_and(|e| e.incarnation != envelope.incarnation);
         if let Some(head) = prior.as_ref().filter(|_| migrated) {
@@ -1604,6 +1718,7 @@ impl CollaborationService {
                 &document,
                 prior.as_ref(),
                 self.terminal(&document, head, &commit.actor)?,
+                &mut blocks,
             )?;
             journalled.push(JournalPosition::of(&terminal.event));
             closed = Some(terminal.event.clone());
@@ -1668,7 +1783,7 @@ impl CollaborationService {
         event.data.diff =
             clerkenwell_doc::document_changes(plan, before.as_deref(), Some(materialized))
                 .map_err(|e| replica_error(&document, e))?;
-        let head = self.append_node(&document, prior.as_ref(), event)?;
+        let head = self.append_node(&document, prior.as_ref(), event, &mut blocks)?;
         journalled.push(JournalPosition::of(&head.event));
         envelope.history = Some(head.clone());
         // Hold the presence read lock through CAS so a subscription and an agent commit have a definite order.
@@ -1680,7 +1795,13 @@ impl CollaborationService {
             if head.event.data.accepted_by.is_none() {
                 presence.check_direct(&document, &commit.actor, envelope.proposal_policy)?;
             }
-            self.swap(&document, expected.as_deref(), &envelope, &journalled)?
+            self.swap(
+                &document,
+                expected.as_deref(),
+                &envelope,
+                &journalled,
+                &blocks,
+            )?
         };
         let Some(accepted) = accepted else {
             return Ok(CollaborationCommitOutcome::Stale);
@@ -2795,14 +2916,22 @@ impl CollaborationService {
             let mut terminal = self.terminal(document, &prior, deletion.actor)?;
             terminal.data.operation_id = deletion.operation_id;
             terminal.intent = deletion.intent;
-            let node = self.append_node(document, Some(&prior), terminal)?;
+            let mut blocks = Vec::new();
+            let node = self.append_node(document, Some(&prior), terminal, &mut blocks)?;
             let journalled: Vec<JournalPosition> = adopted
                 .then(|| JournalPosition::of(&prior.event))
                 .into_iter()
                 .chain([JournalPosition::of(&node.event)])
                 .collect();
             let change = node.event.cursor();
-            if self.write_tombstone(document, &stored.version, node, removed, &journalled)? {
+            if self.write_tombstone(
+                document,
+                &stored.version,
+                node,
+                removed,
+                &journalled,
+                &blocks,
+            )? {
                 return Ok(Some(CollaborationDeletion {
                     version,
                     change,
@@ -3166,11 +3295,18 @@ impl CollaborationService {
         event.data.etag_after = Some(envelope.etag());
         event.data.frontier_before = frontier_before.clone();
         event.data.frontier_after = frontier_before;
-        let head = self.append_node(document, Some(&prior), event)?;
+        let mut blocks = Vec::new();
+        let head = self.append_node(document, Some(&prior), event, &mut blocks)?;
         journalled.push(JournalPosition::of(&head.event));
         envelope.history = Some(head.clone());
         if self
-            .swap(document, Some(&stored.version), &envelope, &journalled)?
+            .swap(
+                document,
+                Some(&stored.version),
+                &envelope,
+                &journalled,
+                &blocks,
+            )?
             .is_none()
         {
             return Err(StoreError::conflict(format!(

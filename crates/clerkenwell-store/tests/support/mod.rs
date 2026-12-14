@@ -331,11 +331,13 @@ impl CollaborationStoragePort for Renamed {
             .iter()
             .map(|write| match *write {
                 EnvelopeWrite::Keep {
+                    history,
                     document,
                     expected,
                     bytes,
                     changes,
                 } => EnvelopeWrite::Keep {
+                    history,
                     document,
                     expected: expected.map(Self::inner_version),
                     bytes,
