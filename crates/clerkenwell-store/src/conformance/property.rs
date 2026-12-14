@@ -308,6 +308,7 @@ impl<'a> Run<'a> {
             .iter()
             .map(|(document, expected, bytes, changes)| match bytes {
                 Some(bytes) => EnvelopeWrite::Keep {
+                    history: &[],
                     document,
                     expected: expected.as_deref(),
                     bytes,

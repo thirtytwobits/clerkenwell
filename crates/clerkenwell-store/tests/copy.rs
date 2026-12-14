@@ -321,6 +321,11 @@ impl CollaborationStoragePort for Stopping {
         &self,
         writes: &[EnvelopeWrite<'_>],
     ) -> StoreResult<Option<Vec<Option<String>>>> {
+        // Fail at each block as well as at publication, even when the port
+        // receives them in the same request.
+        for _ in writes.iter().flat_map(EnvelopeWrite::history) {
+            self.write()?;
+        }
         self.write()?;
         self.kept.compare_and_write(writes)
     }

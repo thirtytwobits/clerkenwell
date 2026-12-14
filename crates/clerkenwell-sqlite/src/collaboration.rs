@@ -101,6 +101,69 @@ impl SqliteCollaborationStorage {
     }
 }
 
+fn insert_block(
+    connection: &rusqlite::Connection,
+    document: &CollaborationDocumentId,
+    digest: [u8; 32],
+    bytes: &[u8],
+) -> StoreResult<()> {
+    connection
+        .execute(
+            "INSERT INTO history_block (entity, resource, digest, bytes)
+                 VALUES (?1, ?2, ?3, ?4) ON CONFLICT DO NOTHING",
+            params![
+                document.entity,
+                document.resource_id,
+                digest.as_slice(),
+                bytes
+            ],
+        )
+        .map_err(failed(format_args!(
+            "stage a history block of {}",
+            source_of(&document.entity, &document.resource_id)
+        )))?;
+    Ok(())
+}
+
+fn read(connection: &rusqlite::Connection, source: &str) -> StoreResult<Option<StoredEnvelope>> {
+    let Some((entity, resource)) = named(source) else {
+        return Ok(None);
+    };
+    connection
+        .query_row(
+            "SELECT version, bytes FROM envelope WHERE entity = ?1 AND resource = ?2",
+            params![entity, resource],
+            |row| {
+                Ok(StoredEnvelope {
+                    version: row.get(0)?,
+                    bytes: row.get(1)?,
+                })
+            },
+        )
+        .optional()
+        .map_err(failed(format_args!("read the envelope at {source}")))
+}
+
+fn history_block(
+    connection: &rusqlite::Connection,
+    document: &CollaborationDocumentId,
+    digest: [u8; 32],
+) -> StoreResult<Vec<u8>> {
+    connection
+        .query_row(
+            "SELECT bytes FROM history_block
+                 WHERE entity = ?1 AND resource = ?2 AND digest = ?3",
+            params![document.entity, document.resource_id, digest.as_slice()],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(failed(format_args!(
+            "read a history block of {}",
+            source_of(&document.entity, &document.resource_id)
+        )))?
+        .ok_or_else(|| StoreError::internal("Missing history block."))
+}
+
 impl CollaborationStoragePort for SqliteCollaborationStorage {
     fn source(&self, document: &CollaborationDocumentId) -> String {
         source_of(&document.entity, &document.resource_id)
@@ -121,23 +184,15 @@ impl CollaborationStoragePort for SqliteCollaborationStorage {
     }
 
     fn read(&self, source: &str) -> StoreResult<Option<StoredEnvelope>> {
-        let Some((entity, resource)) = named(source) else {
-            return Ok(None);
-        };
-        self.database
-            .connection()
-            .query_row(
-                "SELECT version, bytes FROM envelope WHERE entity = ?1 AND resource = ?2",
-                params![entity, resource],
-                |row| {
-                    Ok(StoredEnvelope {
-                        version: row.get(0)?,
-                        bytes: row.get(1)?,
-                    })
-                },
-            )
-            .optional()
-            .map_err(failed(format_args!("read the envelope at {source}")))
+        read(&self.database.connection(), source)
+    }
+
+    fn read_many(&self, sources: &[String]) -> StoreResult<Vec<Option<StoredEnvelope>>> {
+        let connection = self.database.connection();
+        sources
+            .iter()
+            .map(|source| read(&connection, source))
+            .collect()
     }
 
     fn stamp(&self, source: &str) -> StoreResult<Option<String>> {
@@ -159,13 +214,16 @@ impl CollaborationStoragePort for SqliteCollaborationStorage {
         &self,
         writes: &[EnvelopeWrite<'_>],
     ) -> StoreResult<Option<Vec<Option<String>>>> {
+        EnvelopeWrite::validate_history(writes)?;
         let versions: Vec<Option<String>> = writes
             .iter()
             .map(|write| write.bytes().map(sha256_hex))
             .collect();
         let mut connection = self.database.connection();
-        let kept = (|| {
-            let writing = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let kept = (|| -> StoreResult<bool> {
+            let writing = connection
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(failed("start a collaboration write"))?;
             for (write, version) in writes.iter().zip(&versions) {
                 let document = write.document();
                 let changed = match (write.bytes(), write.expected()) {
@@ -189,26 +247,24 @@ impl CollaborationStoragePort for SqliteCollaborationStorage {
                         "DELETE FROM envelope WHERE entity = ?1 AND resource = ?2 AND version = ?3",
                         params![document.entity, document.resource_id, expected],
                     ),
-                }?;
+                }
+                .map_err(failed("write an envelope"))?;
                 // Dropping the transaction rolls back the writes before this one.
                 if changed != 1 {
                     return Ok(false);
                 }
+                for (digest, bytes) in write.history() {
+                    insert_block(&writing, document, *digest, bytes)?;
+                }
                 for position in write.logged() {
-                    log(&writing, document, position.as_ref())?;
+                    log(&writing, document, position.as_ref()).map_err(failed("log a change"))?;
                 }
             }
-            writing.commit()?;
+            writing
+                .commit()
+                .map_err(failed("commit a collaboration write"))?;
             Ok(true)
-        })()
-        .map_err(failed(format_args!(
-            "write the envelopes at {}",
-            writes
-                .iter()
-                .map(|write| self.source(write.document()))
-                .collect::<Vec<_>>()
-                .join(", ")
-        )))?;
+        })()?;
         Ok(kept.then_some(versions))
     }
 
@@ -256,22 +312,7 @@ impl CollaborationStoragePort for SqliteCollaborationStorage {
         if sha256_hex(bytes) != named {
             return Err(StoreError::internal("Invalid history block digest."));
         }
-        self.database
-            .connection()
-            .execute(
-                "INSERT INTO history_block (entity, resource, digest, bytes)
-                 VALUES (?1, ?2, ?3, ?4) ON CONFLICT DO NOTHING",
-                params![
-                    document.entity,
-                    document.resource_id,
-                    digest.as_slice(),
-                    bytes
-                ],
-            )
-            .map_err(failed(format_args!(
-                "stage a history block of {}",
-                self.source(document)
-            )))?;
+        insert_block(&self.database.connection(), document, digest, bytes)?;
         Ok(())
     }
 
@@ -280,20 +321,18 @@ impl CollaborationStoragePort for SqliteCollaborationStorage {
         document: &CollaborationDocumentId,
         digest: [u8; 32],
     ) -> StoreResult<Vec<u8>> {
-        self.database
-            .connection()
-            .query_row(
-                "SELECT bytes FROM history_block
-                 WHERE entity = ?1 AND resource = ?2 AND digest = ?3",
-                params![document.entity, document.resource_id, digest.as_slice()],
-                |row| row.get(0),
-            )
-            .optional()
-            .map_err(failed(format_args!(
-                "read a history block of {}",
-                self.source(document)
-            )))?
-            .ok_or_else(|| StoreError::internal("Missing history block."))
+        history_block(&self.database.connection(), document, digest)
+    }
+
+    fn history_blocks(
+        &self,
+        requests: &[(&CollaborationDocumentId, [u8; 32])],
+    ) -> StoreResult<Vec<Vec<u8>>> {
+        let connection = self.database.connection();
+        requests
+            .iter()
+            .map(|(doc, digest)| history_block(&connection, doc, *digest))
+            .collect()
     }
 
     fn preserve(

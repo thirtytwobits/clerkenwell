@@ -151,6 +151,10 @@ impl CollaborationStoragePort for MemoryStorage {
         if (keeps && state.lose_swaps) || !writes.iter().all(|write| stands(&state, write)) {
             return Ok(None);
         }
+        EnvelopeWrite::validate_history(writes)?;
+        for write in writes {
+            state.blocks.extend(write.history().iter().cloned());
+        }
         let mut versions = Vec::with_capacity(writes.len());
         for write in writes {
             let source = self.source(write.document());

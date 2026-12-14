@@ -82,6 +82,10 @@ impl CollaborationStoragePort for MemoryStorage {
         }
         // One lock holds the envelopes and the log, so the entries are kept
         // with the bytes or not at all.
+        EnvelopeWrite::validate_history(writes)?;
+        for write in writes {
+            kept.blocks.extend(write.history().iter().cloned());
+        }
         let mut versions = Vec::with_capacity(writes.len());
         for write in writes {
             let document = write.document();

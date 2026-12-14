@@ -4,6 +4,9 @@
 
 ### Breaking
 
+- `EnvelopeWrite::Keep` carries the immutable history blocks its head needs. Adapters verify
+  their digests and keep the blocks durably with or before the conditional publication of
+  the envelopes and their log entries. A stale batch keeps none of its blocks.
 - A host's `snapshot`, `mutate`, `command`, `history_store`, `proposal_store` and
   `reversal_store` take the `Caller` that makes the request in place of its principal: the
   principal, and the connection that carries the request. `run_mutation`, `run_command`,
@@ -77,6 +80,10 @@
 
 ### Added
 
+- `CollaborationService::write_together` takes a declared write set and fences held
+  versions in one conditional write. `read_documents` reads several documents in request
+  order. A storage port can batch envelope and journal reads with `read_many` and
+  `history_blocks`. SQLite commits the history, envelopes and change log together.
 - `Definition::json_schema` gives a `$defs` entry as JSON Schema, with each entry it reaches, as
   the generated schema constants write a reference to the entry.
 - An anchor names a place in a text field and resolves to the place's offset after edits before

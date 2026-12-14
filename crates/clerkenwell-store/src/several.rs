@@ -25,6 +25,7 @@ struct Written {
     kept: Option<StoredEnvelope>,
     /// The position of each change the document's journal took, in order.
     changes: Vec<JournalPosition>,
+    history: Vec<HistoryBlock>,
 }
 
 #[derive(Debug, Default)]
@@ -42,6 +43,11 @@ struct Writes {
 struct ChangeStorage {
     storage: Arc<dyn CollaborationStoragePort>,
     writes: Mutex<Writes>,
+    // A declared write set is read once per attempt. Its versions are
+    // checked together by the underlying adapter at publication.
+    bases: HashMap<String, Option<StoredEnvelope>>,
+    // Independent first hops in the journals of the declared documents.
+    history: HashMap<(CollaborationDocumentId, [u8; 32]), Vec<u8>>,
 }
 
 impl ChangeStorage {
@@ -51,15 +57,21 @@ impl ChangeStorage {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// The source of each document the change wrote.
-    fn sources(&self) -> Vec<String> {
-        self.writes().places.keys().cloned().collect()
+    fn base(&self, source: &str) -> StoreResult<Option<StoredEnvelope>> {
+        match self.bases.get(source) {
+            Some(base) => Ok(base.clone()),
+            None => self.storage.read(source),
+        }
     }
 
     /// Writes what the change wrote to the store's storage, over the version
     /// it first read each document at, and returns whether the storage kept
     /// it. A document the change made and then removed is not written.
-    fn commit(&self) -> StoreResult<bool> {
+    fn commit(
+        &self,
+        service: &CollaborationService,
+        within: &CollaborationService,
+    ) -> StoreResult<bool> {
         let writes = self.writes();
         let parts: Vec<EnvelopeWrite<'_>> = writes
             .written
@@ -70,6 +82,7 @@ impl ChangeStorage {
                     expected: base.as_deref(),
                     bytes: &kept.bytes,
                     changes: &written.changes,
+                    history: &written.history,
                 }),
                 (None, Some(base)) => Some(EnvelopeWrite::Remove {
                     document: &written.document,
@@ -78,10 +91,52 @@ impl ChangeStorage {
                 (None, None) => None,
             })
             .collect();
+        // Cached inputs are safe only when every one is fenced by the CAS.
+        if !self.bases.is_empty()
+            && parts
+                .iter()
+                .filter(|write| {
+                    self.bases
+                        .contains_key(&self.storage.source(write.document()))
+                })
+                .count()
+                != self.bases.len()
+        {
+            return Err(StoreError::invalid_request(
+                "The change did not write every declared document.",
+            ));
+        }
         if parts.is_empty() {
             return Ok(true);
         }
-        Ok(self.storage.compare_and_write(&parts)?.is_some())
+        let Some(versions) = self.storage.compare_and_write(&parts)? else {
+            return Ok(false);
+        };
+        if versions.len() != parts.len() {
+            return Err(StoreError::internal("Incomplete write receipt."));
+        }
+        for (write, version) in parts.iter().zip(versions) {
+            let source = self.storage.source(write.document());
+            if let (Some(version), Some(resident)) = (version, within.residency.get(&source)) {
+                if self.bases.contains_key(&source)
+                    && writes.written[writes.places[&source]]
+                        .kept
+                        .as_ref()
+                        .is_some_and(|row| row.version == resident.version)
+                {
+                    let published = Resident::new(
+                        version,
+                        None,
+                        resident.envelope.clone(),
+                        resident.accepted.peers.clone(),
+                    );
+                    service.residency.hold(&source, Arc::new(published));
+                    continue;
+                }
+            }
+            service.residency.forget(&source);
+        }
+        Ok(true)
     }
 }
 
@@ -109,7 +164,7 @@ impl CollaborationStoragePort for ChangeStorage {
         let writes = self.writes();
         match writes.places.get(source) {
             Some(place) => Ok(writes.written[*place].kept.clone()),
-            None => self.storage.read(source),
+            None => self.base(source),
         }
     }
 
@@ -119,6 +174,9 @@ impl CollaborationStoragePort for ChangeStorage {
         if self.writes().places.contains_key(source) {
             return Ok(None);
         }
+        if self.bases.contains_key(source) {
+            return Ok(Some("base".into()));
+        }
         self.storage.stamp(source)
     }
 
@@ -126,6 +184,7 @@ impl CollaborationStoragePort for ChangeStorage {
         &self,
         writes: &[EnvelopeWrite<'_>],
     ) -> StoreResult<Option<Vec<Option<String>>>> {
+        EnvelopeWrite::validate_history(writes)?;
         let mut held = self.writes();
         let mut bases = Vec::with_capacity(writes.len());
         for write in writes {
@@ -135,7 +194,7 @@ impl CollaborationStoragePort for ChangeStorage {
                     .kept
                     .as_ref()
                     .map(|kept| kept.version.clone()),
-                None => self.storage.read(&source)?.map(|stored| stored.version),
+                None => self.base(&source)?.map(|stored| stored.version),
             };
             if current.as_deref() != write.expected() {
                 return Ok(None);
@@ -161,6 +220,7 @@ impl CollaborationStoragePort for ChangeStorage {
                     let written = &mut held.written[place];
                     written.kept = kept;
                     written.changes.extend(changes);
+                    written.history.extend_from_slice(write.history());
                 }
                 None => {
                     let place = held.written.len();
@@ -169,6 +229,7 @@ impl CollaborationStoragePort for ChangeStorage {
                         base,
                         kept,
                         changes,
+                        history: write.history().to_vec(),
                     });
                     held.places.insert(source, place);
                 }
@@ -195,6 +256,20 @@ impl CollaborationStoragePort for ChangeStorage {
         document: &CollaborationDocumentId,
         digest: [u8; 32],
     ) -> StoreResult<Vec<u8>> {
+        let writes = self.writes();
+        if let Some(place) = writes.places.get(&self.storage.source(document)) {
+            if let Some((_, bytes)) = writes.written[*place]
+                .history
+                .iter()
+                .find(|(key, _)| *key == digest)
+            {
+                return Ok(bytes.clone());
+            }
+        }
+        drop(writes);
+        if let Some(bytes) = self.history.get(&(document.clone(), digest)) {
+            return Ok(bytes.clone());
+        }
         self.storage.history_block(document, digest)
     }
 
@@ -237,11 +312,71 @@ impl CollaborationService {
         &self,
         work: impl Fn(&CollaborationService) -> Result<T, E>,
     ) -> Result<T, E> {
+        self.write_together(&[], work)
+    }
+
+    /// Like [Self::together], with a declared set of documents that every
+    /// successful attempt must write. The first attempt may work from held
+    /// versions. Storage compares each version before publishing anything.
+    /// Retries read fresh bases in one request. Work must tolerate a stale
+    /// input, may be repeated and must have no external side effects.
+    pub fn write_together<T, E: From<StoreError>>(
+        &self,
+        documents: &[CollaborationDocumentId],
+        work: impl Fn(&CollaborationService) -> Result<T, E>,
+    ) -> Result<T, E> {
+        let sources: Vec<_> = documents
+            .iter()
+            .map(|doc| self.storage.source(doc))
+            .collect();
         for attempt in 0..self.policy.attempts.get() {
             if attempt > 0 {
                 self.pause_before_attempt(attempt);
             }
+            let mut bases = HashMap::new();
+            let mut missing = Vec::new();
+            let mut links = Vec::new();
+            for (source, document) in sources.iter().zip(documents) {
+                if let Some(held) = self.residency.get(source).filter(|_| attempt == 0) {
+                    if let Some(digest) = held
+                        .envelope
+                        .history
+                        .as_ref()
+                        .and_then(history::HistoryNode::append_read)
+                    {
+                        links.push((document, digest));
+                    }
+                    bases.insert(
+                        source.clone(),
+                        Some(StoredEnvelope {
+                            version: held.version.clone(),
+                            bytes: encode_envelope(&held.envelope)?,
+                        }),
+                    );
+                } else {
+                    missing.push(source.clone());
+                }
+            }
+            if !missing.is_empty() {
+                let rows = self.storage.read_many(&missing)?;
+                if rows.len() != missing.len() {
+                    return Err(StoreError::internal("Incomplete envelope batch.").into());
+                }
+                bases.extend(missing.into_iter().zip(rows));
+            }
+            let mut history = HashMap::new();
+            if links.len() > 1 {
+                let blocks = self.storage.history_blocks(&links)?;
+                if blocks.len() != links.len() {
+                    return Err(StoreError::internal("Incomplete history batch.").into());
+                }
+                for ((doc, digest), bytes) in links.into_iter().zip(blocks) {
+                    history.insert((doc.clone(), digest), bytes);
+                }
+            }
             let storage = Arc::new(ChangeStorage {
+                history,
+                bases,
                 storage: Arc::clone(&self.storage),
                 writes: Mutex::default(),
             });
@@ -263,11 +398,11 @@ impl CollaborationService {
                 ..self.clone()
             };
             let value = work(&within)?;
-            if !storage.commit()? {
+            if !storage.commit(self, &within)? {
+                for source in &sources {
+                    self.residency.forget(source);
+                }
                 continue;
-            }
-            for source in storage.sources() {
-                self.residency.forget(&source);
             }
             let change = std::mem::take(
                 &mut *heard

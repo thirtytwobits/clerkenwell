@@ -49,6 +49,7 @@ impl CollaborationService {
             ));
         }
         let journals = Journals {
+            pending: &[],
             storage: self.storage.as_ref(),
             source: &self.source,
         };

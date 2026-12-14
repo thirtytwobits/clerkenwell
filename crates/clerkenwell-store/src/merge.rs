@@ -306,6 +306,7 @@ struct Chain {
     envelope: Option<DurableCollaborationEnvelope>,
     head: HistoryNode,
     journalled: Vec<JournalPosition>,
+    blocks: Vec<HistoryBlock>,
     events: Vec<ChangeEvent>,
 }
 
@@ -324,6 +325,7 @@ impl CollaborationService {
         copy: &dyn CollaborationStoragePort,
     ) -> StoreResult<Vec<DifferingDocument>> {
         let theirs = Journals {
+            pending: &[],
             storage: copy,
             source: &self.source,
         };
@@ -387,6 +389,7 @@ impl CollaborationService {
         validate: impl Fn(&CollaborationDocumentId, &CollaborationCandidate<'_>) -> Result<(), E>,
     ) -> Result<MergeReport<E>, E> {
         let theirs = Journals {
+            pending: &[],
             storage: copy,
             source: &self.source,
         };
@@ -633,14 +636,16 @@ impl CollaborationService {
             }
             None => (history::JournalSince::default(), Vec::new()),
         };
-        for (digest, block) in &since.blocks {
-            self.storage.stage_history(document, *digest, block)?;
-        }
         let expected = pair.kept.as_ref().map(|kept| kept.version.as_str());
-        if self
-            .storage
-            .compare_and_swap(document, expected, &copied.bytes, &since.events)?
-            .is_none()
+        if write_one(
+            self.storage.as_ref(),
+            document,
+            expected,
+            &copied.bytes,
+            &since.events,
+            &since.blocks,
+        )?
+        .is_none()
         {
             return Ok(Outcome::Stale);
         }
@@ -707,6 +712,7 @@ impl CollaborationService {
                     envelope: Some(envelope.clone()),
                     head: mine.clone(),
                     journalled: Vec::new(),
+                    blocks: Vec::new(),
                     events: Vec::new(),
                 };
                 (chain, Some(held))
@@ -747,7 +753,13 @@ impl CollaborationService {
             return Ok(Outcome::Unmerged(Unmerged::Invalid(refusal)));
         }
         if self
-            .swap(document, Some(&expected), envelope, &chain.journalled)?
+            .swap(
+                document,
+                Some(&expected),
+                envelope,
+                &chain.journalled,
+                &chain.blocks,
+            )?
             .is_none()
         {
             return Ok(Outcome::Stale);
@@ -781,6 +793,7 @@ impl CollaborationService {
             envelope: None,
             head: head.clone(),
             journalled: Vec::new(),
+            blocks: Vec::new(),
             events: Vec::new(),
         };
         let commit = CollaborationCommit {
@@ -1015,7 +1028,7 @@ impl CollaborationService {
         event.data.frontier_after = commit.frontier_after.clone();
         event.data.diff = clerkenwell_doc::document_changes(plan, before, Some(after))
             .map_err(|error| replica_error(document, error))?;
-        let head = self.append_node(document, Some(&chain.head), event)?;
+        let head = self.append_node(document, Some(&chain.head), event, &mut chain.blocks)?;
         chain.journalled.push(JournalPosition::of(&head.event));
         chain.events.push(head.event.clone());
         envelope.history = Some(head.clone());

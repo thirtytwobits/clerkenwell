@@ -214,3 +214,84 @@ fn a_change_that_deletes_one_document_and_edits_another_makes_both() {
     assert_eq!(body(&reopened, "note-1").as_deref(), Some("Edited."));
     assert_eq!(body(&reopened, "note-2"), None);
 }
+
+#[test]
+fn declared_writes_share_a_fence_and_retry_from_the_winning_versions() {
+    let storage = MemoryStorage::default();
+    let service = open(&storage);
+    let other = open(&storage);
+    let docs = [note("a"), note("b")];
+    let created: StoreResult<()> = service.write_together(&docs, |tx| {
+        create(tx, "a");
+        create(tx, "b");
+        Ok(())
+    });
+    created.unwrap();
+    let reads = storage.reads();
+    let edited: StoreResult<()> = service.write_together(&docs, |tx| {
+        edit(tx, "a", "one", "one");
+        edit(tx, "b", "two", "two");
+        Ok(())
+    });
+    edited.unwrap();
+    assert_eq!(
+        storage.reads(),
+        reads,
+        "a warm write is fenced at publication"
+    );
+    edit(&other, "b", "outside", "outside");
+    let runs = AtomicUsize::new(0);
+    let updated: StoreResult<()> = service.write_together(&docs, |tx| {
+        runs.fetch_add(1, Ordering::SeqCst);
+        for id in ["a", "b"] {
+            let before = body(tx, id).unwrap();
+            edit(tx, id, &format!("append-{id}"), &format!("{before}!"));
+        }
+        Ok(())
+    });
+    updated.unwrap();
+    assert_eq!(runs.load(Ordering::SeqCst), 2);
+    let loaded = open(&storage).read_documents(&NOTE_PLAN, &docs).unwrap();
+    assert_eq!(loaded[0].as_ref().unwrap().document["body"], "one!");
+    assert_eq!(loaded[1].as_ref().unwrap().document["body"], "outside!");
+}
+
+#[test]
+fn an_unfenced_declared_document_refuses_the_whole_change() {
+    let storage = MemoryStorage::default();
+    let service = open(&storage);
+    create(&service, "a");
+    create(&service, "b");
+    let blocks = storage.history_blocks();
+    let refused: StoreResult<()> = service.write_together(&[note("a"), note("b")], |tx| {
+        edit(tx, "a", "partial", "must not appear");
+        Ok(())
+    });
+    assert!(refused.is_err());
+    assert_eq!(storage.history_blocks(), blocks);
+    assert_eq!(body(&open(&storage), "a").as_deref(), Some("Seeded."));
+}
+
+#[test]
+fn a_change_reads_its_own_journal_and_a_refusal_leaves_no_blocks() {
+    let storage = MemoryStorage::default();
+    let service = open(&storage);
+    create(&service, "a");
+    let before = storage.history_blocks();
+    let refused: StoreResult<()> = service.write_together(&[note("a")], |tx| {
+        for i in 0..16 {
+            edit(tx, "a", &format!("edit-{i}"), &format!("draft-{i}"));
+        }
+        let page = tx.history(
+            &note("a"),
+            None,
+            None,
+            std::num::NonZeroUsize::new(32).unwrap(),
+        )?;
+        assert_eq!(page.records.len(), 17);
+        assert_eq!(storage.history_blocks(), before);
+        Err(StoreError::invalid_request("refuse"))
+    });
+    assert!(refused.is_err());
+    assert_eq!(storage.history_blocks(), before);
+}

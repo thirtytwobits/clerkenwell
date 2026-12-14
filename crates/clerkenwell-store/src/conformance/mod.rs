@@ -62,6 +62,8 @@ macro_rules! collaboration_storage_conformance {
             of_swaps_racing_over_one_version_one_is_kept,
             a_stamp_is_never_given_again_for_other_bytes,
             a_staged_history_block_is_read_by_its_digest,
+            a_batch_keeps_history_with_its_heads,
+            a_refused_batch_stages_no_history,
             a_history_block_never_staged_is_an_error,
             a_history_block_whose_bytes_are_not_its_digests_is_refused,
             preserved_evidence_is_kept_apart_from_the_envelopes,
