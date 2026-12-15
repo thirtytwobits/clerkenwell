@@ -21,7 +21,9 @@
   `Call`, with the records a streaming operation sends and the call's cancellation.
   `Entry::documents` and `DocumentInput::documents` name the documents an input reaches, and
   `document_inputs` gives each document operation's name and input type. A `Refusal` carries the
-  code, category, details, whether a retry may succeed and whether the operation ran.
+  code, category, details, whether a retry may succeed and whether the operation ran. An entry
+  refuses input that fails its input schema as `invalid_params` before the operation runs, and
+  `catalogue` refuses a generated operation whose complete name another operation has.
 
 ## 0.28.0
 

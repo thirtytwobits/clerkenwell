@@ -132,7 +132,7 @@ pub fn recovery_operations(
 /// One operation per projection, mutation and command of `server`'s
 /// registry, under its namespace. A collaborative entity's authoring state
 /// and import mutation carry encoded replica updates, so neither is an
-/// operation.
+/// operation. An entry whose schemas are not JSON Schema objects is refused.
 pub fn generated_operations<A: GeneratedHost>(
     server: &Arc<ProjectionServer<A>>,
 ) -> Result<Vec<Entry>, CatalogueError> {
@@ -141,7 +141,8 @@ pub fn generated_operations<A: GeneratedHost>(
 
 /// The operations of a running server: the document and recovery operations
 /// over the stores its authoring states keep, where it serves any, then its
-/// generated operations.
+/// generated operations. A generated operation whose complete name another
+/// operation has is refused.
 pub fn catalogue<A: GeneratedHost>(
     server: &Arc<ProjectionServer<A>>,
     host: Arc<dyn OperationsHost>,
@@ -151,6 +152,8 @@ pub fn catalogue<A: GeneratedHost>(
         document_operations(authoring.clone(), host.clone(), &mut catalogue);
         recovery_operations(authoring.stores().clone(), host, &mut catalogue);
     }
-    catalogue.extend(generated_operations(server)?);
+    for entry in generated_operations(server)? {
+        catalogue.add(entry)?;
+    }
     Ok(catalogue)
 }

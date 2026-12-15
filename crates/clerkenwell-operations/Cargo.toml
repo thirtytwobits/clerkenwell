@@ -15,6 +15,7 @@ clerkenwell-events = { path = "../clerkenwell-events" }
 clerkenwell-schema = { path = "../clerkenwell-schema" }
 clerkenwell-session = { path = "../clerkenwell-session" }
 clerkenwell-store = { path = "../clerkenwell-store" }
+jsonschema.workspace = true
 futures-util = { version = "0.3.32", default-features = false, features = ["std"] }
 schemars.workspace = true
 serde.workspace = true

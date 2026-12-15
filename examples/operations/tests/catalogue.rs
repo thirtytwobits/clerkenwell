@@ -182,6 +182,36 @@ async fn input_an_operation_does_not_take_is_refused_before_the_operation_runs()
 }
 
 #[tokio::test]
+async fn input_that_fails_an_operation_s_schema_is_refused_before_the_operation_runs() {
+    let catalogue = tasks();
+    let get = catalogue
+        .entry("clerkenwell.document.get")
+        .expect("the operation");
+    let unnamed = json!({ "entity": "Task", "id": "" });
+
+    let refused = get
+        .call(person(), unnamed.clone())
+        .await
+        .expect_err("the call is refused");
+    let unreached = get.documents(&unnamed).expect_err("the input is refused");
+    let unclosed = call(&catalogue, person(), "tasks.task.closeAll", Value::Null)
+        .await
+        .expect_err("the command is refused");
+
+    for refusal in [refused, unreached, unclosed] {
+        assert_eq!(refusal.code, "invalid_params");
+        assert_eq!(refusal.category, Category::InvalidInput);
+        assert_eq!(refusal.dispatch, Dispatch::NotDispatched);
+    }
+    let listed = result(&catalogue, "tasks.tasks.list", json!({})).await;
+    let tasks = listed["snapshot"]["tasks"].as_array().expect("tasks");
+    assert!(
+        tasks.iter().all(|task| task["status"] == "open"),
+        "the refused command closed nothing: {listed}"
+    );
+}
+
+#[tokio::test]
 async fn an_operation_names_the_documents_its_input_reaches() {
     let catalogue = tasks();
     let created = result(

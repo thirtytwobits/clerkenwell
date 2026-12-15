@@ -58,7 +58,7 @@ pub(crate) fn entries<A: GeneratedHost>(
             "snapshot",
             spec.snapshot_schema,
         )?;
-        entries.push(entry(operation, Run::Projection, spec.name, server));
+        entries.push(entry(operation, Run::Projection, spec.name, server)?);
     }
     for spec in registry
         .mutations()
@@ -74,7 +74,7 @@ pub(crate) fn entries<A: GeneratedHost>(
             "result",
             spec.result_schema,
         )?;
-        entries.push(entry(operation, Run::Mutation, spec.name, server));
+        entries.push(entry(operation, Run::Mutation, spec.name, server)?);
     }
     for spec in registry.commands() {
         let effect = if spec.changes_state {
@@ -91,7 +91,7 @@ pub(crate) fn entries<A: GeneratedHost>(
             "result",
             spec.result_schema,
         )?;
-        entries.push(entry(operation, Run::Command, spec.name, server));
+        entries.push(entry(operation, Run::Command, spec.name, server)?);
     }
     Ok(entries)
 }
@@ -166,7 +166,7 @@ fn entry<A: GeneratedHost>(
     run: Run,
     name: &'static str,
     server: &Arc<ProjectionServer<A>>,
-) -> Entry {
+) -> Result<Entry, CatalogueError> {
     let server = Arc::clone(server);
     Entry::new(
         operation,
