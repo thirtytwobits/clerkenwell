@@ -29,6 +29,8 @@
 //! adapter of the storage port runs.
 
 mod change_log;
+pub mod clock;
+pub use clock::WallClock;
 mod copy;
 mod digest;
 pub use digest::StoreDigest;
@@ -951,6 +953,7 @@ pub struct CollaborationService {
     plans: &'static [GeneratedCollaborationEntitySpec],
     policy: CommitPolicy,
     key: PeerKey,
+    clock: WallClock,
     counters: Arc<CollaborationRuntimeCounters>,
     changes: Arc<ChangeFeed>,
     source: Arc<str>,
@@ -966,7 +969,7 @@ pub struct CollaborationService {
 }
 
 /// The stores an application keeps its documents in, each under a name. The
-/// stores in a set share its plans, commit policy, peer key, counters and
+/// stores in a set share its plans, commit policy, peer key, clock, counters and
 /// change feed, and each names itself as the source of the changes it
 /// announces. The application registers each store's root and routes each
 /// document to the store that holds it.
@@ -975,9 +978,17 @@ pub struct CollaborationStores {
     plans: &'static [GeneratedCollaborationEntitySpec],
     policy: CommitPolicy,
     key: PeerKey,
+    clock: WallClock,
     counters: Arc<CollaborationRuntimeCounters>,
     changes: Arc<ChangeFeed>,
     stores: Arc<RwLock<BTreeMap<String, CollaborationService>>>,
+}
+
+/// The counters and the change feed the stores of one set share.
+#[derive(Default)]
+struct Shared {
+    counters: Arc<CollaborationRuntimeCounters>,
+    changes: Arc<ChangeFeed>,
 }
 
 fn registered(name: &str) -> StoreError {
@@ -992,16 +1003,19 @@ fn registered(name: &str) -> StoreError {
 
 impl CollaborationStores {
     /// A set, holding no store yet, for documents of `plans` committed under
-    /// `policy`, whose writers write under peers `key` allocates.
+    /// `policy`, whose writers write under peers `key` allocates, and whose
+    /// stores read the time from `clock`.
     pub fn new(
         plans: &'static [GeneratedCollaborationEntitySpec],
         policy: CommitPolicy,
         key: PeerKey,
+        clock: WallClock,
     ) -> Self {
         Self {
             plans,
             policy,
             key,
+            clock,
             counters: Arc::new(CollaborationRuntimeCounters::default()),
             changes: Arc::new(ChangeFeed::default()),
             stores: Arc::default(),
@@ -1057,8 +1071,11 @@ impl CollaborationStores {
             self.plans,
             self.policy,
             self.key.clone(),
-            self.counters.clone(),
-            self.changes.clone(),
+            self.clock.clone(),
+            Shared {
+                counters: self.counters.clone(),
+                changes: self.changes.clone(),
+            },
             name.to_string(),
         )
     }
@@ -1105,13 +1122,14 @@ impl CollaborationStores {
 
 impl CollaborationService {
     /// A service for documents of `plans` committing through `storage`, whose
-    /// writers write under peers `key` allocates, and whose changes name
-    /// `source` as their source.
+    /// writers write under peers `key` allocates, which reads the time from
+    /// `clock`, and whose changes name `source` as their source.
     pub fn new(
         storage: impl CollaborationStoragePort + 'static,
         plans: &'static [GeneratedCollaborationEntitySpec],
         policy: CommitPolicy,
         key: PeerKey,
+        clock: WallClock,
         source: impl Into<String>,
     ) -> Self {
         Self::within(
@@ -1119,27 +1137,29 @@ impl CollaborationService {
             plans,
             policy,
             key,
-            Arc::new(CollaborationRuntimeCounters::default()),
-            Arc::new(ChangeFeed::default()),
+            clock,
+            Shared::default(),
             source.into(),
         )
     }
 
-    /// A service sharing `counters` and `changes`, as the stores of one set do.
+    /// A service sharing `shared`, as the stores of one set do.
     fn within(
         storage: Arc<dyn CollaborationStoragePort>,
         plans: &'static [GeneratedCollaborationEntitySpec],
         policy: CommitPolicy,
         key: PeerKey,
-        counters: Arc<CollaborationRuntimeCounters>,
-        changes: Arc<ChangeFeed>,
+        clock: WallClock,
+        shared: Shared,
         source: String,
     ) -> Self {
+        let Shared { counters, changes } = shared;
         Self {
             storage,
             plans,
             policy,
             key,
+            clock,
             journal_wake: tokio::sync::watch::channel(()).0,
             digests: Default::default(),
             presence: Default::default(),
@@ -3390,7 +3410,7 @@ impl CollaborationService {
         event: CollaborationAuditEvent,
     ) -> StoreResult<()> {
         self.storage.append_audit(&CollaborationAuditRecord {
-            timestamp_unix_ms: unix_ms(SystemTime::now())?,
+            timestamp_unix_ms: unix_ms(self.clock.now())?,
             actor: actor.clone(),
             entity: document.entity.clone(),
             resource_id: document.resource_id.clone(),

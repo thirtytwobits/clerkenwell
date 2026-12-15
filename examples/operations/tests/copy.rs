@@ -46,6 +46,7 @@ impl Store {
                     GENERATED_COLLABORATION_SPECS,
                     COMMIT_POLICY,
                     peer_key(),
+                    clerkenwell_store::WallClock::new(|| std::time::UNIX_EPOCH),
                     TASKS_STORE,
                 ),
                 storage: Box::new(storage),
@@ -58,7 +59,7 @@ impl Store {
                 FileCollaborationStorage::new(
                     &at.join("files"),
                     WriteDurability::System,
-                    WallClock::default(),
+                    WallClock::new(|| std::time::UNIX_EPOCH),
                 )
                 .unwrap()
                 .with_records_at(&at.join("records"))

@@ -15,7 +15,14 @@ fn note() -> CollaborationDocumentId {
 }
 
 fn service(storage: &MemoryStorage) -> CollaborationService {
-    CollaborationService::new(storage.clone(), PLANS, POLICY, key(), "notes")
+    CollaborationService::new(
+        storage.clone(),
+        PLANS,
+        POLICY,
+        key(),
+        clerkenwell_store::WallClock::new(|| std::time::UNIX_EPOCH),
+        "notes",
+    )
 }
 
 /// A fresh store holding one note.

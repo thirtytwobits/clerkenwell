@@ -18,14 +18,14 @@ fn restarting_after_deletion_preserves_the_terminal_event_and_its_history_blocks
     let root = dir.path().join("documents");
     let open = || {
         prepare_cache_root(&root, WriteDurability::System).unwrap();
-        let storage =
-            FileCollaborationStorage::new(&root, WriteDurability::System, WallClock::default())
-                .unwrap();
+        let clock = WallClock::new(|| std::time::UNIX_EPOCH);
+        let storage = FileCollaborationStorage::new(&root, WriteDurability::System, clock).unwrap();
         CollaborationService::new(
             storage,
             GENERATED_COLLABORATION_SPECS,
             COMMIT_POLICY,
             peer_key(),
+            clerkenwell_store::WallClock::new(|| std::time::UNIX_EPOCH),
             TASKS_STORE,
         )
     };

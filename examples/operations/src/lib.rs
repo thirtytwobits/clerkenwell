@@ -163,8 +163,12 @@ impl Tasks {
 
     /// The tasks `storage` keeps, served from the one store.
     fn kept_in(storage: MemoryStorage) -> Self {
-        let stores =
-            CollaborationStores::new(GENERATED_COLLABORATION_SPECS, COMMIT_POLICY, peer_key());
+        let stores = CollaborationStores::new(
+            GENERATED_COLLABORATION_SPECS,
+            COMMIT_POLICY,
+            peer_key(),
+            clerkenwell_store::WallClock::default(),
+        );
         let service = stores
             .register(TASKS_STORE, storage)
             .expect("a new set holds no other store");

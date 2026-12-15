@@ -1,5 +1,5 @@
 # The public API of clerkenwell_store. Written by `cargo run -p clerkenwell-public-api`.
-# Types named from: clerkenwell_doc, clerkenwell_events, clerkenwell_schema, serde_json
+# Types named from: clerkenwell_doc, clerkenwell_events, clerkenwell_schema, jiff, serde, serde_json
 
 struct clerkenwell_store::AttributedOperation
 derive clerkenwell_store::AttributedOperation: Clone, Debug, Eq, PartialEq
@@ -206,7 +206,7 @@ fn clerkenwell_store::CollaborationService::inspect(&self, entity: Option<&str>,
 fn clerkenwell_store::CollaborationService::merge<E: From<StoreError>>(&self, copy: &dyn CollaborationStoragePort, merger: &Principal, validate: impl Fn(&CollaborationDocumentId, &CollaborationCandidate<'_>) -> Result<(), E>) -> Result<MergeReport<E>, E>
 fn clerkenwell_store::CollaborationService::migrate<E: From<StoreError>>(&self, plan: &'static GeneratedCollaborationEntitySpec, document: &CollaborationDocumentId, from_schema_version: u32, migrated_update_base64: &str, validate: impl Fn(&CollaborationCandidate<'_>) -> Result<(), E>) -> Result<CollaborationDocumentSummary, E>
 fn clerkenwell_store::CollaborationService::named_blobs(&self, after: Option<(&CollaborationDocumentId, &BlobRef)>, limit: usize) -> StoreResult<Vec<NamedBlob>>
-fn clerkenwell_store::CollaborationService::new(storage: impl CollaborationStoragePort + 'static, plans: &'static [GeneratedCollaborationEntitySpec], policy: CommitPolicy, key: PeerKey, source: impl Into<String>) -> Self
+fn clerkenwell_store::CollaborationService::new(storage: impl CollaborationStoragePort + 'static, plans: &'static [GeneratedCollaborationEntitySpec], policy: CommitPolicy, key: PeerKey, clock: WallClock, source: impl Into<String>) -> Self
 fn clerkenwell_store::CollaborationService::proposal(&self, doc: &CollaborationDocumentId, id: &str) -> StoreResult<Proposal>
 fn clerkenwell_store::CollaborationService::proposals(&self, doc: &CollaborationDocumentId) -> StoreResult<Vec<Proposal>>
 fn clerkenwell_store::CollaborationService::propose<E: From<StoreError>>(&self, doc: &CollaborationDocumentId, proposer: &Principal, draft: ProposalDraft, validate: impl Fn(&CollaborationCandidate<'_>) -> Result<(), E>) -> Result<Proposal, E>
@@ -254,7 +254,7 @@ derive clerkenwell_store::CollaborationStores: Clone, Debug
 fn clerkenwell_store::CollaborationStores::changes(&self) -> &ChangeFeed
 fn clerkenwell_store::CollaborationStores::counters(&self) -> CollaborationRuntimeCountersSnapshot
 fn clerkenwell_store::CollaborationStores::forget(&self, name: &str) -> bool
-fn clerkenwell_store::CollaborationStores::new(plans: &'static [GeneratedCollaborationEntitySpec], policy: CommitPolicy, key: PeerKey) -> Self
+fn clerkenwell_store::CollaborationStores::new(plans: &'static [GeneratedCollaborationEntitySpec], policy: CommitPolicy, key: PeerKey, clock: WallClock) -> Self
 fn clerkenwell_store::CollaborationStores::register(&self, name: &str, storage: impl CollaborationStoragePort + 'static) -> StoreResult<CollaborationService>
 fn clerkenwell_store::CollaborationStores::store(&self, name: &str) -> Option<CollaborationService>
 fn clerkenwell_store::CollaborationStores::store_or_register<P: CollaborationStoragePort + 'static>(&self, name: &str, storage: impl FnOnce() -> P) -> CollaborationService
@@ -433,6 +433,19 @@ struct clerkenwell_store::UnmergedDocument<E>
 derive clerkenwell_store::UnmergedDocument: Debug
 field clerkenwell_store::UnmergedDocument::document: CollaborationDocumentId
 field clerkenwell_store::UnmergedDocument::reason: Unmerged<E>
+struct clerkenwell_store::WallClock { .. }
+derive clerkenwell_store::WallClock: Clone
+impl Default for clerkenwell_store::WallClock
+impl std::fmt::Debug for clerkenwell_store::WallClock
+fn clerkenwell_store::WallClock::epoch_ms(&self) -> i64
+fn clerkenwell_store::WallClock::new(now: impl Fn() -> SystemTime + Send + Sync + 'static) -> Self
+fn clerkenwell_store::WallClock::now(&self) -> SystemTime
+fn clerkenwell_store::WallClock::rfc3339(&self) -> String
+fn clerkenwell_store::WallClock::utc(&self) -> Timestamp
+struct clerkenwell_store::clock::WallClock { .. }
+derive clerkenwell_store::clock::WallClock: Clone
+fn clerkenwell_store::clock::utc_rfc3339::deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Timestamp, D::Error>
+fn clerkenwell_store::clock::utc_rfc3339::serialize<S: Serializer>(timestamp: &Timestamp, serializer: S) -> Result<S::Ok, S::Error>
 #[cfg(any(test, feature = "conformance"))] macro clerkenwell_store::collaboration_merge_conformance!
 #[cfg(any(test, feature = "conformance"))] macro clerkenwell_store::collaboration_storage_conformance!
 #[cfg(any(test, feature = "conformance"))] trait clerkenwell_store::conformance::Harness

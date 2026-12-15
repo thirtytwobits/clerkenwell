@@ -566,6 +566,7 @@ mod tests {
                 proposals: clerkenwell_store::ProposalPolicy::WhenHumanPresent,
             },
             PeerKey::new([7; 32]).unwrap(),
+            clerkenwell_store::WallClock::new(|| std::time::UNIX_EPOCH),
             "clerkenwell-fs-test",
         )
     }

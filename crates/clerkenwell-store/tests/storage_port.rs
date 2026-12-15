@@ -36,8 +36,15 @@ struct Edits {
 /// A history of `count` edits the writer makes under a block a service
 /// holding the tests' key allocated.
 fn edits(count: usize) -> Edits {
-    let block = CollaborationService::new(MemoryStorage::default(), PLANS, POLICY, key(), "any")
-        .allocate_peers(&writer(), &note());
+    let block = CollaborationService::new(
+        MemoryStorage::default(),
+        PLANS,
+        POLICY,
+        key(),
+        clerkenwell_store::WallClock::new(|| std::time::UNIX_EPOCH),
+        "any",
+    )
+    .allocate_peers(&writer(), &note());
     let mut client = CollaborationReplica::from_document(&NOTE_PLAN, &seed_document(), SEED_PEER)
         .expect("seed client");
     let seed_update = client.export_update_base64().expect("seed update");
@@ -165,11 +172,25 @@ fn drive(service: &CollaborationService, edits: &Edits) -> Value {
 fn ports_naming_sources_and_versions_differently_carry_the_protocol_alike() {
     let edits = edits(12);
     let renamed = drive(
-        &CollaborationService::new(Renamed::default(), PLANS, POLICY, key(), "renamed"),
+        &CollaborationService::new(
+            Renamed::default(),
+            PLANS,
+            POLICY,
+            key(),
+            clerkenwell_store::WallClock::new(|| std::time::UNIX_EPOCH),
+            "renamed",
+        ),
         &edits,
     );
     let in_memory = drive(
-        &CollaborationService::new(MemoryStorage::default(), PLANS, POLICY, key(), "memory"),
+        &CollaborationService::new(
+            MemoryStorage::default(),
+            PLANS,
+            POLICY,
+            key(),
+            clerkenwell_store::WallClock::new(|| std::time::UNIX_EPOCH),
+            "memory",
+        ),
         &edits,
     );
 
@@ -187,7 +208,14 @@ fn ports_naming_sources_and_versions_differently_carry_the_protocol_alike() {
 #[test]
 fn quarantine_preserves_the_stored_bytes_through_the_port() {
     let port = MemoryStorage::default();
-    let service = CollaborationService::new(port.clone(), PLANS, POLICY, key(), "memory");
+    let service = CollaborationService::new(
+        port.clone(),
+        PLANS,
+        POLICY,
+        key(),
+        clerkenwell_store::WallClock::new(|| std::time::UNIX_EPOCH),
+        "memory",
+    );
     let document = note();
     service
         .bootstrap(&NOTE_PLAN, &document, &seed_document(), accept)
@@ -207,8 +235,22 @@ fn quarantine_preserves_the_stored_bytes_through_the_port() {
 #[test]
 fn commits_racing_through_one_port_both_land() {
     let port = MemoryStorage::default();
-    let first = CollaborationService::new(port.clone(), PLANS, POLICY, key(), "memory");
-    let second = CollaborationService::new(port, PLANS, POLICY, key(), "memory");
+    let first = CollaborationService::new(
+        port.clone(),
+        PLANS,
+        POLICY,
+        key(),
+        clerkenwell_store::WallClock::new(|| std::time::UNIX_EPOCH),
+        "memory",
+    );
+    let second = CollaborationService::new(
+        port,
+        PLANS,
+        POLICY,
+        key(),
+        clerkenwell_store::WallClock::new(|| std::time::UNIX_EPOCH),
+        "memory",
+    );
     let document = note();
     first
         .bootstrap(&NOTE_PLAN, &document, &seed_document(), accept)
@@ -250,7 +292,14 @@ fn an_import_that_keeps_losing_its_commit_is_refused_after_the_attempts_its_poli
         attempts: NonZeroU32::new(3).expect("attempts"),
         ..POLICY
     };
-    let service = CollaborationService::new(port.clone(), PLANS, policy, key(), "memory");
+    let service = CollaborationService::new(
+        port.clone(),
+        PLANS,
+        policy,
+        key(),
+        clerkenwell_store::WallClock::new(|| std::time::UNIX_EPOCH),
+        "memory",
+    );
     service
         .bootstrap_update(
             &NOTE_PLAN,
@@ -288,8 +337,14 @@ fn an_envelope_keeps_the_latest_operations_its_policy_retains() {
         retained_operations: 3,
         ..POLICY
     };
-    let service =
-        CollaborationService::new(MemoryStorage::default(), PLANS, policy, key(), "memory");
+    let service = CollaborationService::new(
+        MemoryStorage::default(),
+        PLANS,
+        policy,
+        key(),
+        clerkenwell_store::WallClock::new(|| std::time::UNIX_EPOCH),
+        "memory",
+    );
     service
         .bootstrap_update(
             &NOTE_PLAN,

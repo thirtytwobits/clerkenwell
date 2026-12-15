@@ -178,7 +178,14 @@ fn a_store_and_its_copy_report_the_same_digest() {
 
     let copy = Renamed(MemoryStorage::default());
     let reached = service.copy_to(&copy, None).expect("a copy");
-    let copied = CollaborationService::new(copy.clone(), PLANS, POLICY, key(), "notes");
+    let copied = CollaborationService::new(
+        copy.clone(),
+        PLANS,
+        POLICY,
+        key(),
+        clerkenwell_store::WallClock::new(|| std::time::UNIX_EPOCH),
+        "notes",
+    );
     let digest = kept(&service);
     assert_eq!(copied.digest().expect("a digest").digest, digest);
     assert_eq!(copied.digest_of_storage().expect("a digest"), digest);

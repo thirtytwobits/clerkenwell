@@ -250,6 +250,7 @@ pub fn create_note() -> Result<Notes> {
         model::GENERATED_COLLABORATION_SPECS,
         COMMIT_POLICY,
         peer_key(),
+        clerkenwell_store::WallClock::default(),
         "notes",
     );
     let note = CollaborationDocumentId::new(NOTE.name, NOTE_ID);

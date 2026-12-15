@@ -23,8 +23,14 @@ fn seed() -> Value {
 }
 
 fn seeded() -> CollaborationService {
-    let service =
-        CollaborationService::new(MemoryStorage::default(), PLANS, POLICY, key(), "notes");
+    let service = CollaborationService::new(
+        MemoryStorage::default(),
+        PLANS,
+        POLICY,
+        key(),
+        clerkenwell_store::WallClock::new(|| std::time::UNIX_EPOCH),
+        "notes",
+    );
     service
         .bootstrap(&NOTE_PLAN, &note(), &seed(), accept)
         .expect("bootstrap");

@@ -102,6 +102,7 @@ fn a_blob_put_and_never_named_is_listed_and_absent_from_the_report() {
         PLANS,
         POLICY,
         PeerKey::new([7; 32]).expect("a key of 32 bytes"),
+        clerkenwell_store::WallClock::new(|| std::time::UNIX_EPOCH),
         "notes",
     );
     let blob_document = DocumentId::new("Note", "note-1");

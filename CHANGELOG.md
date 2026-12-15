@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Breaking
+
+- `CollaborationService::new` and `CollaborationStores::new` take the `WallClock` the store reads
+  the time from, and an audit record carries the time on that clock.
+- `WallClock` and `clock::utc_rfc3339` are defined in `clerkenwell-store`. `clerkenwell-fs-kernel`
+  exports them under the names it did.
+
 ## 0.28.0
 
 ### Breaking

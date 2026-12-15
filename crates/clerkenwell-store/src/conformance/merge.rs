@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use clerkenwell_doc::CollaborationReplica;
-use clerkenwell_events::{ActorKind, ChangeEvent, ChangeFeed, Principal};
+use clerkenwell_events::{ActorKind, ChangeEvent, Principal};
 use clerkenwell_schema::{
     CollaborationExchangeMode, GeneratedCollaborationConflict, GeneratedCollaborationEntitySpec,
     GeneratedCollaborationFieldSpec, GeneratedCollaborationStorageKind,
@@ -20,10 +20,10 @@ use serde_json::{json, Value};
 use super::Harness;
 use crate::{
     CollaborationCandidate, CollaborationDocumentCreation, CollaborationDocumentEdit,
-    CollaborationDocumentId, CollaborationImportRequest, CollaborationRuntimeCounters,
-    CollaborationService, CollaborationStoragePort, CommitPolicy, DifferingDocument,
-    DocumentDifference, HeldDocument, ImportFence, MergeReport, NewerChanges, PeerBlock, PeerKey,
-    ProposalPolicy, StoreError, StoreResult, Unmerged,
+    CollaborationDocumentId, CollaborationImportRequest, CollaborationService,
+    CollaborationStoragePort, CommitPolicy, DifferingDocument, DocumentDifference, HeldDocument,
+    ImportFence, MergeReport, NewerChanges, PeerBlock, PeerKey, ProposalPolicy, StoreError,
+    StoreResult, Unmerged,
 };
 
 const fn field(
@@ -168,8 +168,8 @@ fn service(port: &Port) -> CollaborationService {
         PLANS,
         POLICY,
         PeerKey::new([7; 32]).expect("a key of 32 bytes"),
-        Arc::new(CollaborationRuntimeCounters::default()),
-        Arc::new(ChangeFeed::default()),
+        crate::WallClock::new(|| std::time::UNIX_EPOCH),
+        crate::Shared::default(),
         "desk".to_owned(),
     )
 }

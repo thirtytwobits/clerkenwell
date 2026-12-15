@@ -19,7 +19,6 @@ cap-std.workspace = true
 clerkenwell-events = { path = "../clerkenwell-events" }
 clerkenwell-store = { path = "../clerkenwell-store" }
 fs2 = "0.4"
-jiff = { workspace = true, features = ["serde"] }
 rand.workspace = true
 serde.workspace = true
 serde_json.workspace = true

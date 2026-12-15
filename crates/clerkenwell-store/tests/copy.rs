@@ -536,7 +536,14 @@ async fn a_service_opened_on_a_copy_serves_what_the_store_serves() {
         .expect("a proposal");
     service.copy_to(&copy, Some(&reached)).expect("a copy");
 
-    let copied = CollaborationService::new(copy.clone(), PLANS, POLICY, key(), "notes");
+    let copied = CollaborationService::new(
+        copy.clone(),
+        PLANS,
+        POLICY,
+        key(),
+        clerkenwell_store::WallClock::new(|| std::time::UNIX_EPOCH),
+        "notes",
+    );
     assert_eq!(held(&copied, "a"), held(&service, "a"));
     let last = service.blame(&document, &body, None).unwrap();
     assert_eq!(
@@ -579,7 +586,14 @@ const ARCHIVE: &str = "archive";
 
 /// A service over `storage` for the store named [`ARCHIVE`].
 fn archive(storage: &MemoryStorage) -> CollaborationService {
-    CollaborationService::new(storage.clone(), PLANS, POLICY, key(), ARCHIVE)
+    CollaborationService::new(
+        storage.clone(),
+        PLANS,
+        POLICY,
+        key(),
+        clerkenwell_store::WallClock::new(|| std::time::UNIX_EPOCH),
+        ARCHIVE,
+    )
 }
 
 /// `event` as the store named [`ARCHIVE`] journals it.

@@ -83,7 +83,14 @@ fn plan(document: &CollaborationDocumentId) -> &'static GeneratedCollaborationEn
 
 /// A store of notes and tasks over `storage`.
 fn over(storage: &MemoryStorage) -> CollaborationService {
-    CollaborationService::new(storage.clone(), PLANS, POLICY, key(), "desk")
+    CollaborationService::new(
+        storage.clone(),
+        PLANS,
+        POLICY,
+        key(),
+        clerkenwell_store::WallClock::new(|| std::time::UNIX_EPOCH),
+        "desk",
+    )
 }
 
 fn service() -> CollaborationService {

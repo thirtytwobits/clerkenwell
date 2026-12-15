@@ -75,8 +75,12 @@ pub struct NotesServer {
 impl Default for NotesServer {
     /// Notes kept in a new store.
     fn default() -> Self {
-        let stores =
-            CollaborationStores::new(GENERATED_COLLABORATION_SPECS, COMMIT_POLICY, peer_key());
+        let stores = CollaborationStores::new(
+            GENERATED_COLLABORATION_SPECS,
+            COMMIT_POLICY,
+            peer_key(),
+            clerkenwell_store::WallClock::default(),
+        );
         let service = stores
             .register(NOTES_STORE, MemoryStorage::default())
             .expect("a new set holds no other store");
