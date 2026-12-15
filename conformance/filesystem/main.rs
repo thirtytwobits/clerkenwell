@@ -36,6 +36,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         model::GENERATED_COLLABORATION_SPECS,
         COMMIT_POLICY,
         peer_key(&data, durability)?,
+        clock.clone(),
     );
     let storage = FileCollaborationStorage::new(&root.join("notes"), durability, clock.clone())?;
     let notes = stores.register("notes", storage)?;
