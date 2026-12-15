@@ -402,11 +402,13 @@ removes each envelope the stopped write removes, before it writes. Until then, a
 some of the stopped write's envelopes changed and others not. A read of the log takes the same
 lock and changes nothing.
 
-`FileCollaborationStorage::held` takes the root for one process. The hold is an exclusive
-advisory lock on the root directory itself: the root gains no file, and the operating system
-releases the hold when the process exits. While a storage holds a root, a second hold on the root
-is refused with `workspace_held`. The lock is of the machine the process runs on, and a file
-system that another machine also mounts may not carry it to that machine.
+`FileCollaborationStorage::held` obtains the workspace lock on the root for one process. The
+workspace lock is an exclusive advisory lock on the root directory itself: the root gains no file,
+and the operating system releases the workspace lock when the process exits. While a storage holds
+the workspace lock on a root, a second storage that requests the workspace lock on the same root
+fails to obtain the workspace lock and receives `workspace_held`. The workspace lock belongs to
+the machine the process runs on, and a file system that another machine also mounts may not carry
+the workspace lock to that machine.
 
 `FileCollaborationStorage` passes `clerkenwell_store::conformance`, behind the `conformance`
 feature, as every adapter of the storage port does.
