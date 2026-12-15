@@ -11,6 +11,7 @@ use crate::host::OperationsHost;
 use crate::operation::{Call, Effect, Refusal, Visit};
 use crate::refusals::{self as refused, VALIDATION_FAILED};
 use crate::scope::{DocumentInput, DocumentScope, VisitInputs};
+use crate::CatalogueError;
 use crate::DOCUMENTS_WRITE;
 
 pub(crate) const REVERT: &str = "clerkenwell.document.revert";
@@ -47,7 +48,7 @@ pub(crate) fn visit(
     visit: &mut impl Visit,
     authoring: &AuthoringStates,
     host: &Arc<dyn OperationsHost>,
-) {
+) -> Result<(), CatalogueError> {
     let (states, identity) = (authoring.clone(), host.clone());
     visit.operation(
         declared(
@@ -58,7 +59,7 @@ pub(crate) fn visit(
             move |call: Call, input: RevertRequest| {
                 let (authoring, host) = (states.clone(), identity.clone());
                 async move {
-                    let caller = call.caller;
+                    let caller = call.caller()?.clone();
                     let actor = caller.principal().clone();
                     tokio::task::spawn_blocking(move || {
                         reversals::revert(
@@ -95,6 +96,7 @@ pub(crate) fn visit(
                 }
             },
         )
-        .refusal(VALIDATION_FAILED),
-    );
+        .refusal(VALIDATION_FAILED.0, VALIDATION_FAILED.1),
+    )?;
+    Ok(())
 }

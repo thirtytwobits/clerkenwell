@@ -157,6 +157,8 @@ fn described(
             .collect(),
         idempotent: matches!(effect, Effect::Query),
         streams: false,
+        preview: false,
+        positional: Vec::new(),
     })
 }
 
@@ -185,9 +187,8 @@ async fn ran<A: GeneratedHost>(
     call: Call,
     input: Value,
 ) -> Result<Value, Refusal> {
-    let Call {
-        caller, cancelled, ..
-    } = call;
+    let caller = call.caller()?.clone();
+    let cancelled = call.cancelled;
     let (field, modification, value) = match run {
         Run::Projection => {
             let numbered = server

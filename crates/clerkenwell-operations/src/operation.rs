@@ -16,6 +16,7 @@ use serde_json::{Map, Value};
 
 use crate::refusals::{CALLER_REFUSALS, STORE_REFUSALS};
 use crate::scope::DocumentScope;
+use crate::CatalogueError;
 
 /// What running an operation does to the application's state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
@@ -137,6 +138,9 @@ pub enum Kind {
     /// A projection, mutation or command of the application's definition,
     /// run by its server.
     Generated,
+    /// A workspace of files under its lease, which needs no server and
+    /// judges no principal.
+    Workspace,
 }
 
 /// An operation as a front end describes it to its callers.
@@ -161,6 +165,11 @@ pub struct Operation {
     pub idempotent: bool,
     /// Whether the operation sends records while it runs.
     pub streams: bool,
+    /// Whether a call can ask what the operation would do, and have it do
+    /// nothing.
+    pub preview: bool,
+    /// The input properties a command line takes by position, in order.
+    pub positional: Vec<String>,
 }
 
 /// The future of a call.
@@ -201,24 +210,42 @@ impl fmt::Debug for Records {
 
 /// One call of an operation.
 pub struct Call {
-    /// Who makes the call: the principal the front end authenticated, and
-    /// the connection that carries the principal's calls, where the
-    /// application has one.
-    pub caller: Caller,
+    caller: Option<Caller>,
     /// Where a streaming operation sends its records.
     pub records: Records,
     /// Resolves when the caller cancels the call.
     pub cancelled: Pin<Box<dyn Future<Output = ()> + Send>>,
+    /// Whether the call asks what the operation would do, and has it do
+    /// nothing. An operation that does not preview ignores it.
+    pub preview: bool,
 }
 
 impl Call {
-    /// A call by `caller` that nobody cancels and whose records nobody reads.
+    /// A call by `caller`, the principal the front end authenticated and
+    /// the connection that carries the principal's calls, where the
+    /// application has one. Nobody cancels the call or reads its records.
     pub fn new(caller: Caller) -> Self {
         Self {
-            caller,
+            caller: Some(caller),
+            ..Self::unattributed()
+        }
+    }
+
+    /// A call no principal makes, which an operation that judges or records
+    /// its caller refuses as `unauthenticated`.
+    pub fn unattributed() -> Self {
+        Self {
+            caller: None,
             records: Records::discarded(),
             cancelled: Box::pin(std::future::pending()),
+            preview: false,
         }
+    }
+
+    /// Who makes the call. A call no principal makes is refused as
+    /// `unauthenticated`.
+    pub fn caller(&self) -> Result<&Caller, Refusal> {
+        self.caller.as_ref().ok_or_else(Refusal::unauthenticated)
     }
 
     pub fn records(mut self, records: Records) -> Self {
@@ -231,6 +258,11 @@ impl Call {
         self.cancelled = Box::pin(cancelled);
         self
     }
+
+    pub fn preview(mut self, preview: bool) -> Self {
+        self.preview = preview;
+        self
+    }
 }
 
 impl fmt::Debug for Call {
@@ -238,6 +270,7 @@ impl fmt::Debug for Call {
         formatter
             .debug_struct("Call")
             .field("caller", &self.caller)
+            .field("preview", &self.preview)
             .finish_non_exhaustive()
     }
 }
@@ -279,15 +312,15 @@ impl<I, O> TypedOperation<I, O> {
 }
 
 impl<I: JsonSchema, O: JsonSchema> TypedOperation<I, O> {
-    /// An operation that refuses with the codes a store and a front end
-    /// refuse with, idempotent when it is a query.
-    pub(crate) fn declared<F, Fut>(
+    /// The operation `name`, which `run` runs: its input and result schemas
+    /// are those of `I` and `O`. It declares no refusal code, is idempotent
+    /// when it is a query, and reaches no document.
+    pub fn new<F, Fut>(
         name: &str,
         description: &str,
         kind: Kind,
         effect: Effect,
         scope: &str,
-        documents: fn(&I) -> Vec<DocumentScope>,
         run: F,
     ) -> Self
     where
@@ -317,33 +350,77 @@ impl<I: JsonSchema, O: JsonSchema> TypedOperation<I, O> {
                 scope: scope.to_owned(),
                 input: object(input),
                 output: object(output),
-                refusals: STORE_REFUSALS
-                    .iter()
-                    .chain(CALLER_REFUSALS)
-                    .map(|(code, category)| ((*code).to_owned(), *category))
-                    .collect(),
+                refusals: BTreeMap::new(),
                 idempotent: effect == Effect::Query,
                 streams: false,
+                preview: false,
+                positional: Vec::new(),
             },
-            documents,
+            documents: |_| Vec::new(),
             run: Arc::new(move |call, input| Box::pin(run(call, input))),
         }
+    }
+
+    /// An operation over a store's documents, which refuses with the codes
+    /// a store and a front end refuse with, and refuses a call no principal
+    /// makes before `run` takes it.
+    pub(crate) fn declared<F, Fut>(
+        name: &str,
+        description: &str,
+        kind: Kind,
+        effect: Effect,
+        scope: &str,
+        documents: fn(&I) -> Vec<DocumentScope>,
+        run: F,
+    ) -> Self
+    where
+        O: 'static,
+        F: Fn(Call, I) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<O, Refusal>> + Send + 'static,
+    {
+        let attributed = move |call: Call, input: I| -> CallFuture<O> {
+            match call.caller().err() {
+                Some(refused) => Box::pin(async move { Err(refused) }),
+                None => Box::pin(run(call, input)),
+            }
+        };
+        let mut operation = Self::new(name, description, kind, effect, scope, attributed);
+        operation.documents = documents;
+        for (code, category) in STORE_REFUSALS.iter().chain(CALLER_REFUSALS) {
+            operation = operation.refusal(code, *category);
+        }
+        operation
     }
 }
 
 impl<I, O> TypedOperation<I, O> {
-    pub(crate) fn idempotent(mut self, idempotent: bool) -> Self {
+    /// Whether a retry of a call leaves what the call left.
+    pub fn idempotent(mut self, idempotent: bool) -> Self {
         self.operation.idempotent = idempotent;
         self
     }
 
-    pub(crate) fn streams(mut self) -> Self {
+    /// Declares that the operation sends records while it runs.
+    pub fn streams(mut self) -> Self {
         self.operation.streams = true;
         self
     }
 
-    pub(crate) fn refusal(mut self, (code, category): (&str, Category)) -> Self {
+    /// Declares that the operation refuses with `code`, under `category`.
+    pub fn refusal(mut self, code: &str, category: Category) -> Self {
         self.operation.refusals.insert(code.to_owned(), category);
+        self
+    }
+
+    /// Declares that a call can ask what the operation would do.
+    pub fn previews(mut self) -> Self {
+        self.operation.preview = true;
+        self
+    }
+
+    /// The input properties a command line takes by position, in order.
+    pub fn positional(mut self, properties: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        self.operation.positional = properties.into_iter().map(Into::into).collect();
         self
     }
 }
@@ -353,8 +430,104 @@ impl<I, O> TypedOperation<I, O> {
 /// implements this; [`Catalogue`](crate::Catalogue) implements it for one
 /// that takes JSON.
 pub trait Visit {
-    fn operation<I, O>(&mut self, operation: TypedOperation<I, O>)
+    /// Takes `operation`, or refuses one it cannot offer.
+    fn operation<I, O>(&mut self, operation: TypedOperation<I, O>) -> Result<(), CatalogueError>
     where
         I: JsonSchema + DeserializeOwned + Send + 'static,
         O: JsonSchema + Serialize + Send + 'static;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Debug, Deserialize, JsonSchema)]
+    struct Note {
+        title: String,
+    }
+
+    #[derive(Debug, PartialEq, Serialize, JsonSchema)]
+    struct Length {
+        characters: usize,
+    }
+
+    /// An operation of another crate: the length of a note's title, or the
+    /// preview flag's value as the length when the call is a preview.
+    fn length() -> TypedOperation<Note, Length> {
+        TypedOperation::new(
+            "notes.note.length",
+            "The length of a note's title.",
+            Kind::Workspace,
+            Effect::Query,
+            "notes:read",
+            |call: Call, note: Note| async move {
+                call.caller().map(drop).or_else(|refused| {
+                    if call.preview {
+                        Ok(())
+                    } else {
+                        Err(refused)
+                    }
+                })?;
+                Ok(Length {
+                    characters: note.title.chars().count(),
+                })
+            },
+        )
+    }
+
+    #[test]
+    fn an_operation_is_described_by_the_schemas_of_its_input_and_result() {
+        let operation = length();
+        let described = operation.operation();
+
+        assert_eq!(described.name, "notes.note.length");
+        assert_eq!(described.kind, Kind::Workspace);
+        assert_eq!(described.scope, "notes:read");
+        assert_eq!(described.input["required"], serde_json::json!(["title"]));
+        assert_eq!(
+            described.output["required"],
+            serde_json::json!(["characters"])
+        );
+        assert!(described.refusals.is_empty());
+    }
+
+    #[test]
+    fn an_operation_previews_takes_positions_and_refuses_only_as_it_declares() {
+        let plain = length();
+        let declared = length()
+            .previews()
+            .positional(["title"])
+            .idempotent(false)
+            .refusal("note_missing", Category::NotFound);
+
+        assert!(!plain.operation().preview);
+        assert!(plain.operation().positional.is_empty());
+        assert!(plain.operation().idempotent);
+        assert!(declared.operation().preview);
+        assert_eq!(declared.operation().positional, ["title"]);
+        assert!(!declared.operation().idempotent);
+        assert_eq!(
+            declared.operation().refusals,
+            BTreeMap::from([("note_missing".to_owned(), Category::NotFound)])
+        );
+    }
+
+    #[tokio::test]
+    async fn a_call_carries_whether_it_is_a_preview_and_who_makes_it() {
+        let operation = length();
+        let note = || Note {
+            title: "four".to_owned(),
+        };
+
+        let previewed = operation
+            .call(Call::unattributed().preview(true), note())
+            .await;
+        let refused = operation.call(Call::unattributed(), note()).await;
+
+        assert_eq!(previewed, Ok(Length { characters: 4 }));
+        assert_eq!(
+            refused.expect_err("no principal makes the call").code,
+            "unauthenticated"
+        );
+    }
 }

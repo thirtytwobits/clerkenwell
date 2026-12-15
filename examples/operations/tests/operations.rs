@@ -1004,10 +1004,10 @@ async fn a_held_workspace_is_recovered_without_a_server() {
         .expect("the tasks' authoring states")
         .clone();
     let set = clapham::compose_with_options(
-        vec![clerkenwell_clapham::contribute_held(
-            authoring,
-            Arc::new(TasksOperations),
-        )],
+        vec![
+            clerkenwell_clapham::contribute_held(authoring, Arc::new(TasksOperations))
+                .expect("the recovery operations"),
+        ],
         Bounds::default(),
         ComposeOptions::default(),
     )

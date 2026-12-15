@@ -16,6 +16,7 @@ use serde_json::{json, Value};
 use crate::host::OperationsHost;
 use crate::operation::{Call, Effect, Kind, Refusal, TypedOperation, Visit};
 use crate::refusals;
+use crate::CatalogueError;
 use crate::{RECOVERY_ADMIN, RECOVERY_READ, RECOVERY_RESET};
 
 /// No input.
@@ -184,7 +185,7 @@ fn declared<I, O, F, Fut>(
 ) -> TypedOperation<I, O>
 where
     I: JsonSchema,
-    O: JsonSchema,
+    O: JsonSchema + 'static,
     F: Fn(Call, I) -> Fut + Send + Sync + 'static,
     Fut: Future<Output = Result<O, Refusal>> + Send + 'static,
 {
@@ -204,7 +205,7 @@ pub(crate) fn visit(
     visit: &mut impl Visit,
     stores: CollaborationStores,
     host: Arc<dyn OperationsHost>,
-) {
+) -> Result<(), CatalogueError> {
     let context = Arc::new(Context { stores, host });
     let stores_context = context.clone();
     let verify_context = context.clone();
@@ -235,7 +236,7 @@ pub(crate) fn visit(
             },
         )
         .idempotent(true),
-    );
+    )?;
     visit.operation(
         declared(
             "clerkenwell.recovery.verify",
@@ -245,7 +246,7 @@ pub(crate) fn visit(
             move |call: Call, input: StoredDocument| {
                 let context = verify_context.clone();
                 async move {
-                    let caller = call.caller;
+                    let caller = call.caller()?.clone();
                     let service = context.store(&caller, &input.store)?;
                     Ok(Inspection::from(service.verify(
                         &CollaborationDocumentId::new(input.entity, input.id),
@@ -254,7 +255,7 @@ pub(crate) fn visit(
             },
         )
         .idempotent(true),
-    );
+    )?;
     visit.operation(
         declared(
                 "clerkenwell.recovery.export",
@@ -266,7 +267,7 @@ pub(crate) fn visit(
             move |call: Call, input: StoredDocument| {
                 let context = export_context.clone();
                 async move {
-                    let caller = call.caller;
+                    let caller = call.caller()?.clone();
                 let actor = caller.principal().clone();
                     let service = context.store(&caller, &input.store)?;
                     let bytes = service
@@ -282,7 +283,7 @@ pub(crate) fn visit(
             },
         )
         .idempotent(false),
-    );
+    )?;
     visit.operation(
         declared(
             "clerkenwell.recovery.audit",
@@ -292,7 +293,7 @@ pub(crate) fn visit(
             move |call: Call, input: AuditInput| {
                 let context = audit_context.clone();
                 async move {
-                    let caller = call.caller;
+                    let caller = call.caller()?.clone();
                     let service = context.store(&caller, &input.store)?;
                     let document = match (input.entity, input.id) {
                         (Some(entity), Some(id)) => Some(CollaborationDocumentId::new(entity, id)),
@@ -319,7 +320,7 @@ pub(crate) fn visit(
             },
         )
         .idempotent(true),
-    );
+    )?;
     visit.operation(
         declared(
             "clerkenwell.recovery.quarantine",
@@ -329,7 +330,7 @@ pub(crate) fn visit(
             move |call: Call, input: Reasoned| {
                 let context = quarantine_context.clone();
                 async move {
-                    let caller = call.caller;
+                    let caller = call.caller()?.clone();
                     let actor = caller.principal().clone();
                     let service = context.store(&caller, &input.store)?;
                     let evidence = service
@@ -344,7 +345,7 @@ pub(crate) fn visit(
             },
         )
         .idempotent(false),
-    );
+    )?;
     visit.operation(
         declared(
                 "clerkenwell.recovery.repair",
@@ -354,7 +355,7 @@ pub(crate) fn visit(
             move |call: Call, input: Reasoned| {
                 let context = repair_context.clone();
                 async move {
-                    let caller = call.caller;
+                    let caller = call.caller()?.clone();
                 let actor = caller.principal().clone();
                     let service = context.store(&caller, &input.store)?;
                     let evidence = service
@@ -369,7 +370,7 @@ pub(crate) fn visit(
             },
         )
         .idempotent(false),
-    );
+    )?;
     visit.operation(
         declared(
             "clerkenwell.recovery.reindex",
@@ -379,7 +380,7 @@ pub(crate) fn visit(
             move |call: Call, input: StoreInput| {
                 let context = reindex_context.clone();
                 async move {
-                    let caller = call.caller;
+                    let caller = call.caller()?.clone();
                     let actor = caller.principal().clone();
                     let service = context.store(&caller, &input.store)?;
                     let (documents, fingerprint) =
@@ -392,7 +393,7 @@ pub(crate) fn visit(
             },
         )
         .idempotent(true),
-    );
+    )?;
     visit.operation(
         declared(
             "clerkenwell.recovery.reset",
@@ -402,7 +403,7 @@ pub(crate) fn visit(
             move |call: Call, input: StoredDocument| {
                 let context = reset_context.clone();
                 async move {
-                    let caller = call.caller;
+                    let caller = call.caller()?.clone();
                     let actor = caller.principal().clone();
                     let service = context.store(&caller, &input.store)?;
                     service
@@ -416,7 +417,8 @@ pub(crate) fn visit(
             },
         )
         .idempotent(false),
-    );
+    )?;
+    Ok(())
 }
 
 /// The stores the recovery operations recover, and whose principals run

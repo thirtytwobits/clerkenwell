@@ -11,6 +11,9 @@
 //! the application's per-document check and the application registers on
 //! its `clapham::Configuration`. A composition that registers none is
 //! refused.
+//!
+//! A [`Contributor`] gives Clapham the operations another crate makes with
+//! `clerkenwell-operations`' types, as one contribution.
 
 use std::future::Future;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -20,8 +23,9 @@ use clapham::{
 };
 use clerkenwell_axum::ProjectionServer;
 use clerkenwell_operations::{
-    Call, Category, Dispatch, DocumentInput, DocumentScope, Effect, Entry, GeneratedHost, Kind,
-    Operation, OperationsHost, Records, Refusal, TypedOperation, Visit, VisitInputs, NAMESPACE,
+    Call, CatalogueError, Category, Dispatch, DocumentInput, DocumentScope, Effect, Entry,
+    GeneratedHost, Kind, Operation, OperationsHost, Records, Refusal, TypedOperation, Visit,
+    VisitInputs, NAMESPACE,
 };
 use clerkenwell_session::{AuthoringStates, Caller};
 use schemars::{JsonSchema, Schema};
@@ -74,6 +78,15 @@ impl std::fmt::Display for ContributionError {
 
 impl std::error::Error for ContributionError {}
 
+impl From<CatalogueError> for ContributionError {
+    fn from(error: CatalogueError) -> Self {
+        Self {
+            operation: error.operation,
+            reason: error.reason,
+        }
+    }
+}
+
 /// The operations of a running server: the `clerkenwell` namespace's
 /// document and recovery operations over the stores its authoring states
 /// keep, where it serves any, and an operation per projection, mutation and
@@ -84,26 +97,21 @@ pub fn contribute<A: GeneratedHost>(
 ) -> Result<Vec<Contribution>, ContributionError> {
     let mut contributions = Vec::new();
     if let Some(authoring) = server.application().authoring_states() {
-        let mut clerkenwell = Contributing::new(NAMESPACE, &host);
+        let mut clerkenwell = Contributor::new(NAMESPACE, host.clone());
         clerkenwell_operations::document_operations(
             authoring.clone(),
             host.clone(),
             &mut clerkenwell,
-        );
+        )?;
         clerkenwell_operations::recovery_operations(
             authoring.stores().clone(),
             host.clone(),
             &mut clerkenwell,
-        );
-        contributions.push(clerkenwell.contribution);
+        )?;
+        contributions.push(clerkenwell.contribution());
     }
     let namespace = server.application().registry().namespace();
-    let entries = clerkenwell_operations::generated_operations(&server).map_err(|error| {
-        ContributionError {
-            operation: error.operation,
-            reason: error.reason,
-        }
-    })?;
+    let entries = clerkenwell_operations::generated_operations(&server)?;
     let mut generated = Contribution::new(namespace);
     for entry in entries {
         let operation = descriptor(entry.operation())?;
@@ -111,7 +119,7 @@ pub fn contribute<A: GeneratedHost>(
             operation,
             Generated {
                 entry,
-                host: host.clone(),
+                host: Some(host.clone()),
             },
         );
     }
@@ -122,10 +130,17 @@ pub fn contribute<A: GeneratedHost>(
 /// The recovery operations over `authoring`'s stores, for a process that
 /// holds the workspace under the application's exclusivity and runs no
 /// server.
-pub fn contribute_held(authoring: AuthoringStates, host: Arc<dyn GrantHost>) -> Contribution {
-    let mut clerkenwell = Contributing::new(NAMESPACE, &host);
-    clerkenwell_operations::recovery_operations(authoring.stores().clone(), host, &mut clerkenwell);
-    clerkenwell.contribution
+pub fn contribute_held(
+    authoring: AuthoringStates,
+    host: Arc<dyn GrantHost>,
+) -> Result<Contribution, ContributionError> {
+    let mut clerkenwell = Contributor::new(NAMESPACE, host.clone());
+    clerkenwell_operations::recovery_operations(
+        authoring.stores().clone(),
+        host,
+        &mut clerkenwell,
+    )?;
+    Ok(clerkenwell.contribution())
 }
 
 /// The resource policy of every document operation, each under the name its
@@ -179,24 +194,56 @@ where
     }
 }
 
-/// The contribution of a namespace, taking each typed operation as a
-/// Clapham typed operation.
-struct Contributing {
+/// The contribution of one namespace, which takes each operation made with
+/// `clerkenwell-operations`' types as a Clapham typed operation. An
+/// operation whose complete name is not a Clapham operation name is
+/// refused.
+pub struct Contributor {
+    namespace: String,
     contribution: Contribution,
-    host: Arc<dyn GrantHost>,
+    host: Option<Arc<dyn GrantHost>>,
 }
 
-impl Contributing {
-    fn new(namespace: &str, host: &Arc<dyn GrantHost>) -> Self {
+impl Contributor {
+    /// The contribution of `namespace`, each of whose operations runs as
+    /// the caller `host` maps the call's grant to.
+    pub fn new(namespace: &str, host: Arc<dyn GrantHost>) -> Self {
         Self {
+            namespace: namespace.to_owned(),
             contribution: Contribution::new(namespace),
-            host: host.clone(),
+            host: Some(host),
         }
+    }
+
+    /// The contribution of `namespace`, each of whose operations is called
+    /// by no principal: for operations that judge none, which Clapham's
+    /// scopes and policies alone gate.
+    pub fn unattributed(namespace: &str) -> Self {
+        Self {
+            namespace: namespace.to_owned(),
+            contribution: Contribution::new(namespace),
+            host: None,
+        }
+    }
+
+    /// The operations taken, as Clapham composes them.
+    pub fn contribution(self) -> Contribution {
+        self.contribution
     }
 }
 
-impl Visit for Contributing {
-    fn operation<I, O>(&mut self, operation: TypedOperation<I, O>)
+impl std::fmt::Debug for Contributor {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("Contributor")
+            .field("namespace", &self.namespace)
+            .field("attributed", &self.host.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+impl Visit for Contributor {
+    fn operation<I, O>(&mut self, operation: TypedOperation<I, O>) -> Result<(), CatalogueError>
     where
         I: JsonSchema + DeserializeOwned + Send + 'static,
         O: JsonSchema + Serialize + Send + 'static,
@@ -207,11 +254,16 @@ impl Visit for Contributing {
             described.description.as_str(),
             effect(described.effect),
         )
-        .expect("Clerkenwell's operation names are valid")
+        .map_err(|error| CatalogueError {
+            operation: described.name.clone(),
+            reason: format!("it is not a Clapham operation: {error}"),
+        })?
         .locality(locality(described.kind))
         .require_scope(described.scope.as_str())
         .idempotent(described.idempotent)
         .streams(described.streams)
+        .preview(described.preview)
+        .positional(described.positional.clone())
         .open_world(false);
         if described.kind == Kind::Document {
             // Each document operation names a policy of its own name, which
@@ -222,31 +274,35 @@ impl Visit for Contributing {
             typed = typed.refusal(code.as_str(), category(*declared));
         }
         let host = self.host.clone();
-        let contribution = std::mem::replace(&mut self.contribution, Contribution::new(NAMESPACE));
+        let contribution = std::mem::replace(
+            &mut self.contribution,
+            Contribution::new(self.namespace.as_str()),
+        );
         self.contribution =
             contribution.typed_operation(typed, move |call: clapham::Call, input: I| {
                 let (operation, host) = (operation.clone(), host.clone());
                 async move {
-                    let (call, sink) = call_of(&*host, &call)?;
+                    let (call, sink) = call_of(host.as_deref(), &call)?;
                     operation
                         .call(call, input)
                         .await
                         .map_err(|refused| sink.refusal(refused))
                 }
             });
+        Ok(())
     }
 }
 
 /// The handler of one generated operation.
 struct Generated {
     entry: Entry,
-    host: Arc<dyn GrantHost>,
+    host: Option<Arc<dyn GrantHost>>,
 }
 
 impl Handler for Generated {
     fn call(&self, call: clapham::Call) -> HandlerFuture<'_> {
         Box::pin(async move {
-            let (neutral, sink) = call_of(&*self.host, &call)?;
+            let (neutral, sink) = call_of(self.host.as_deref(), &call)?;
             self.entry
                 .call(neutral, call.input)
                 .await
@@ -284,8 +340,8 @@ fn descriptor(operation: &Operation) -> Result<clapham::Operation, ContributionE
             .map(|(code, declared)| (code.clone(), category(*declared)))
             .collect(),
         streams: operation.streams,
-        preview: false,
-        positional: Vec::new(),
+        preview: operation.preview,
+        positional: operation.positional.clone(),
         confirmation: false,
         idempotent: operation.idempotent,
         open_world: false,
@@ -308,12 +364,20 @@ impl Sink {
     }
 }
 
-/// `call` as an operation takes it, made by the caller its grant acts as,
-/// and the sink that keeps a refusal of its records.
-fn call_of(host: &dyn GrantHost, call: &clapham::Call) -> Result<(Call, Sink), clapham::Refusal> {
-    let caller = host
-        .caller(&call.auth)
-        .ok_or_else(|| refusal(Refusal::unauthenticated()))?;
+/// `call` as an operation takes it, and the sink that keeps a refusal of
+/// its records. With a `host` the call is made by the caller its grant acts
+/// as; without one, by no principal.
+fn call_of(
+    host: Option<&dyn GrantHost>,
+    call: &clapham::Call,
+) -> Result<(Call, Sink), clapham::Refusal> {
+    let neutral = match host {
+        Some(host) => Call::new(
+            host.caller(&call.auth)
+                .ok_or_else(|| refusal(Refusal::unauthenticated()))?,
+        ),
+        None => Call::unattributed(),
+    };
     let sink = Sink::default();
     let (records, kept) = (call.records.clone(), sink.clone());
     let records = Records::new(move |record| {
@@ -333,8 +397,9 @@ fn call_of(host: &dyn GrantHost, call: &clapham::Call) -> Result<(Call, Sink), c
         }
     });
     let cancel = call.cancel.clone();
-    let neutral = Call::new(caller)
+    let neutral = neutral
         .records(records)
+        .preview(call.preview)
         .cancelled(async move { cancel.cancelled().await });
     Ok((neutral, sink))
 }
@@ -374,11 +439,12 @@ fn effect(effect: Effect) -> clapham::Effect {
     }
 }
 
-/// Where Clapham runs an operation: a recovery operation in the process
-/// that holds the workspace, any other in the daemon that runs the server.
+/// Where Clapham runs an operation: a recovery or workspace operation in
+/// the process that holds the workspace, any other in the daemon that runs
+/// the server.
 fn locality(kind: Kind) -> Locality {
     match kind {
-        Kind::Recovery => Locality::Workspace,
+        Kind::Recovery | Kind::Workspace => Locality::Workspace,
         Kind::Document | Kind::Generated => Locality::Daemon,
     }
 }

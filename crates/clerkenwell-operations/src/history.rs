@@ -6,7 +6,7 @@ use crate::{
     operation::{Call, Effect, Records, Refusal, Visit},
     refusals,
     scope::{DocumentInput, DocumentScope, VisitInputs},
-    DOCUMENTS_READ,
+    CatalogueError, DOCUMENTS_READ,
 };
 use clerkenwell_events::{ChangeCursor, ChangeEvent, ChangeSegment};
 use clerkenwell_session::AuthoringStates;
@@ -94,7 +94,7 @@ pub(crate) fn visit(
     visit: &mut impl Visit,
     authoring: &AuthoringStates,
     host: &Arc<dyn OperationsHost>,
-) {
+) -> Result<(), CatalogueError> {
     let (states, identity) = (authoring.clone(), host.clone());
     visit.operation(
         declared(
@@ -109,7 +109,7 @@ pub(crate) fn visit(
                     let (_, service, doc) = located(
                         &authoring,
                         &*host,
-                        &call.caller,
+                        call.caller()?,
                         &target.entity,
                         &target.id,
                         &target.store,
@@ -131,7 +131,7 @@ pub(crate) fn visit(
             },
         )
         .streams(),
-    );
+    )?;
     let (states, identity) = (authoring.clone(), host.clone());
     visit.operation(
         declared(
@@ -142,10 +142,11 @@ pub(crate) fn visit(
             move |call: Call, input: Watch| {
                 let (authoring, host) = (states.clone(), identity.clone());
                 async move {
+                    let caller = call.caller()?.clone();
                     let Call {
-                        caller,
                         records,
                         mut cancelled,
+                        ..
                     } = call;
                     let actor = caller.principal().clone();
                     let target = input.document;
@@ -178,7 +179,7 @@ pub(crate) fn visit(
             },
         )
         .streams(),
-    );
+    )?;
     let (states, identity) = (authoring.clone(), host.clone());
     visit.operation(declared(
         BLAME,
@@ -192,7 +193,7 @@ pub(crate) fn visit(
                 let (_, service, doc) = located(
                     &authoring,
                     &*host,
-                    &call.caller,
+                    call.caller()?,
                     &target.entity,
                     &target.id,
                     &target.store,
@@ -203,5 +204,6 @@ pub(crate) fn visit(
                 .await
             }
         },
-    ));
+    ))?;
+    Ok(())
 }

@@ -1,10 +1,10 @@
 //! Copyright (c) Scott A Dixon
 //!
-//! The refusals Clerkenwell's filesystem operations declare, each under its Clapham category. A code is
+//! The refusals Clerkenwell's filesystem operations declare, each under its category. A code is
 //! the reason code Clerkenwell names the refusal with, carried unchanged.
 
-use clapham::{Category, Evidence, Refusal};
 use clerkenwell_fs_kernel::KernelError;
+use clerkenwell_operations::{Category, Dispatch, Refusal};
 
 /// Another engine holds the workspace.
 pub const WORKSPACE_HELD: &str = clerkenwell_fs_kernel::reason_codes::WORKSPACE_HELD;
@@ -69,8 +69,8 @@ pub(crate) fn refusal(code: &'static str, message: impl Into<String>) -> Refusal
 }
 
 /// The refusal `error` reports. A [`KernelError`] with a reason Clerkenwell declares keeps its
-/// code, and its data as the details; anything else is [`WORKSPACE_FAILURE`], with `evidence`.
-pub(crate) fn from_error(error: anyhow::Error, evidence: Evidence) -> Refusal {
+/// code, and its data as the details; anything else is [`WORKSPACE_FAILURE`], with `dispatch`.
+pub(crate) fn from_error(error: anyhow::Error, dispatch: Dispatch) -> Refusal {
     let kernel = error.downcast_ref::<KernelError>();
     let declared = kernel.and_then(|kernel| {
         let code = ALL
@@ -79,14 +79,14 @@ pub(crate) fn from_error(error: anyhow::Error, evidence: Evidence) -> Refusal {
         Some((*code, kernel))
     });
     let Some((code, kernel)) = declared else {
-        return refusal(WORKSPACE_FAILURE, format!("{error:#}")).with_evidence(evidence);
+        return refusal(WORKSPACE_FAILURE, format!("{error:#}")).with_dispatch(dispatch);
     };
     let mut refused = refusal(code, kernel.message.clone());
     refused.details = kernel.data.clone();
     match code {
         WORKSPACE_HELD => {
             refused.retryable = true;
-            refused.with_evidence(Evidence::NotDispatched)
+            refused.with_dispatch(Dispatch::NotDispatched)
         }
         UPGRADE_STALE => {
             refused.retryable = true;

@@ -467,7 +467,9 @@ UTF-8.
 
 ## Operations
 
-`clerkenwell-fs-ops` contributes the `filesystem` namespace to Clapham. The product's gate
+`clerkenwell-fs-ops` holds the operations of the `filesystem` namespace, and
+`WorkspaceOps::operations` gives each to a front end as `clerkenwell-operations` describes an
+operation. `clerkenwell-clapham`'s `Contributor` contributes them to Clapham. The product's gate
 authorises the principal before dispatch.
 
 Every operation runs against the workspace under its lease:

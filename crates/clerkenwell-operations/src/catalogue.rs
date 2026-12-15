@@ -142,7 +142,7 @@ impl Catalogue {
 }
 
 impl Visit for Catalogue {
-    fn operation<I, O>(&mut self, operation: TypedOperation<I, O>)
+    fn operation<I, O>(&mut self, operation: TypedOperation<I, O>) -> Result<(), CatalogueError>
     where
         I: JsonSchema + DeserializeOwned + Send + 'static,
         O: JsonSchema + Serialize + Send + 'static,
@@ -171,10 +171,8 @@ impl Visit for Catalogue {
                         .map_err(|error| refusals::unencodable(&name, error))
                 })
             },
-        )
-        .expect("a schema derived from a type is valid");
+        )?;
         self.add(entry)
-            .expect("Clerkenwell's operation names differ");
     }
 }
 
@@ -205,6 +203,8 @@ mod tests {
                 refusals: BTreeMap::new(),
                 idempotent: true,
                 streams: false,
+                preview: false,
+                positional: Vec::new(),
             },
             |_| Ok(Vec::new()),
             |_, input| Box::pin(async move { Ok(input) }),

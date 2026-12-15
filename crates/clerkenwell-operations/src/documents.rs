@@ -22,6 +22,7 @@ use crate::host::{Invalid, OperationsHost};
 use crate::operation::{Call, Category, Effect, Kind, Refusal, TypedOperation, Visit};
 use crate::refusals::{self, VALIDATION_FAILED};
 use crate::scope::{DocumentInput, DocumentScope, VisitInputs};
+use crate::CatalogueError;
 use crate::{DOCUMENTS_READ, DOCUMENTS_WRITE};
 
 /// The documents of one entity.
@@ -425,7 +426,7 @@ pub(crate) fn declared<I, O, F, Fut>(
 ) -> TypedOperation<I, O>
 where
     I: DocumentInput + JsonSchema,
-    O: JsonSchema,
+    O: JsonSchema + 'static,
     F: Fn(Call, I) -> Fut + Send + Sync + 'static,
     Fut: Future<Output = Result<O, Refusal>> + Send + 'static,
 {
@@ -459,10 +460,10 @@ pub(crate) fn visit(
     visit: &mut impl Visit,
     authoring: AuthoringStates,
     host: Arc<dyn OperationsHost>,
-) {
-    crate::proposals::visit(visit, &authoring, &host);
-    crate::history::visit(visit, &authoring, &host);
-    crate::reversals::visit(visit, &authoring, &host);
+) -> Result<(), CatalogueError> {
+    crate::proposals::visit(visit, &authoring, &host)?;
+    crate::history::visit(visit, &authoring, &host)?;
+    crate::reversals::visit(visit, &authoring, &host)?;
     let authoring = Arc::new(authoring);
     let (list_authoring, list_host) = (authoring.clone(), host.clone());
     let (get_authoring, get_host) = (authoring.clone(), host.clone());
@@ -481,7 +482,7 @@ pub(crate) fn visit(
                 let (plan, service) = store(
                     &authoring,
                     &*host,
-                    &call.caller,
+                    call.caller()?,
                     &input.entity,
                     &input.store,
                 )?;
@@ -491,7 +492,7 @@ pub(crate) fn visit(
                 })
             }
         },
-    ));
+    ))?;
     visit.operation(declared(
         GET,
         "A collaborative document as JSON, with its etag, generation, version and the frontier a text edit names.",
@@ -503,7 +504,7 @@ pub(crate) fn visit(
                 let (plan, service, document) = located(
                     &authoring,
                     &*host,
-                    &call.caller,
+                    call.caller()?,
                     &input.entity,
                     &input.id,
                     &input.store,
@@ -515,7 +516,7 @@ pub(crate) fn visit(
                 Ok(Document::from(read))
             }
         },
-    ));
+    ))?;
     visit.operation(
         declared(
             CREATE,
@@ -525,9 +526,9 @@ pub(crate) fn visit(
             move |call: Call, input: CreateInput| {
                 let (authoring, host) = (create_authoring.clone(), create_host.clone());
                 async move {
-                    let actor = call.caller.principal().clone();
+                    let actor = call.caller()?.principal().clone();
                     let (plan, service) =
-                        store(&authoring, &*host, &call.caller, &input.entity, &input.store)?;
+                        store(&authoring, &*host, call.caller()?, &input.entity, &input.store)?;
                     creatable(plan, &input.id)?;
                     let scope = input.scope();
                     let created = service.create(
@@ -545,8 +546,8 @@ pub(crate) fn visit(
                 }
             },
         )
-        .refusal(VALIDATION_FAILED),
-    );
+        .refusal(VALIDATION_FAILED.0, VALIDATION_FAILED.1),
+    )?;
     visit.operation(
         declared(
             EDIT,
@@ -556,11 +557,11 @@ pub(crate) fn visit(
             move |call: Call, input: EditInput| {
                 let (authoring, host) = (edit_authoring.clone(), edit_host.clone());
                 async move {
-                    let actor = call.caller.principal().clone();
+                    let actor = call.caller()?.principal().clone();
                     let (plan, service, document) = located(
                         &authoring,
                         &*host,
-                        &call.caller,
+                        call.caller()?,
                         &input.entity,
                         &input.id,
                         &input.store,
@@ -582,8 +583,8 @@ pub(crate) fn visit(
                 }
             },
         )
-        .refusal(VALIDATION_FAILED),
-    );
+        .refusal(VALIDATION_FAILED.0, VALIDATION_FAILED.1),
+    )?;
     visit.operation(
         declared(
             EDIT_TEXT,
@@ -593,11 +594,11 @@ pub(crate) fn visit(
             move |call: Call, input: EditTextInput| {
                 let (authoring, host) = (text_authoring.clone(), text_host.clone());
                 async move {
-                    let actor = call.caller.principal().clone();
+                    let actor = call.caller()?.principal().clone();
                     let (plan, service, document) = located(
                         &authoring,
                         &*host,
-                        &call.caller,
+                        call.caller()?,
                         &input.entity,
                         &input.id,
                         &input.store,
@@ -626,8 +627,8 @@ pub(crate) fn visit(
         // made after is prepared again at its frontier and merges with the
         // first.
         .idempotent(false)
-        .refusal(VALIDATION_FAILED),
-    );
+        .refusal(VALIDATION_FAILED.0, VALIDATION_FAILED.1),
+    )?;
     visit.operation(
         declared(
             DELETE,
@@ -637,11 +638,11 @@ pub(crate) fn visit(
             move |call: Call, input: DeleteInput| {
                 let (authoring, host) = (delete_authoring.clone(), delete_host.clone());
                 async move {
-                    let actor = call.caller.principal().clone();
+                    let actor = call.caller()?.principal().clone();
                     let (_, service, document) = located(
                         &authoring,
                         &*host,
-                        &call.caller,
+                        call.caller()?,
                         &input.entity,
                         &input.id,
                         &input.store,
@@ -661,8 +662,9 @@ pub(crate) fn visit(
                 }
             },
         )
-        .refusal(VALIDATION_FAILED),
-    );
+        .refusal(VALIDATION_FAILED.0, VALIDATION_FAILED.1),
+    )?;
+    Ok(())
 }
 
 /// The plan of `entity` and the store that keeps its documents, chosen by
