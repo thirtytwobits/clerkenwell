@@ -203,7 +203,11 @@ impl Client {
 
 /// The address of a new notes server, and the server.
 async fn start() -> (String, Arc<ProjectionServer<NotesServer>>) {
-    let server = ProjectionServer::new(NotesServer::default(), PUBLICATION_WINDOW, COMMAND_LIMIT);
+    let server = ProjectionServer::new(
+        NotesServer::new(clerkenwell_store::WallClock::new(|| std::time::UNIX_EPOCH)),
+        PUBLICATION_WINDOW,
+        COMMAND_LIMIT,
+    );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .expect("a listener");
@@ -443,7 +447,11 @@ async fn a_connection_naming_no_writer_is_refused() {
 
 #[tokio::test]
 async fn a_generated_import_checks_the_writers_version_and_etag_and_acknowledges_retries() {
-    let server = ProjectionServer::new(NotesServer::default(), PUBLICATION_WINDOW, COMMAND_LIMIT);
+    let server = ProjectionServer::new(
+        NotesServer::new(clerkenwell_store::WallClock::new(|| std::time::UNIX_EPOCH)),
+        PUBLICATION_WINDOW,
+        COMMAND_LIMIT,
+    );
     let mut writer = Client::ipc(server.clone(), "grace");
     let mut other = Client::ipc(server, "ada");
     let id = create(&mut writer, "Launch plan").await;
@@ -506,7 +514,11 @@ async fn a_generated_import_checks_the_writers_version_and_etag_and_acknowledges
 
 #[tokio::test]
 async fn a_generated_frontier_import_can_bootstrap_without_a_base_frontier() {
-    let server = ProjectionServer::new(NotesServer::default(), PUBLICATION_WINDOW, COMMAND_LIMIT);
+    let server = ProjectionServer::new(
+        NotesServer::new(clerkenwell_store::WallClock::new(|| std::time::UNIX_EPOCH)),
+        PUBLICATION_WINDOW,
+        COMMAND_LIMIT,
+    );
     let id = CollaborationDocumentId::new(NOTE.name, "new-note");
     let actor = Principal::new("grace", ActorKind::Human);
     let block = server.application().service().allocate_peers(&actor, &id);

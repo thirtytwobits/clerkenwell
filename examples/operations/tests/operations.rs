@@ -12,12 +12,12 @@ use clapham::{
 use clerkenwell_axum::ProjectionServer;
 use clerkenwell_events::{ActorKind, Principal};
 use clerkenwell_example_operations::operations::{
-    configured, configured_as, server, TasksOperations, ACTOR_KIND, AUDIENCE, ISSUER, PRIVATE_TASK,
+    self, configured, configured_as, TasksOperations, ACTOR_KIND, AUDIENCE, ISSUER, PRIVATE_TASK,
 };
 use clerkenwell_example_operations::Tasks;
 use clerkenwell_ops::{DocumentScope, Invalid, OperationsHost, Unavailable};
 use clerkenwell_session::{Caller, ConnectionId};
-use clerkenwell_store::CollaborationCandidate;
+use clerkenwell_store::{CollaborationCandidate, WallClock};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
 use tokio_tungstenite::tungstenite::Message;
@@ -37,6 +37,16 @@ const EVERY_SCOPE: &[&str] = &[
 fn grant(subject: &str, scopes: &[&str]) -> OAuthContext {
     OAuthContext::from_verified(ISSUER, AUDIENCE, subject, scopes.iter().copied())
         .with_claim(ACTOR_KIND, json!("human"))
+}
+
+/// A clock fixed at one moment.
+fn clock() -> WallClock {
+    WallClock::new(|| std::time::UNIX_EPOCH)
+}
+
+/// A server of freshly seeded tasks, whose store reads the fixed clock.
+fn server() -> Arc<ProjectionServer<Tasks>> {
+    operations::server(clock())
 }
 
 fn person() -> OAuthContext {
@@ -992,7 +1002,7 @@ async fn a_recovery_operation_is_refused_to_a_grant_without_its_scope() {
 
 #[tokio::test]
 async fn a_held_workspace_is_recovered_without_a_server() {
-    let tasks = Tasks::seeded(&[("task-1", "Write the report")]);
+    let tasks = Tasks::seeded(&[("task-1", "Write the report")], clock());
     let authoring = clerkenwell_session::ProjectionHost::authoring_states(&tasks)
         .expect("the tasks' authoring states")
         .clone();

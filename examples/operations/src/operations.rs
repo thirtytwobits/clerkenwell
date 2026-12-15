@@ -13,7 +13,7 @@ use clerkenwell_axum::ProjectionServer;
 use clerkenwell_events::{ActorKind, Principal};
 use clerkenwell_ops::{document_policies, DocumentScope, Forbidden, Invalid, OperationsHost};
 use clerkenwell_session::Caller;
-use clerkenwell_store::CollaborationCandidate;
+use clerkenwell_store::{CollaborationCandidate, WallClock};
 
 use crate::{validate, Tasks, COMMAND_LIMIT, PUBLICATION_WINDOW};
 
@@ -74,9 +74,13 @@ pub fn check(auth: OAuthContext, scope: DocumentScope) -> Ready<Result<(), Forbi
     )
 }
 
-/// A server of freshly seeded tasks.
-pub fn server() -> Arc<ProjectionServer<Tasks>> {
-    ProjectionServer::new(Tasks::seeded(SEEDED), PUBLICATION_WINDOW, COMMAND_LIMIT)
+/// A server of freshly seeded tasks, whose store reads the time from `clock`.
+pub fn server(clock: WallClock) -> Arc<ProjectionServer<Tasks>> {
+    ProjectionServer::new(
+        Tasks::seeded(SEEDED, clock),
+        PUBLICATION_WINDOW,
+        COMMAND_LIMIT,
+    )
 }
 
 /// The configuration that exposes every operation Clerkenwell contributes

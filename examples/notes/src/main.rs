@@ -4,10 +4,10 @@ use clerkenwell_example_notes::{
     audit, conflict_on_status, create_note, merge_concurrent_prose, rebase,
     refuse_a_superseded_read, refuse_an_agents_status, refuse_an_unknown_base, Result,
 };
-use clerkenwell_store::CollaborationAuditEvent;
+use clerkenwell_store::{CollaborationAuditEvent, WallClock};
 
 fn main() -> Result<()> {
-    let notes = create_note()?;
+    let notes = create_note(WallClock::default())?;
     println!("\n1. Created the note:\n{:#}", notes.read()?);
 
     let merged = merge_concurrent_prose(&notes)?;

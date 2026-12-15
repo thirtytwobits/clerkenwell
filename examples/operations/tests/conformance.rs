@@ -3,14 +3,16 @@
 
 use clapham_conformance::{run, FrontEnd, InProcess, Process, ProcessFrontEnd, ProcessKind};
 use clerkenwell_example_operations::conformance::{fixture, Seed, SEED_VARIABLE};
+use clerkenwell_store::WallClock;
 
 #[tokio::test]
 async fn every_operation_gives_one_result_through_every_front_end() {
-    let seed = Seed::mint();
+    let clock = WallClock::new(|| std::time::UNIX_EPOCH);
+    let seed = Seed::mint(clock.clone());
     let kept = tempfile::tempdir().expect("a directory for the seed");
     let path = kept.path().join("seed.json");
     seed.write(&path).expect("the seed is kept");
-    let fixture = fixture(seed);
+    let fixture = fixture(seed, clock);
     let mut process = Process::new(env!("CARGO_BIN_EXE_clerkenwell-example-operations"));
     process.env.insert(SEED_VARIABLE.into(), path.into());
     let mut front_ends: Vec<Box<dyn FrontEnd>> = vec![Box::new(InProcess)];
