@@ -37,6 +37,12 @@ root against a second engine for as long as it is open. Within one engine, proce
 and each record of a data directory's local store. Two engines sharing a workspace or a data
 directory are outside this contract.
 
+The workspace lock is an advisory lock on the root directory of the workspace. When a process
+releases the workspace lock while the same process is starting a child process, the workspace lock
+remains held until the child process has started. An engine that fails to obtain the workspace
+lock immediately after another engine released the workspace lock receives `workspace_held`. The
+engine retries the request.
+
 The data directory and the workspace belong to whoever runs the engine. Clerkenwell checks a path
 when it opens, resolves or names it. After that, a change the owner makes is the owner's: for
 example, a directory replaced by a link while the engine runs. Clerkenwell does not defend
