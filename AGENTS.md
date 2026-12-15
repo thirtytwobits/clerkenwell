@@ -72,6 +72,8 @@ Run one Cargo command at a time; parallel runs contend for the same locks.
   value and read it back, or check it satisfies the contract.
 - Tests encode intended behaviour. Never read the implementation to decide what a test
   expects; if the implementation fails a correct test, the implementation is wrong.
+- Tests never read the system clock. A test injects every clock the code under test reads and
+  sets its time, so the speed of the machine does not change what the test does.
 
 ## Changes
 
