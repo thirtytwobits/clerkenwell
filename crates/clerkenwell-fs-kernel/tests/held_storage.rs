@@ -7,9 +7,11 @@ use clerkenwell_fs_kernel::durability::WriteDurability;
 use clerkenwell_fs_kernel::{reason_codes, KernelError, WallClock};
 use clerkenwell_store::{CollaborationDocumentId, CollaborationStoragePort};
 use std::path::Path;
+use std::time::SystemTime;
 
 fn storage(root: &Path) -> FileCollaborationStorage {
-    FileCollaborationStorage::new(root, WriteDurability::System, WallClock::default()).unwrap()
+    let clock = WallClock::new(|| SystemTime::UNIX_EPOCH);
+    FileCollaborationStorage::new(root, WriteDurability::System, clock).unwrap()
 }
 
 fn is_held(error: &anyhow::Error) -> bool {

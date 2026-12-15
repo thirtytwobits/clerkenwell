@@ -13,6 +13,7 @@ use clerkenwell_fs_kernel::{reason_codes, KernelError, WallClock};
 use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::time::SystemTime;
 
 /// The environment variable that names the root the holder holds.
 const ROOT: &str = "CLERKENWELL_FS_HELD_STORAGE_ROOT";
@@ -21,7 +22,8 @@ const ROOT: &str = "CLERKENWELL_FS_HELD_STORAGE_ROOT";
 const HOLDING: &str = "holding the root";
 
 fn storage(root: &Path) -> FileCollaborationStorage {
-    FileCollaborationStorage::new(root, WriteDurability::System, WallClock::default()).unwrap()
+    let clock = WallClock::new(|| SystemTime::UNIX_EPOCH);
+    FileCollaborationStorage::new(root, WriteDurability::System, clock).unwrap()
 }
 
 fn is_held(error: &anyhow::Error) -> bool {
