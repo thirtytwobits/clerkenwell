@@ -28,7 +28,8 @@ clerkenwell-fs-ops = { path = "../../crates/clerkenwell-fs-ops" }
 
 [dev-dependencies]
 clerkenwell-events = { path = "../../crates/clerkenwell-events" }
-clerkenwell-ops = { path = "../../crates/clerkenwell-ops" }
+clerkenwell-operations = { path = "../../crates/clerkenwell-operations" }
+clerkenwell-clapham = { path = "../../crates/clerkenwell-clapham" }
 clerkenwell-session = { path = "../../crates/clerkenwell-session" }
 clerkenwell-store = { path = "../../crates/clerkenwell-store" }
 tempfile.workspace = true

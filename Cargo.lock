@@ -750,6 +750,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "clerkenwell-clapham"
+version = "0.28.0"
+dependencies = [
+ "clapham",
+ "clerkenwell-axum",
+ "clerkenwell-operations",
+ "clerkenwell-session",
+ "schemars 1.2.3",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "clerkenwell-codegen"
 version = "0.28.0"
 dependencies = [
@@ -826,10 +839,11 @@ dependencies = [
  "clapham-cli",
  "clapham-conformance",
  "clapham-mcp-server",
+ "clerkenwell-clapham",
  "clerkenwell-events",
  "clerkenwell-fs-kernel",
  "clerkenwell-fs-ops",
- "clerkenwell-ops",
+ "clerkenwell-operations",
  "clerkenwell-session",
  "clerkenwell-store",
  "serde_json",
@@ -872,11 +886,12 @@ dependencies = [
  "clapham-conformance",
  "clapham-mcp-server",
  "clerkenwell-axum",
+ "clerkenwell-clapham",
  "clerkenwell-codegen",
  "clerkenwell-doc",
  "clerkenwell-events",
  "clerkenwell-fs-kernel",
- "clerkenwell-ops",
+ "clerkenwell-operations",
  "clerkenwell-schema",
  "clerkenwell-session",
  "clerkenwell-sqlite",
@@ -995,17 +1010,17 @@ dependencies = [
 ]
 
 [[package]]
-name = "clerkenwell-ops"
+name = "clerkenwell-operations"
 version = "0.28.0"
 dependencies = [
  "base64 0.23.1",
- "clapham",
  "clerkenwell-axum",
  "clerkenwell-events",
  "clerkenwell-schema",
  "clerkenwell-session",
  "clerkenwell-store",
  "futures-util",
+ "jsonschema",
  "schemars 1.2.3",
  "serde",
  "serde_json",

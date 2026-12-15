@@ -1,7 +1,7 @@
 {
   "version": "0.28.0",
   "repository": "https://github.com/thirtytwobits/clerkenwell",
-  "consumer": "clerkenwell-ops",
+  "consumer": "clerkenwell-clapham",
   "files": [
     "clerkenwell-client-*.tgz",
     "clerkenwell-react-*.tgz",

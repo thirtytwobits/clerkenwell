@@ -1,0 +1,316 @@
+# The public API of clerkenwell_operations. Written by `cargo run -p clerkenwell-public-api`.
+# Types named from: clerkenwell_axum, clerkenwell_events, clerkenwell_schema, clerkenwell_session, clerkenwell_store, schemars, serde, serde_json
+
+struct clerkenwell_operations::Call
+impl fmt::Debug for clerkenwell_operations::Call
+field clerkenwell_operations::Call::caller: Caller
+field clerkenwell_operations::Call::cancelled: Pin<Box<dyn Future<Output = ()> + Send>>
+fn clerkenwell_operations::Call::cancelled(mut self, cancelled: impl Future<Output = ()> + Send + 'static) -> Self
+fn clerkenwell_operations::Call::new(caller: Caller) -> Self
+field clerkenwell_operations::Call::records: Records
+fn clerkenwell_operations::Call::records(mut self, records: Records) -> Self
+type clerkenwell_operations::CallFuture<O> = Pin<Box<dyn Future<Output = Result<O, Refusal>> + Send>>
+struct clerkenwell_operations::Catalogue { .. }
+derive clerkenwell_operations::Catalogue: Clone, Debug, Default
+impl Visit for clerkenwell_operations::Catalogue
+fn clerkenwell_operations::Catalogue::entries(&self) -> &[Entry]
+fn clerkenwell_operations::Catalogue::entry(&self, name: &str) -> Option<&Entry>
+fn clerkenwell_operations::Catalogue::new() -> Self
+struct clerkenwell_operations::CatalogueError
+derive clerkenwell_operations::CatalogueError: Clone, Debug, Eq, PartialEq
+impl std::error::Error for clerkenwell_operations::CatalogueError
+impl std::fmt::Display for clerkenwell_operations::CatalogueError
+field clerkenwell_operations::CatalogueError::operation: String
+field clerkenwell_operations::CatalogueError::reason: String
+enum clerkenwell_operations::Category
+derive clerkenwell_operations::Category: Clone, Copy, Debug, Deserialize, Eq, Hash, JsonSchema, PartialEq, Serialize
+variant clerkenwell_operations::Category::Configuration
+variant clerkenwell_operations::Category::Conflict
+variant clerkenwell_operations::Category::Internal
+variant clerkenwell_operations::Category::Interrupted
+variant clerkenwell_operations::Category::InvalidInput
+variant clerkenwell_operations::Category::NotFound
+variant clerkenwell_operations::Category::Refused
+variant clerkenwell_operations::Category::Unavailable
+const clerkenwell_operations::DOCUMENTS_READ: &str
+const clerkenwell_operations::DOCUMENTS_WRITE: &str
+const clerkenwell_operations::DOCUMENT_RESOURCE: (&str, &str)
+enum clerkenwell_operations::Dispatch
+derive clerkenwell_operations::Dispatch: Clone, Copy, Debug, Deserialize, Eq, Hash, JsonSchema, PartialEq, Serialize
+variant clerkenwell_operations::Dispatch::Completed
+variant clerkenwell_operations::Dispatch::NotDispatched
+variant clerkenwell_operations::Dispatch::Uncertain
+trait clerkenwell_operations::DocumentInput
+fn clerkenwell_operations::DocumentInput::documents(&self) -> Vec<DocumentScope>
+struct clerkenwell_operations::DocumentScope
+derive clerkenwell_operations::DocumentScope: Clone, Debug, Eq, PartialEq
+field clerkenwell_operations::DocumentScope::entity: String
+field clerkenwell_operations::DocumentScope::id: Option<String>
+field clerkenwell_operations::DocumentScope::store: BTreeMap<String, String>
+enum clerkenwell_operations::Effect
+derive clerkenwell_operations::Effect: Clone, Copy, Debug, Deserialize, Eq, Hash, JsonSchema, PartialEq, Serialize
+variant clerkenwell_operations::Effect::Administrative
+variant clerkenwell_operations::Effect::Destructive
+variant clerkenwell_operations::Effect::Mutation
+variant clerkenwell_operations::Effect::Query
+struct clerkenwell_operations::Entry { .. }
+derive clerkenwell_operations::Entry: Clone
+impl std::fmt::Debug for clerkenwell_operations::Entry
+fn clerkenwell_operations::Entry::call(&self, call: Call, input: Value) -> CallFuture<Value>
+fn clerkenwell_operations::Entry::documents(&self, input: &Value) -> Result<Vec<DocumentScope>, Refusal>
+fn clerkenwell_operations::Entry::operation(&self) -> &Operation
+trait clerkenwell_operations::GeneratedHost: ProjectionHost<Failure = RpcFailure, Snapshot: GeneratedTransportValue + 'static, Patch: Sync + 'static, Delivery: Sync + 'static, MutationResult: GeneratedTransportValue + 'static, CommandResult: GeneratedTransportValue + 'static, Announcement: 'static,> + Send + Sync + 'static
+struct clerkenwell_operations::Invalid
+derive clerkenwell_operations::Invalid: Clone, Debug, PartialEq
+field clerkenwell_operations::Invalid::details: Option<Value>
+field clerkenwell_operations::Invalid::message: String
+fn clerkenwell_operations::Invalid::new(message: impl Into<String>) -> Self
+enum clerkenwell_operations::Kind
+derive clerkenwell_operations::Kind: Clone, Copy, Debug, Deserialize, Eq, Hash, JsonSchema, PartialEq, Serialize
+variant clerkenwell_operations::Kind::Document
+variant clerkenwell_operations::Kind::Generated
+variant clerkenwell_operations::Kind::Recovery
+const clerkenwell_operations::NAMESPACE: &str
+struct clerkenwell_operations::Operation
+derive clerkenwell_operations::Operation: Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize
+field clerkenwell_operations::Operation::description: String
+field clerkenwell_operations::Operation::effect: Effect
+field clerkenwell_operations::Operation::idempotent: bool
+field clerkenwell_operations::Operation::input: Map<String, Value>
+field clerkenwell_operations::Operation::kind: Kind
+field clerkenwell_operations::Operation::name: String
+field clerkenwell_operations::Operation::output: Map<String, Value>
+field clerkenwell_operations::Operation::refusals: BTreeMap<String, Category>
+field clerkenwell_operations::Operation::scope: String
+field clerkenwell_operations::Operation::streams: bool
+trait clerkenwell_operations::OperationsHost: Send + Sync + 'static
+fn clerkenwell_operations::OperationsHost::ready_store(&self, caller: &Caller, store: &str) -> Result<(), Unavailable> { .. }
+fn clerkenwell_operations::OperationsHost::validate(&self, scope: &DocumentScope, candidate: &CollaborationCandidate<'_>) -> Result<(), Invalid>
+fn clerkenwell_operations::OperationsHost::validate_deletion(&self, scope: &DocumentScope) -> Result<(), Invalid> { .. }
+const clerkenwell_operations::PROPOSALS_RESOURCE: (&str, &str)
+const clerkenwell_operations::RECOVERY_ADMIN: &str
+const clerkenwell_operations::RECOVERY_READ: &str
+const clerkenwell_operations::RECOVERY_RESET: &str
+struct clerkenwell_operations::Records { .. }
+derive clerkenwell_operations::Records: Clone
+impl fmt::Debug for clerkenwell_operations::Records
+fn clerkenwell_operations::Records::discarded() -> Self
+fn clerkenwell_operations::Records::new<F, Fut>(send: F) -> Self where F: Fn(Value) -> Fut + Send + Sync + 'static, Fut: Future<Output = Result<(), Refusal>> + Send + 'static,
+struct clerkenwell_operations::Refusal
+derive clerkenwell_operations::Refusal: Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize
+impl From<EditFailure> for clerkenwell_operations::Refusal
+impl fmt::Display for clerkenwell_operations::Refusal
+impl std::error::Error for clerkenwell_operations::Refusal
+field clerkenwell_operations::Refusal::category: Category
+field clerkenwell_operations::Refusal::code: String
+field clerkenwell_operations::Refusal::details: Option<Value>
+field clerkenwell_operations::Refusal::dispatch: Dispatch
+fn clerkenwell_operations::Refusal::forbidden(message: impl Into<String>) -> Self
+field clerkenwell_operations::Refusal::message: String
+fn clerkenwell_operations::Refusal::new(code: impl Into<String>, category: Category, message: impl Into<String>) -> Self
+fn clerkenwell_operations::Refusal::not_dispatched(code: impl Into<String>, category: Category, message: impl Into<String>) -> Self
+field clerkenwell_operations::Refusal::retryable: bool
+fn clerkenwell_operations::Refusal::unauthenticated() -> Self
+fn clerkenwell_operations::Refusal::with_details(mut self, details: Option<Value>) -> Self
+fn clerkenwell_operations::Refusal::with_dispatch(mut self, dispatch: Dispatch) -> Self
+struct clerkenwell_operations::TypedOperation<I, O> { .. }
+impl<I, O> impl Clone for clerkenwell_operations::TypedOperation<I, O>
+impl<I, O> fn clerkenwell_operations::TypedOperation::call(&self, call: Call, input: I) -> CallFuture<O>
+impl<I, O> fn clerkenwell_operations::TypedOperation::documents(&self, input: &I) -> Vec<DocumentScope>
+impl<I, O> fn clerkenwell_operations::TypedOperation::operation(&self) -> &Operation
+struct clerkenwell_operations::Unavailable
+derive clerkenwell_operations::Unavailable: Clone, Debug, PartialEq
+field clerkenwell_operations::Unavailable::details: Option<Value>
+field clerkenwell_operations::Unavailable::message: String
+fn clerkenwell_operations::Unavailable::new(message: impl Into<String>) -> Self
+trait clerkenwell_operations::Visit
+fn clerkenwell_operations::Visit::operation<I, O>(&mut self, operation: TypedOperation<I, O>) where I: JsonSchema + DeserializeOwned + Send + 'static, O: JsonSchema + Serialize + Send + 'static
+trait clerkenwell_operations::VisitInputs
+fn clerkenwell_operations::VisitInputs::input<I>(&mut self, operation: &'static str) where I: DocumentInput + schemars::JsonSchema + serde::de::DeserializeOwned + Send + 'static
+fn clerkenwell_operations::catalogue<A: GeneratedHost>(server: &Arc<ProjectionServer<A>>, host: Arc<dyn OperationsHost>) -> Result<Catalogue, CatalogueError>
+fn clerkenwell_operations::document_inputs(visit: &mut impl VisitInputs)
+fn clerkenwell_operations::document_operations(authoring: AuthoringStates, host: Arc<dyn OperationsHost>, visit: &mut impl Visit)
+struct clerkenwell_operations::documents::CreateInput
+derive clerkenwell_operations::documents::CreateInput: Clone, Debug, Deserialize, JsonSchema, Serialize
+impl DocumentInput for clerkenwell_operations::documents::CreateInput
+field clerkenwell_operations::documents::CreateInput::document: Value
+field clerkenwell_operations::documents::CreateInput::entity: String
+field clerkenwell_operations::documents::CreateInput::id: String
+field clerkenwell_operations::documents::CreateInput::intent: Option<String>
+field clerkenwell_operations::documents::CreateInput::operation_id: String
+field clerkenwell_operations::documents::CreateInput::store: BTreeMap<String, String>
+struct clerkenwell_operations::documents::Created
+derive clerkenwell_operations::documents::Created: Clone, Debug, Deserialize, JsonSchema, Serialize
+impl From<CollaborationImportResult> for clerkenwell_operations::documents::Created
+field clerkenwell_operations::documents::Created::accepted_frontier_base64: String
+field clerkenwell_operations::documents::Created::change: Option<ChangeCursor>
+field clerkenwell_operations::documents::Created::document: Value
+field clerkenwell_operations::documents::Created::duplicate: bool
+field clerkenwell_operations::documents::Created::etag: String
+field clerkenwell_operations::documents::Created::generation: u64
+field clerkenwell_operations::documents::Created::version: DocumentVersion
+struct clerkenwell_operations::documents::DeleteInput
+derive clerkenwell_operations::documents::DeleteInput: Clone, Debug, Deserialize, JsonSchema, Serialize
+impl DocumentInput for clerkenwell_operations::documents::DeleteInput
+field clerkenwell_operations::documents::DeleteInput::entity: String
+field clerkenwell_operations::documents::DeleteInput::id: String
+field clerkenwell_operations::documents::DeleteInput::intent: Option<String>
+field clerkenwell_operations::documents::DeleteInput::operation_id: String
+field clerkenwell_operations::documents::DeleteInput::store: BTreeMap<String, String>
+struct clerkenwell_operations::documents::Deleted
+derive clerkenwell_operations::documents::Deleted: Clone, Debug, Deserialize, JsonSchema, Serialize
+impl From<CollaborationDeletion> for clerkenwell_operations::documents::Deleted
+field clerkenwell_operations::documents::Deleted::change: Option<ChangeCursor>
+field clerkenwell_operations::documents::Deleted::duplicate: bool
+struct clerkenwell_operations::documents::Document
+derive clerkenwell_operations::documents::Document: Clone, Debug, Deserialize, JsonSchema, Serialize
+impl From<CollaborationDocumentRead> for clerkenwell_operations::documents::Document
+field clerkenwell_operations::documents::Document::accepted_frontier_base64: String
+field clerkenwell_operations::documents::Document::document: Value
+field clerkenwell_operations::documents::Document::etag: String
+field clerkenwell_operations::documents::Document::generation: u64
+field clerkenwell_operations::documents::Document::version: DocumentVersion
+struct clerkenwell_operations::documents::DocumentSummary
+derive clerkenwell_operations::documents::DocumentSummary: Clone, Debug, Deserialize, JsonSchema, Serialize
+impl From<CollaborationDocumentSummary> for clerkenwell_operations::documents::DocumentSummary
+field clerkenwell_operations::documents::DocumentSummary::etag: String
+field clerkenwell_operations::documents::DocumentSummary::generation: u64
+field clerkenwell_operations::documents::DocumentSummary::id: String
+field clerkenwell_operations::documents::DocumentSummary::version: DocumentVersion
+struct clerkenwell_operations::documents::DocumentVersion
+derive clerkenwell_operations::documents::DocumentVersion: Clone, Debug, Deserialize, JsonSchema, Serialize
+impl From<CollaborationVersion> for clerkenwell_operations::documents::DocumentVersion
+field clerkenwell_operations::documents::DocumentVersion::incarnation: String
+field clerkenwell_operations::documents::DocumentVersion::peers: BTreeMap<String, u64>
+struct clerkenwell_operations::documents::Documents
+derive clerkenwell_operations::documents::Documents: Clone, Debug, Deserialize, JsonSchema, Serialize
+field clerkenwell_operations::documents::Documents::documents: Vec<DocumentSummary>
+struct clerkenwell_operations::documents::EditInput
+derive clerkenwell_operations::documents::EditInput: Clone, Debug, Deserialize, JsonSchema, Serialize
+impl DocumentInput for clerkenwell_operations::documents::EditInput
+field clerkenwell_operations::documents::EditInput::document: Value
+field clerkenwell_operations::documents::EditInput::entity: String
+field clerkenwell_operations::documents::EditInput::etag: String
+field clerkenwell_operations::documents::EditInput::id: String
+field clerkenwell_operations::documents::EditInput::intent: Option<String>
+field clerkenwell_operations::documents::EditInput::operation_id: String
+field clerkenwell_operations::documents::EditInput::store: BTreeMap<String, String>
+struct clerkenwell_operations::documents::EditTextInput
+derive clerkenwell_operations::documents::EditTextInput: Clone, Debug, Deserialize, JsonSchema, Serialize
+impl DocumentInput for clerkenwell_operations::documents::EditTextInput
+field clerkenwell_operations::documents::EditTextInput::entity: String
+field clerkenwell_operations::documents::EditTextInput::field_path: String
+field clerkenwell_operations::documents::EditTextInput::frontier_base64: String
+field clerkenwell_operations::documents::EditTextInput::id: String
+field clerkenwell_operations::documents::EditTextInput::identities: BTreeMap<String, String>
+field clerkenwell_operations::documents::EditTextInput::intent: Option<String>
+field clerkenwell_operations::documents::EditTextInput::operation_id: String
+field clerkenwell_operations::documents::EditTextInput::read: String
+field clerkenwell_operations::documents::EditTextInput::replacement: String
+field clerkenwell_operations::documents::EditTextInput::store: BTreeMap<String, String>
+struct clerkenwell_operations::documents::Edited
+derive clerkenwell_operations::documents::Edited: Clone, Debug, Deserialize, JsonSchema, Serialize
+impl From<CollaborationImportResult> for clerkenwell_operations::documents::Edited
+field clerkenwell_operations::documents::Edited::accepted_frontier_base64: String
+field clerkenwell_operations::documents::Edited::change: Option<ChangeCursor>
+field clerkenwell_operations::documents::Edited::document: Value
+field clerkenwell_operations::documents::Edited::duplicate: bool
+field clerkenwell_operations::documents::Edited::etag: String
+field clerkenwell_operations::documents::Edited::generation: u64
+field clerkenwell_operations::documents::Edited::version: DocumentVersion
+struct clerkenwell_operations::documents::GetInput
+derive clerkenwell_operations::documents::GetInput: Clone, Debug, Deserialize, JsonSchema, Serialize
+impl DocumentInput for clerkenwell_operations::documents::GetInput
+field clerkenwell_operations::documents::GetInput::entity: String
+field clerkenwell_operations::documents::GetInput::id: String
+field clerkenwell_operations::documents::GetInput::store: BTreeMap<String, String>
+struct clerkenwell_operations::documents::ListInput
+derive clerkenwell_operations::documents::ListInput: Clone, Debug, Deserialize, JsonSchema, Serialize
+impl DocumentInput for clerkenwell_operations::documents::ListInput
+field clerkenwell_operations::documents::ListInput::entity: String
+field clerkenwell_operations::documents::ListInput::store: BTreeMap<String, String>
+fn clerkenwell_operations::generated_operations<A: GeneratedHost>(server: &Arc<ProjectionServer<A>>) -> Result<Vec<Entry>, CatalogueError>
+struct clerkenwell_operations::history::Blame
+derive clerkenwell_operations::history::Blame: Deserialize, JsonSchema, Serialize
+impl DocumentInput for clerkenwell_operations::history::Blame
+field clerkenwell_operations::history::Blame::at: Option<ChangeCursor>
+field clerkenwell_operations::history::Blame::document: GetInput
+field clerkenwell_operations::history::Blame::path: Vec<ChangeSegment>
+struct clerkenwell_operations::history::History
+derive clerkenwell_operations::history::History: Deserialize, JsonSchema, Serialize
+impl DocumentInput for clerkenwell_operations::history::History
+field clerkenwell_operations::history::History::after: Option<ChangeCursor>
+field clerkenwell_operations::history::History::document: GetInput
+field clerkenwell_operations::history::History::limit: Option<NonZeroUsize>
+field clerkenwell_operations::history::History::through: Option<ChangeCursor>
+struct clerkenwell_operations::history::Watch
+derive clerkenwell_operations::history::Watch: Deserialize, JsonSchema, Serialize
+impl DocumentInput for clerkenwell_operations::history::Watch
+field clerkenwell_operations::history::Watch::after: Option<ChangeCursor>
+field clerkenwell_operations::history::Watch::document: GetInput
+struct clerkenwell_operations::recovery::Audit
+derive clerkenwell_operations::recovery::Audit: Clone, Debug, Deserialize, JsonSchema, Serialize
+field clerkenwell_operations::recovery::Audit::records: Vec<AuditRecord>
+struct clerkenwell_operations::recovery::AuditInput
+derive clerkenwell_operations::recovery::AuditInput: Clone, Debug, Deserialize, JsonSchema, Serialize
+field clerkenwell_operations::recovery::AuditInput::actor: Option<String>
+field clerkenwell_operations::recovery::AuditInput::entity: Option<String>
+field clerkenwell_operations::recovery::AuditInput::from_unix_ms: Option<u64>
+field clerkenwell_operations::recovery::AuditInput::id: Option<String>
+field clerkenwell_operations::recovery::AuditInput::store: String
+field clerkenwell_operations::recovery::AuditInput::until_unix_ms: Option<u64>
+struct clerkenwell_operations::recovery::AuditRecord
+derive clerkenwell_operations::recovery::AuditRecord: Clone, Debug, Deserialize, JsonSchema, Serialize
+field clerkenwell_operations::recovery::AuditRecord::actor: String
+field clerkenwell_operations::recovery::AuditRecord::actor_kind: String
+field clerkenwell_operations::recovery::AuditRecord::entity: String
+field clerkenwell_operations::recovery::AuditRecord::event: Value
+field clerkenwell_operations::recovery::AuditRecord::id: String
+field clerkenwell_operations::recovery::AuditRecord::timestamp_unix_ms: u64
+struct clerkenwell_operations::recovery::Done
+derive clerkenwell_operations::recovery::Done: Clone, Debug, Deserialize, JsonSchema, Serialize
+struct clerkenwell_operations::recovery::Evidence
+derive clerkenwell_operations::recovery::Evidence: Clone, Debug, Deserialize, JsonSchema, Serialize
+field clerkenwell_operations::recovery::Evidence::evidence: String
+struct clerkenwell_operations::recovery::Exported
+derive clerkenwell_operations::recovery::Exported: Clone, Debug, Deserialize, JsonSchema, Serialize
+field clerkenwell_operations::recovery::Exported::envelope_base64: String
+struct clerkenwell_operations::recovery::Inspection
+derive clerkenwell_operations::recovery::Inspection: Clone, Debug, Deserialize, JsonSchema, Serialize
+impl From<CollaborationDocumentInspection> for clerkenwell_operations::recovery::Inspection
+field clerkenwell_operations::recovery::Inspection::checkpoint_bytes: usize
+field clerkenwell_operations::recovery::Inspection::checkpoint_sequence: u64
+field clerkenwell_operations::recovery::Inspection::compacted_through_sequence: u64
+field clerkenwell_operations::recovery::Inspection::entity: String
+field clerkenwell_operations::recovery::Inspection::failure_code: Option<String>
+field clerkenwell_operations::recovery::Inspection::generation: u64
+field clerkenwell_operations::recovery::Inspection::id: String
+field clerkenwell_operations::recovery::Inspection::migration_required: bool
+field clerkenwell_operations::recovery::Inspection::retained_operation_bytes: usize
+field clerkenwell_operations::recovery::Inspection::retained_operation_count: usize
+field clerkenwell_operations::recovery::Inspection::schema_version: u32
+field clerkenwell_operations::recovery::Inspection::valid: bool
+struct clerkenwell_operations::recovery::Nothing
+derive clerkenwell_operations::recovery::Nothing: Clone, Debug, Deserialize, JsonSchema, Serialize
+struct clerkenwell_operations::recovery::Reasoned
+derive clerkenwell_operations::recovery::Reasoned: Clone, Debug, Deserialize, JsonSchema, Serialize
+field clerkenwell_operations::recovery::Reasoned::entity: String
+field clerkenwell_operations::recovery::Reasoned::id: String
+field clerkenwell_operations::recovery::Reasoned::reason: String
+field clerkenwell_operations::recovery::Reasoned::store: String
+struct clerkenwell_operations::recovery::Reindexed
+derive clerkenwell_operations::recovery::Reindexed: Clone, Debug, Deserialize, JsonSchema, Serialize
+field clerkenwell_operations::recovery::Reindexed::documents: usize
+field clerkenwell_operations::recovery::Reindexed::fingerprint: String
+struct clerkenwell_operations::recovery::StoreInput
+derive clerkenwell_operations::recovery::StoreInput: Clone, Debug, Deserialize, JsonSchema, Serialize
+field clerkenwell_operations::recovery::StoreInput::store: String
+struct clerkenwell_operations::recovery::StoredDocument
+derive clerkenwell_operations::recovery::StoredDocument: Clone, Debug, Deserialize, JsonSchema, Serialize
+field clerkenwell_operations::recovery::StoredDocument::entity: String
+field clerkenwell_operations::recovery::StoredDocument::id: String
+field clerkenwell_operations::recovery::StoredDocument::store: String
+struct clerkenwell_operations::recovery::Stores
+derive clerkenwell_operations::recovery::Stores: Clone, Debug, Deserialize, JsonSchema, Serialize
+field clerkenwell_operations::recovery::Stores::stores: Vec<String>
+fn clerkenwell_operations::recovery_operations(stores: CollaborationStores, host: Arc<dyn OperationsHost>, visit: &mut impl Visit)

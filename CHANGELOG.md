@@ -1,5 +1,31 @@
 # Changelog
 
+## Unreleased
+
+### Breaking
+
+- `clerkenwell-ops` is renamed `clerkenwell-clapham`, and is the Clapham adapter of the new
+  `clerkenwell-operations`. `OperationsHost`, `GeneratedHost`, `Invalid`, `Unavailable`,
+  `DocumentScope`, `NAMESPACE`, the scope constants, `DOCUMENT_RESOURCE` and `PROPOSALS_RESOURCE`
+  are `clerkenwell-operations`'. `OperationsHost` no longer maps a grant to a caller: an
+  application implements `clerkenwell_clapham::GrantHost` for that, and `contribute` and
+  `contribute_held` take the `GrantHost`.
+
+### Added
+
+- `clerkenwell-operations` holds Clerkenwell's document, history, proposal, reversal, recovery and
+  generated operations without a dependency on Clapham, for a front end to offer. An `Operation`
+  gives an operation's name, description, input and result schemas, scope and refusal codes.
+  `catalogue` gives the operations of a running server as entries that take and give JSON, and
+  `document_operations` and `recovery_operations` give a `Visit` each operation with its input and
+  result types, which are public. A front end authenticates each call and passes its `Caller` in a
+  `Call`, with the records a streaming operation sends and the call's cancellation.
+  `Entry::documents` and `DocumentInput::documents` name the documents an input reaches, and
+  `document_inputs` gives each document operation's name and input type. A `Refusal` carries the
+  code, category, details, whether a retry may succeed and whether the operation ran. An entry
+  refuses input that fails its input schema as `invalid_params` before the operation runs, and
+  `catalogue` refuses a generated operation whose complete name another operation has.
+
 ## 0.28.0
 
 ### Breaking
