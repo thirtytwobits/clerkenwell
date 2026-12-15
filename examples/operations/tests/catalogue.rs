@@ -386,7 +386,7 @@ fn the_document_inputs_are_the_inputs_of_the_document_operations() {
 fn clapham_is_contributed_each_operation_as_the_catalogue_describes_it() {
     let catalogue = tasks();
 
-    let contributions = clerkenwell_ops::contribute(server(), Arc::new(TasksOperations))
+    let contributions = clerkenwell_clapham::contribute(server(), Arc::new(TasksOperations))
         .expect("the tasks' operations");
 
     let contributed: Vec<&clapham::Operation> = contributions

@@ -408,7 +408,8 @@ feature, as every adapter of the storage port does.
 ## Publication marks
 
 `CollaborativeDocuments` marks a document before it commits to it. A commit made to the store by
-another path, such as `clerkenwell-ops`, is not marked. The mark stays until one of these is true:
+another path, such as `clerkenwell-operations`, is not marked. The mark stays until one of these
+is true:
 
 - no commit to the document is under way, and its files render the version accepted now
 - its removal is published

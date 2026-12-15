@@ -19,7 +19,7 @@ clerkenwell-axum = { path = "../../crates/clerkenwell-axum" }
 clerkenwell-doc = { path = "../../crates/clerkenwell-doc" }
 clerkenwell-events = { path = "../../crates/clerkenwell-events" }
 clerkenwell-operations = { path = "../../crates/clerkenwell-operations" }
-clerkenwell-ops = { path = "../../crates/clerkenwell-ops" }
+clerkenwell-clapham = { path = "../../crates/clerkenwell-clapham" }
 clerkenwell-schema = { path = "../../crates/clerkenwell-schema" }
 clerkenwell-session = { path = "../../crates/clerkenwell-session" }
 clerkenwell-store = { path = "../../crates/clerkenwell-store", features = ["testing"] }

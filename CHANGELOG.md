@@ -4,11 +4,12 @@
 
 ### Breaking
 
-- `clerkenwell-ops` is the Clapham adapter of the new `clerkenwell-operations`. `OperationsHost`,
-  `GeneratedHost`, `Invalid`, `Unavailable`, `DocumentScope`, `NAMESPACE`, the scope constants,
-  `DOCUMENT_RESOURCE` and `PROPOSALS_RESOURCE` are `clerkenwell-operations`'. `OperationsHost` no
-  longer maps a grant to a caller: an application implements `clerkenwell_ops::GrantHost` for
-  that, and `contribute` and `contribute_held` take the `GrantHost`.
+- `clerkenwell-ops` is renamed `clerkenwell-clapham`, and is the Clapham adapter of the new
+  `clerkenwell-operations`. `OperationsHost`, `GeneratedHost`, `Invalid`, `Unavailable`,
+  `DocumentScope`, `NAMESPACE`, the scope constants, `DOCUMENT_RESOURCE` and `PROPOSALS_RESOURCE`
+  are `clerkenwell-operations`'. `OperationsHost` no longer maps a grant to a caller: an
+  application implements `clerkenwell_clapham::GrantHost` for that, and `contribute` and
+  `contribute_held` take the `GrantHost`.
 
 ### Added
 

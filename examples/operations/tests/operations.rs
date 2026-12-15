@@ -10,13 +10,13 @@ use clapham::{
     Evidence, ExecutionMode, Exposure, OAuthContext, Outcome, RecordSink, Refusal,
 };
 use clerkenwell_axum::ProjectionServer;
+use clerkenwell_clapham::GrantHost;
 use clerkenwell_events::{ActorKind, Principal};
 use clerkenwell_example_operations::operations::{
     configured, configured_as, server, TasksOperations, ACTOR_KIND, AUDIENCE, ISSUER, PRIVATE_TASK,
 };
 use clerkenwell_example_operations::Tasks;
 use clerkenwell_operations::{DocumentScope, Invalid, OperationsHost, Unavailable};
-use clerkenwell_ops::GrantHost;
 use clerkenwell_session::{Caller, ConnectionId};
 use clerkenwell_store::CollaborationCandidate;
 use futures_util::{SinkExt, StreamExt};
@@ -99,7 +99,7 @@ fn task(id: &str) -> Value {
 
 #[tokio::test]
 async fn every_document_operation_names_a_policy_a_composition_must_register() {
-    let contributions = clerkenwell_ops::contribute(server(), Arc::new(TasksOperations))
+    let contributions = clerkenwell_clapham::contribute(server(), Arc::new(TasksOperations))
         .expect("the tasks' operations");
     let mut configuration = Configuration::new(ISSUER, AUDIENCE);
     for contribution in contributions {
@@ -1004,7 +1004,7 @@ async fn a_held_workspace_is_recovered_without_a_server() {
         .expect("the tasks' authoring states")
         .clone();
     let set = clapham::compose_with_options(
-        vec![clerkenwell_ops::contribute_held(
+        vec![clerkenwell_clapham::contribute_held(
             authoring,
             Arc::new(TasksOperations),
         )],

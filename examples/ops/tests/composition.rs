@@ -4,10 +4,10 @@
 //! operations in one Clapham set.
 
 use clapham::{Bounds, Cancellation, OAuthContext, RecordSink};
+use clerkenwell_clapham::GrantHost;
 use clerkenwell_events::{ActorKind, Principal};
 use clerkenwell_fs_ops::{Lease, MemoryLock};
 use clerkenwell_operations::{DocumentScope, Invalid, OperationsHost};
-use clerkenwell_ops::GrantHost;
 use clerkenwell_session::{AuthoringStates, Caller};
 use clerkenwell_store::{CollaborationCandidate, CollaborationStores, CommitPolicy, PeerKey};
 use ops_example::operator;
@@ -55,7 +55,7 @@ async fn a_process_holding_the_workspace_composes_both_pieces_operations() {
     let set = clapham::compose(
         [
             ops_example::operations(Lease::in_process_memory(MemoryLock::new())).contribution(),
-            clerkenwell_ops::contribute_held(authoring(), Arc::new(Host)),
+            clerkenwell_clapham::contribute_held(authoring(), Arc::new(Host)),
         ],
         Bounds::default(),
     )

@@ -1,5 +1,5 @@
 [package]
-name = "clerkenwell-ops"
+name = "clerkenwell-clapham"
 description = "Clerkenwell's operations, contributed to Clapham"
 version.workspace = true
 edition.workspace = true

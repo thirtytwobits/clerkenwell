@@ -10,9 +10,9 @@ use std::sync::Arc;
 
 use clapham::{Configuration, Exposure, OAuthContext};
 use clerkenwell_axum::ProjectionServer;
+use clerkenwell_clapham::{document_policies, Forbidden, GrantHost};
 use clerkenwell_events::{ActorKind, Principal};
 use clerkenwell_operations::{DocumentScope, Invalid, OperationsHost};
-use clerkenwell_ops::{document_policies, Forbidden, GrantHost};
 use clerkenwell_session::Caller;
 use clerkenwell_store::CollaborationCandidate;
 
@@ -93,7 +93,7 @@ pub fn configured_as(
     server: Arc<ProjectionServer<Tasks>>,
     host: Arc<dyn GrantHost>,
 ) -> Configuration {
-    let contributions = clerkenwell_ops::contribute(server, host)
+    let contributions = clerkenwell_clapham::contribute(server, host)
         .expect("every entry of the tasks definition is an operation");
     let mut configuration = Configuration::new(ISSUER, AUDIENCE);
     for contribution in contributions {
