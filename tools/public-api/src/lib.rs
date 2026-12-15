@@ -26,6 +26,7 @@ pub const RECORDED: &[&str] = &[
     "clerkenwell-fs-ops",
     "clerkenwell-fs-upgrades",
     "clerkenwell-fs-workspace",
+    "clerkenwell-operations",
     "clerkenwell-ops",
     "clerkenwell-schema",
     "clerkenwell-session",

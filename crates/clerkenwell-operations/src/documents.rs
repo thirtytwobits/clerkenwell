@@ -2,9 +2,9 @@
 //! documents.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::future::Future;
 use std::sync::Arc;
 
-use clapham::{Call, Category, Contribution, Effect, Locality, Refusal, TypedOperation};
 use clerkenwell_events::ChangeCursor;
 use clerkenwell_schema::GeneratedCollaborationEntitySpec;
 use clerkenwell_session::{AuthoringStates, Caller};
@@ -19,14 +19,15 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 use crate::host::{Invalid, OperationsHost};
-use crate::policies::DocumentScope;
-use crate::refusals::{self, CALLER_REFUSALS, STORE_REFUSALS, VALIDATION_FAILED};
-use crate::{caller_of, DOCUMENTS_READ, DOCUMENTS_WRITE};
+use crate::operation::{Call, Category, Effect, Kind, Refusal, TypedOperation, Visit};
+use crate::refusals::{self, VALIDATION_FAILED};
+use crate::scope::{DocumentInput, DocumentScope, VisitInputs};
+use crate::{DOCUMENTS_READ, DOCUMENTS_WRITE};
 
 /// The documents of one entity.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct ListInput {
+pub struct ListInput {
     #[schemars(length(min = 1))]
     pub entity: String,
     /// The parameters that choose the store keeping the entity's documents,
@@ -38,7 +39,7 @@ pub(crate) struct ListInput {
 /// One document.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct GetInput {
+pub struct GetInput {
     #[schemars(length(min = 1))]
     pub entity: String,
     #[schemars(length(min = 1))]
@@ -52,7 +53,7 @@ pub(crate) struct GetInput {
 /// A document to create.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct CreateInput {
+pub struct CreateInput {
     #[schemars(length(min = 1))]
     pub entity: String,
     /// The id the document is kept under.
@@ -76,7 +77,7 @@ pub(crate) struct CreateInput {
 /// A document to delete.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct DeleteInput {
+pub struct DeleteInput {
     #[schemars(length(min = 1))]
     pub entity: String,
     #[schemars(length(min = 1))]
@@ -97,7 +98,7 @@ pub(crate) struct DeleteInput {
 /// A whole document, edited from the one read at `etag`.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct EditInput {
+pub struct EditInput {
     #[schemars(length(min = 1))]
     pub entity: String,
     #[schemars(length(min = 1))]
@@ -123,7 +124,7 @@ pub(crate) struct EditInput {
 /// A replacement of the text one text field held at a frontier.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct EditTextInput {
+pub struct EditTextInput {
     #[schemars(length(min = 1))]
     pub entity: String,
     #[schemars(length(min = 1))]
@@ -153,38 +154,74 @@ pub(crate) struct EditTextInput {
     pub intent: Option<String>,
 }
 
+impl DocumentInput for ListInput {
+    fn documents(&self) -> Vec<DocumentScope> {
+        vec![self.scope()]
+    }
+}
+
 impl ListInput {
-    pub(crate) fn scope(&self) -> DocumentScope {
+    fn scope(&self) -> DocumentScope {
         DocumentScope::new(&self.entity, None, &self.store)
     }
 }
 
+impl DocumentInput for GetInput {
+    fn documents(&self) -> Vec<DocumentScope> {
+        vec![self.scope()]
+    }
+}
+
 impl GetInput {
-    pub(crate) fn scope(&self) -> DocumentScope {
+    fn scope(&self) -> DocumentScope {
         DocumentScope::new(&self.entity, Some(&self.id), &self.store)
+    }
+}
+
+impl DocumentInput for CreateInput {
+    fn documents(&self) -> Vec<DocumentScope> {
+        vec![self.scope()]
     }
 }
 
 impl CreateInput {
-    pub(crate) fn scope(&self) -> DocumentScope {
+    fn scope(&self) -> DocumentScope {
         DocumentScope::new(&self.entity, Some(&self.id), &self.store)
+    }
+}
+
+impl DocumentInput for DeleteInput {
+    fn documents(&self) -> Vec<DocumentScope> {
+        vec![self.scope()]
     }
 }
 
 impl DeleteInput {
-    pub(crate) fn scope(&self) -> DocumentScope {
+    fn scope(&self) -> DocumentScope {
         DocumentScope::new(&self.entity, Some(&self.id), &self.store)
+    }
+}
+
+impl DocumentInput for EditInput {
+    fn documents(&self) -> Vec<DocumentScope> {
+        vec![self.scope()]
     }
 }
 
 impl EditInput {
-    pub(crate) fn scope(&self) -> DocumentScope {
+    fn scope(&self) -> DocumentScope {
         DocumentScope::new(&self.entity, Some(&self.id), &self.store)
     }
 }
 
+impl DocumentInput for EditTextInput {
+    fn documents(&self) -> Vec<DocumentScope> {
+        vec![self.scope()]
+    }
+}
+
 impl EditTextInput {
-    pub(crate) fn scope(&self) -> DocumentScope {
+    fn scope(&self) -> DocumentScope {
         DocumentScope::new(&self.entity, Some(&self.id), &self.store)
     }
 }
@@ -193,7 +230,7 @@ impl EditTextInput {
 /// peers that wrote it has written.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct DocumentVersion {
+pub struct DocumentVersion {
     pub incarnation: String,
     /// By peer, in decimal.
     pub peers: BTreeMap<String, u64>,
@@ -215,7 +252,7 @@ impl From<CollaborationVersion> for DocumentVersion {
 /// What a stored document is.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct DocumentSummary {
+pub struct DocumentSummary {
     pub id: String,
     pub etag: String,
     pub generation: u64,
@@ -236,14 +273,14 @@ impl From<CollaborationDocumentSummary> for DocumentSummary {
 /// The documents of one entity, in id order.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Documents {
+pub struct Documents {
     pub documents: Vec<DocumentSummary>,
 }
 
 /// A document as one read found it.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Document {
+pub struct Document {
     pub document: Value,
     pub etag: String,
     pub generation: u64,
@@ -267,7 +304,7 @@ impl From<CollaborationDocumentRead> for Document {
 /// The document a creation left accepted.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Created {
+pub struct Created {
     pub document: Value,
     pub etag: String,
     pub generation: u64,
@@ -299,7 +336,7 @@ impl From<CollaborationImportResult> for Created {
 /// What a deletion journalled.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Deleted {
+pub struct Deleted {
     /// Whether the call was a retry of a deletion already made.
     pub duplicate: bool,
     /// The change the store journalled for the deletion, as a reversal
@@ -320,7 +357,7 @@ impl From<CollaborationDeletion> for Deleted {
 /// The document an edit left accepted.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Edited {
+pub struct Edited {
     pub document: Value,
     pub etag: String,
     pub generation: u64,
@@ -378,38 +415,54 @@ impl From<EditFailure> for Refusal {
     }
 }
 
-/// `operation`, declaring the refusals of a document operation.
-pub(crate) fn declared<I: JsonSchema, O: JsonSchema>(
+/// A document operation: idempotent unless it says otherwise.
+pub(crate) fn declared<I, O, F, Fut>(
     name: &str,
     description: &str,
     effect: Effect,
     scope: &str,
-) -> TypedOperation<I, O> {
-    let mut operation = TypedOperation::new(name, description, effect)
-        .expect("Clerkenwell's operation names are valid")
-        .locality(Locality::Daemon)
-        .require_scope(scope)
-        // Each document operation names a policy of its own name, which
-        // `document_policies` makes.
-        .policy(name)
-        .idempotent(true)
-        .open_world(false);
-    for (code, category) in STORE_REFUSALS.iter().chain(CALLER_REFUSALS) {
-        operation = operation.refusal(*code, *category);
-    }
-    operation
+    run: F,
+) -> TypedOperation<I, O>
+where
+    I: DocumentInput + JsonSchema,
+    O: JsonSchema,
+    F: Fn(Call, I) -> Fut + Send + Sync + 'static,
+    Fut: Future<Output = Result<O, Refusal>> + Send + 'static,
+{
+    TypedOperation::declared(
+        name,
+        description,
+        Kind::Document,
+        effect,
+        scope,
+        I::documents,
+        run,
+    )
+    .idempotent(true)
 }
 
-/// The document operations over `authoring`'s stores, for `host`'s
-/// principals.
-pub(crate) fn contribute(
-    contribution: Contribution,
+/// The name and input type of each operation [`visit`] gives.
+pub(crate) fn inputs(visit: &mut impl VisitInputs) {
+    crate::proposals::inputs(visit);
+    crate::history::inputs(visit);
+    crate::reversals::inputs(visit);
+    visit.input::<ListInput>(LIST);
+    visit.input::<GetInput>(GET);
+    visit.input::<CreateInput>(CREATE);
+    visit.input::<EditInput>(EDIT);
+    visit.input::<EditTextInput>(EDIT_TEXT);
+    visit.input::<DeleteInput>(DELETE);
+}
+
+/// The document operations over `authoring`'s stores.
+pub(crate) fn visit(
+    visit: &mut impl Visit,
     authoring: AuthoringStates,
     host: Arc<dyn OperationsHost>,
-) -> Contribution {
-    let contribution = crate::proposals::contribute(contribution, &authoring, &host);
-    let contribution = crate::history::contribute(contribution, &authoring, &host);
-    let contribution = crate::reversals::contribute(contribution, &authoring, &host);
+) {
+    crate::proposals::visit(visit, &authoring, &host);
+    crate::history::visit(visit, &authoring, &host);
+    crate::reversals::visit(visit, &authoring, &host);
     let authoring = Arc::new(authoring);
     let (list_authoring, list_host) = (authoring.clone(), host.clone());
     let (get_authoring, get_host) = (authoring.clone(), host.clone());
@@ -417,60 +470,64 @@ pub(crate) fn contribute(
     let (edit_authoring, edit_host) = (authoring.clone(), host.clone());
     let (text_authoring, text_host) = (authoring.clone(), host.clone());
     let (delete_authoring, delete_host) = (authoring, host);
-    contribution
-        .typed_operation(
-            declared::<ListInput, Documents>(
-                LIST,
-                "The documents of one collaborative entity, each with its etag, generation and version.",
-                Effect::Query,
-                DOCUMENTS_READ,
-            ),
-            move |call: Call, input: ListInput| {
-                let (authoring, host) = (list_authoring.clone(), list_host.clone());
-                async move {
-                    let caller = caller_of(&*host, &call)?;
-                    let (plan, service) = store(&authoring, &*host, &caller, &input.entity, &input.store)?;
-                    let summaries = service.summaries(plan.name).map_err(refusals::store)?;
-                    Ok(Documents {
-                        documents: summaries.into_iter().map(DocumentSummary::from).collect(),
-                    })
-                }
-            },
-        )
-        .typed_operation(
-            declared::<GetInput, Document>(
-                GET,
-                "A collaborative document as JSON, with its etag, generation, version and the frontier a text edit names.",
-                Effect::Query,
-                DOCUMENTS_READ,
-            ),
-            move |call: Call, input: GetInput| {
-                let (authoring, host) = (get_authoring.clone(), get_host.clone());
-                async move {
-                    let caller = caller_of(&*host, &call)?;
-                    let (plan, service, document) = located(&authoring, &*host, &caller, &input.entity, &input.id, &input.store)?;
-                    let read = service
-                        .read_document(plan, &document)
-                        .map_err(refusals::store)?
-                        .ok_or_else(|| absent(&document))?;
-                    Ok(Document::from(read))
-                }
-            },
-        )
-        .typed_operation(
-            declared::<CreateInput, Created>(
-                CREATE,
-                "Creates a collaborative document: takes the document and the id it is kept under. An id its store holds is refused.",
-                Effect::Mutation,
-                DOCUMENTS_WRITE,
-            )
-            .refusal(VALIDATION_FAILED.0, VALIDATION_FAILED.1),
+    visit.operation(declared(
+        LIST,
+        "The documents of one collaborative entity, each with its etag, generation and version.",
+        Effect::Query,
+        DOCUMENTS_READ,
+        move |call: Call, input: ListInput| {
+            let (authoring, host) = (list_authoring.clone(), list_host.clone());
+            async move {
+                let (plan, service) = store(
+                    &authoring,
+                    &*host,
+                    &call.caller,
+                    &input.entity,
+                    &input.store,
+                )?;
+                let summaries = service.summaries(plan.name).map_err(refusals::store)?;
+                Ok(Documents {
+                    documents: summaries.into_iter().map(DocumentSummary::from).collect(),
+                })
+            }
+        },
+    ));
+    visit.operation(declared(
+        GET,
+        "A collaborative document as JSON, with its etag, generation, version and the frontier a text edit names.",
+        Effect::Query,
+        DOCUMENTS_READ,
+        move |call: Call, input: GetInput| {
+            let (authoring, host) = (get_authoring.clone(), get_host.clone());
+            async move {
+                let (plan, service, document) = located(
+                    &authoring,
+                    &*host,
+                    &call.caller,
+                    &input.entity,
+                    &input.id,
+                    &input.store,
+                )?;
+                let read = service
+                    .read_document(plan, &document)
+                    .map_err(refusals::store)?
+                    .ok_or_else(|| absent(&document))?;
+                Ok(Document::from(read))
+            }
+        },
+    ));
+    visit.operation(
+        declared(
+            CREATE,
+            "Creates a collaborative document: takes the document and the id it is kept under. An id its store holds is refused.",
+            Effect::Mutation,
+            DOCUMENTS_WRITE,
             move |call: Call, input: CreateInput| {
                 let (authoring, host) = (create_authoring.clone(), create_host.clone());
                 async move {
-                    let caller = caller_of(&*host, &call)?;
-                let actor = caller.principal().clone();
-                    let (plan, service) = store(&authoring, &*host, &caller, &input.entity, &input.store)?;
+                    let actor = call.caller.principal().clone();
+                    let (plan, service) =
+                        store(&authoring, &*host, &call.caller, &input.entity, &input.store)?;
                     creatable(plan, &input.id)?;
                     let scope = input.scope();
                     let created = service.create(
@@ -488,20 +545,26 @@ pub(crate) fn contribute(
                 }
             },
         )
-        .typed_operation(
-            declared::<EditInput, Edited>(
-                EDIT,
-                "Edits a whole collaborative document: takes the document as it was read, edited, and the etag it was read at. A document changed since is refused with the accepted document and its etag.",
-                Effect::Mutation,
-                DOCUMENTS_WRITE,
-            )
-            .refusal(VALIDATION_FAILED.0, VALIDATION_FAILED.1),
+        .refusal(VALIDATION_FAILED),
+    );
+    visit.operation(
+        declared(
+            EDIT,
+            "Edits a whole collaborative document: takes the document as it was read, edited, and the etag it was read at. A document changed since is refused with the accepted document and its etag.",
+            Effect::Mutation,
+            DOCUMENTS_WRITE,
             move |call: Call, input: EditInput| {
                 let (authoring, host) = (edit_authoring.clone(), edit_host.clone());
                 async move {
-                    let caller = caller_of(&*host, &call)?;
-                let actor = caller.principal().clone();
-                    let (plan, service, document) = located(&authoring, &*host, &caller, &input.entity, &input.id, &input.store)?;
+                    let actor = call.caller.principal().clone();
+                    let (plan, service, document) = located(
+                        &authoring,
+                        &*host,
+                        &call.caller,
+                        &input.entity,
+                        &input.id,
+                        &input.store,
+                    )?;
                     let scope = input.scope();
                     let edited = service.edit(
                         plan,
@@ -519,24 +582,26 @@ pub(crate) fn contribute(
                 }
             },
         )
-        .typed_operation(
-            declared::<EditTextInput, Edited>(
-                EDIT_TEXT,
-                "Replaces the text one text field of a collaborative document held at the frontier it was read at. Edits made since merge with it.",
-                Effect::Mutation,
-                DOCUMENTS_WRITE,
-            )
-            // A retry is recognised while the store retains its operation;
-            // one made after is prepared again at its frontier and merges
-            // with the first.
-            .idempotent(false)
-            .refusal(VALIDATION_FAILED.0, VALIDATION_FAILED.1),
+        .refusal(VALIDATION_FAILED),
+    );
+    visit.operation(
+        declared(
+            EDIT_TEXT,
+            "Replaces the text one text field of a collaborative document held at the frontier it was read at. Edits made since merge with it.",
+            Effect::Mutation,
+            DOCUMENTS_WRITE,
             move |call: Call, input: EditTextInput| {
                 let (authoring, host) = (text_authoring.clone(), text_host.clone());
                 async move {
-                    let caller = caller_of(&*host, &call)?;
-                let actor = caller.principal().clone();
-                    let (plan, service, document) = located(&authoring, &*host, &caller, &input.entity, &input.id, &input.store)?;
+                    let actor = call.caller.principal().clone();
+                    let (plan, service, document) = located(
+                        &authoring,
+                        &*host,
+                        &call.caller,
+                        &input.entity,
+                        &input.id,
+                        &input.store,
+                    )?;
                     let scope = input.scope();
                     let edited = service.edit_text(
                         plan,
@@ -557,20 +622,30 @@ pub(crate) fn contribute(
                 }
             },
         )
-        .typed_operation(
-            declared::<DeleteInput, Deleted>(
-                DELETE,
-                "Deletes a collaborative document. The store keeps its accepted state, which a reversal of the deletion's change restores.",
-                Effect::Mutation,
-                DOCUMENTS_WRITE,
-            )
-            .refusal(VALIDATION_FAILED.0, VALIDATION_FAILED.1),
+        // A retry is recognised while the store retains its operation; one
+        // made after is prepared again at its frontier and merges with the
+        // first.
+        .idempotent(false)
+        .refusal(VALIDATION_FAILED),
+    );
+    visit.operation(
+        declared(
+            DELETE,
+            "Deletes a collaborative document. The store keeps its accepted state, which a reversal of the deletion's change restores.",
+            Effect::Mutation,
+            DOCUMENTS_WRITE,
             move |call: Call, input: DeleteInput| {
                 let (authoring, host) = (delete_authoring.clone(), delete_host.clone());
                 async move {
-                    let caller = caller_of(&*host, &call)?;
-                    let actor = caller.principal().clone();
-                    let (_, service, document) = located(&authoring, &*host, &caller, &input.entity, &input.id, &input.store)?;
+                    let actor = call.caller.principal().clone();
+                    let (_, service, document) = located(
+                        &authoring,
+                        &*host,
+                        &call.caller,
+                        &input.entity,
+                        &input.id,
+                        &input.store,
+                    )?;
                     host.validate_deletion(&input.scope())
                         .map_err(refusals::invalid)?;
                     let deleted = service
@@ -586,6 +661,8 @@ pub(crate) fn contribute(
                 }
             },
         )
+        .refusal(VALIDATION_FAILED),
+    );
 }
 
 /// The plan of `entity` and the store that keeps its documents, chosen by

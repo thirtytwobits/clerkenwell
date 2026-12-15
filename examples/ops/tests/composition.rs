@@ -6,7 +6,8 @@
 use clapham::{Bounds, Cancellation, OAuthContext, RecordSink};
 use clerkenwell_events::{ActorKind, Principal};
 use clerkenwell_fs_ops::{Lease, MemoryLock};
-use clerkenwell_ops::{DocumentScope, Invalid, OperationsHost};
+use clerkenwell_operations::{DocumentScope, Invalid, OperationsHost};
+use clerkenwell_ops::GrantHost;
 use clerkenwell_session::{AuthoringStates, Caller};
 use clerkenwell_store::{CollaborationCandidate, CollaborationStores, CommitPolicy, PeerKey};
 use ops_example::operator;
@@ -18,12 +19,14 @@ use std::time::Duration;
 /// The operator, as Clerkenwell's principal.
 struct Host;
 
-impl OperationsHost for Host {
+impl GrantHost for Host {
     fn caller(&self, auth: &OAuthContext) -> Option<Caller> {
         let principal = Principal::new(auth.subject(), ActorKind::Human);
         Some(Caller::new(principal, None))
     }
+}
 
+impl OperationsHost for Host {
     fn validate(
         &self,
         _scope: &DocumentScope,
