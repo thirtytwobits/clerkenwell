@@ -204,7 +204,10 @@ impl Client {
 /// The address of a new notes server, and the server.
 async fn start() -> (String, Arc<ProjectionServer<NotesServer>>) {
     let server = ProjectionServer::new(
-        NotesServer::new(clerkenwell_store::WallClock::new(|| std::time::UNIX_EPOCH)),
+        NotesServer::new(
+            clerkenwell_store::WallClock::new(|| std::time::UNIX_EPOCH),
+            clerkenwell_session::MonotonicClock::new(|| std::time::Duration::ZERO),
+        ),
         PUBLICATION_WINDOW,
         COMMAND_LIMIT,
     );
@@ -448,7 +451,10 @@ async fn a_connection_naming_no_writer_is_refused() {
 #[tokio::test]
 async fn a_generated_import_checks_the_writers_version_and_etag_and_acknowledges_retries() {
     let server = ProjectionServer::new(
-        NotesServer::new(clerkenwell_store::WallClock::new(|| std::time::UNIX_EPOCH)),
+        NotesServer::new(
+            clerkenwell_store::WallClock::new(|| std::time::UNIX_EPOCH),
+            clerkenwell_session::MonotonicClock::new(|| std::time::Duration::ZERO),
+        ),
         PUBLICATION_WINDOW,
         COMMAND_LIMIT,
     );
@@ -515,7 +521,10 @@ async fn a_generated_import_checks_the_writers_version_and_etag_and_acknowledges
 #[tokio::test]
 async fn a_generated_frontier_import_can_bootstrap_without_a_base_frontier() {
     let server = ProjectionServer::new(
-        NotesServer::new(clerkenwell_store::WallClock::new(|| std::time::UNIX_EPOCH)),
+        NotesServer::new(
+            clerkenwell_store::WallClock::new(|| std::time::UNIX_EPOCH),
+            clerkenwell_session::MonotonicClock::new(|| std::time::Duration::ZERO),
+        ),
         PUBLICATION_WINDOW,
         COMMAND_LIMIT,
     );

@@ -74,8 +74,9 @@ pub struct NotesServer {
 }
 
 impl NotesServer {
-    /// Notes kept in a new store, which reads the time from `clock`.
-    pub fn new(clock: WallClock) -> Self {
+    /// Notes kept in a new store, which reads the time from `clock`. A session
+    /// measures how long each mutation takes by `monotonic`.
+    pub fn new(clock: WallClock, monotonic: MonotonicClock) -> Self {
         let stores = CollaborationStores::new(
             GENERATED_COLLABORATION_SPECS,
             COMMIT_POLICY,
@@ -92,7 +93,7 @@ impl NotesServer {
                 Some(NOTES_STORE.to_owned())
             }),
             modifications,
-            clock: MonotonicClock::default(),
+            clock: monotonic,
             created: AtomicU64::new(1),
         }
     }

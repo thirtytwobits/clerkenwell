@@ -10,7 +10,10 @@ use serde_json::json;
 
 #[test]
 fn the_registry_describes_the_operations_that_can_change_the_list() {
-    let host = NotesServer::new(clerkenwell_store::WallClock::new(|| std::time::UNIX_EPOCH));
+    let host = NotesServer::new(
+        clerkenwell_store::WallClock::new(|| std::time::UNIX_EPOCH),
+        clerkenwell_session::MonotonicClock::new(|| std::time::Duration::ZERO),
+    );
     let registry = host.registry();
     assert_eq!(registry.namespace(), model::NAMESPACE);
     assert!(registry
@@ -42,7 +45,10 @@ fn the_registry_describes_the_operations_that_can_change_the_list() {
 
 #[tokio::test]
 async fn a_transport_that_missed_a_publication_resynchronises_its_subscriptions() {
-    let host = NotesServer::new(clerkenwell_store::WallClock::new(|| std::time::UNIX_EPOCH));
+    let host = NotesServer::new(
+        clerkenwell_store::WallClock::new(|| std::time::UNIX_EPOCH),
+        clerkenwell_session::MonotonicClock::new(|| std::time::Duration::ZERO),
+    );
     let actor = Caller::new(Principal::new("ada", ActorKind::Human), None);
     let connection = Mutex::new(ProjectionSubscriptions::new(actor.clone()));
     let subscribed = serve_request(

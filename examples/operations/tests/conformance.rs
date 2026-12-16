@@ -12,7 +12,11 @@ async fn every_operation_gives_one_result_through_every_front_end() {
     let kept = tempfile::tempdir().expect("a directory for the seed");
     let path = kept.path().join("seed.json");
     seed.write(&path).expect("the seed is kept");
-    let fixture = fixture(seed, clock);
+    let fixture = fixture(
+        seed,
+        clock,
+        clerkenwell_session::MonotonicClock::new(|| std::time::Duration::ZERO),
+    );
     let mut process = Process::new(env!("CARGO_BIN_EXE_clerkenwell-example-operations"));
     process.env.insert(SEED_VARIABLE.into(), path.into());
     let mut front_ends: Vec<Box<dyn FrontEnd>> = vec![Box::new(InProcess)];
