@@ -55,11 +55,21 @@ fn samples(markdown: &str) -> Vec<Sample> {
             (None, None) => before = line,
         }
     }
+    // The end of a document closes a sample it leaves open.
+    samples.extend(open);
     samples
 }
 
 fn guide() -> Vec<Sample> {
     samples(&read("docs/getting-started.md"))
+}
+
+#[test]
+fn a_sample_the_end_of_a_document_closes_is_a_sample() {
+    let read = samples("<!-- source: a/file.rs -->\n```rust\nlet kept = 1;");
+    assert_eq!(read.len(), 1);
+    assert_eq!(read[0].source.as_deref(), Some("a/file.rs"));
+    assert_eq!(read[0].lines, ["let kept = 1;"]);
 }
 
 #[test]
