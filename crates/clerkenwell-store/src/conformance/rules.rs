@@ -398,8 +398,10 @@ pub fn a_staged_history_block_is_read_by_its_digest(harness: &dyn Harness) {
     let blocks = [&b"block one"[..], b"block two", b"block three"];
     let read = |document: &CollaborationDocumentId, block: &[u8], when: &str| {
         assert_eq!(
-            port.history_block(document, digest(block)).unwrap(),
-            block,
+            port.history_block(document, digest(block))
+                .unwrap()
+                .as_deref(),
+            Some(block),
             "{when}"
         );
     };
@@ -423,17 +425,17 @@ pub fn a_staged_history_block_is_read_by_its_digest(harness: &dyn Harness) {
     read(&other, blocks[0], "staged for another document");
 }
 
-/// Reading a history block that was never staged is an error, on a port that
-/// keeps no block and on one that keeps others.
-pub fn a_history_block_never_staged_is_an_error(harness: &dyn Harness) {
+/// A history block that was never staged reads as none, on a port that keeps
+/// no block and on one that keeps others.
+pub fn a_history_block_never_staged_reads_as_none(harness: &dyn Harness) {
     let fixture = Fixture::new(harness);
     let port = &fixture.port;
     let document = note("a");
     let missing = digest(b"never staged");
-    assert!(port.history_block(&document, missing).is_err());
+    assert_eq!(port.history_block(&document, missing).unwrap(), None);
     port.stage_history(&document, digest(b"staged"), b"staged")
         .unwrap();
-    assert!(port.history_block(&document, missing).is_err());
+    assert_eq!(port.history_block(&document, missing).unwrap(), None);
 }
 
 /// A history block is refused when its digest is not the SHA-256 of its
@@ -446,8 +448,9 @@ pub fn a_history_block_whose_bytes_are_not_its_digests_is_refused(harness: &dyn 
 
     let wrong = digest(b"other bytes");
     assert!(port.stage_history(&document, wrong, b"block").is_err());
-    assert!(
-        port.history_block(&document, wrong).is_err(),
+    assert_eq!(
+        port.history_block(&document, wrong).unwrap(),
+        None,
         "a refused block is not kept"
     );
 
@@ -458,7 +461,7 @@ pub fn a_history_block_whose_bytes_are_not_its_digests_is_refused(harness: &dyn 
         .is_err());
     assert_eq!(
         port.history_block(&document, digest(b"block")).unwrap(),
-        b"block"
+        Some(b"block".to_vec())
     );
 }
 
@@ -1152,9 +1155,8 @@ pub fn reads_change_nothing(harness: &dyn Harness) {
             port.sources(entity).unwrap();
         }
         port.history_block(&documents[0], digest(b"block")).unwrap();
-        assert!(port
-            .history_block(&absent, digest(b"never staged"))
-            .is_err());
+        port.history_block(&absent, digest(b"never staged"))
+            .unwrap();
         port.audit(&CollaborationAuditQuery {
             document: Some(absent.clone()),
             actor_id: Some("ada".into()),
@@ -1249,7 +1251,7 @@ pub fn a_refused_batch_stages_no_history(harness: &dyn Harness) {
         assert_eq!(fixture.kept(&a), None);
         assert_eq!(fixture.kept(&b), envelope(&v, b"old"));
         assert_eq!(fixture.log(), before);
-        assert!(fixture.port.history_block(&a, left[0].0).is_err());
-        assert!(fixture.port.history_block(&b, right[0].0).is_err());
+        assert_eq!(fixture.port.history_block(&a, left[0].0).unwrap(), None);
+        assert_eq!(fixture.port.history_block(&b, right[0].0).unwrap(), None);
     }
 }

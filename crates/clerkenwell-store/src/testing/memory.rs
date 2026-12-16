@@ -246,16 +246,16 @@ impl CollaborationStoragePort for MemoryStorage {
         Ok(())
     }
 
-    fn history_block(&self, _: &CollaborationDocumentId, digest: [u8; 32]) -> StoreResult<Vec<u8>> {
+    fn history_block(
+        &self,
+        _: &CollaborationDocumentId,
+        digest: [u8; 32],
+    ) -> StoreResult<Option<Vec<u8>>> {
         #[cfg(test)]
         {
             self.state().block_reads += 1;
         }
-        self.state()
-            .blocks
-            .get(&digest)
-            .cloned()
-            .ok_or_else(|| StoreError::internal("Missing history block."))
+        Ok(self.state().blocks.get(&digest).cloned())
     }
 
     fn preserve(
@@ -387,4 +387,5 @@ mod tests {
     crate::portable_storage_conformance!(harness = MemoryHarness::default());
     crate::collaboration_storage_conformance!(harness = MemoryHarness::default());
     crate::collaboration_merge_conformance!(harness = MemoryHarness::default());
+    crate::collaboration_soundness_conformance!(harness = MemoryHarness::default());
 }

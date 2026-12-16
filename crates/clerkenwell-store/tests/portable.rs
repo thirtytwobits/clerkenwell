@@ -392,7 +392,7 @@ impl CollaborationStoragePort for Gated {
         &self,
         document: &CollaborationDocumentId,
         digest: [u8; 32],
-    ) -> StoreResult<Vec<u8>> {
+    ) -> StoreResult<Option<Vec<u8>>> {
         self.kept.history_block(document, digest)
     }
 

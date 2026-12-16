@@ -152,7 +152,7 @@ fn history_block(
     connection: &rusqlite::Connection,
     document: &CollaborationDocumentId,
     digest: [u8; 32],
-) -> StoreResult<Vec<u8>> {
+) -> StoreResult<Option<Vec<u8>>> {
     connection
         .query_row(
             "SELECT bytes FROM history_block
@@ -164,8 +164,7 @@ fn history_block(
         .map_err(failed(format_args!(
             "read a history block of {}",
             source_of(&document.entity, &document.resource_id)
-        )))?
-        .ok_or_else(|| StoreError::internal("Missing history block."))
+        )))
 }
 
 impl CollaborationStoragePort for SqliteCollaborationStorage {
@@ -332,7 +331,7 @@ impl CollaborationStoragePort for SqliteCollaborationStorage {
         &self,
         document: &CollaborationDocumentId,
         digest: [u8; 32],
-    ) -> StoreResult<Vec<u8>> {
+    ) -> StoreResult<Option<Vec<u8>>> {
         history_block(&self.database.connection(), document, digest)
     }
 
@@ -343,7 +342,10 @@ impl CollaborationStoragePort for SqliteCollaborationStorage {
         let connection = self.database.connection();
         requests
             .iter()
-            .map(|(doc, digest)| history_block(&connection, doc, *digest))
+            .map(|(doc, digest)| {
+                history_block(&connection, doc, *digest)?
+                    .ok_or_else(|| clerkenwell_store::missing_block(doc))
+            })
             .collect()
     }
 
@@ -562,6 +564,7 @@ mod tests {
 
     clerkenwell_store::collaboration_storage_conformance!(harness = SqliteHarness::new());
     clerkenwell_store::collaboration_merge_conformance!(harness = SqliteHarness::new());
+    clerkenwell_store::collaboration_soundness_conformance!(harness = SqliteHarness::new());
 
     /// A source names one document, whatever its entity and resource hold: each pair of an entity
     /// and a resource built from separators, escapes and plain text has a source of its own, and

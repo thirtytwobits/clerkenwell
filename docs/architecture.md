@@ -165,6 +165,14 @@ the same envelopes, whatever adapters keep them. A service keeps the digest by f
 change log, and `digest_of_storage` computes it from every stored envelope. Each refuses an
 envelope that does not name its document.
 
+The digest covers envelopes, and an envelope names its journal's blocks without holding them, so
+two storages of one digest can differ in the blocks they hold. `verify_storage` reads every
+envelope and tombstone of every entity the storage keeps and every block each journal reaches,
+and reports each document that is not whole: one whose stored bytes the store does not read, or
+whose journal names a block the storage does not hold, fails to read, or holds other bytes for.
+`verify` and `inspect` apply the same check to the documents they inspect. The check writes
+nothing.
+
 `PortableStore` keeps one store in a working storage, where it is edited, and in portable files,
 which hold a copy that alone recovers the store. The files hold a seal, which names a verified
 state of the store by its digest and names the seal before it, and, while a working storage
