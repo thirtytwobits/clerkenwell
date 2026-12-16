@@ -153,7 +153,7 @@ fn the_log_is_read_a_page_at_a_time() {
 ///
 /// Each wait is for an entry the test has yet to append when it starts the
 /// wait, so the test is given the entry or does not end.
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_watch_of_the_store_replays_the_log_and_then_follows_it() {
     let storage = MemoryStorage::default();
     let service = open(&storage);

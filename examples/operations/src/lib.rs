@@ -32,7 +32,7 @@ use clerkenwell_events::{ChangeEvent, Principal};
 use clerkenwell_schema::CollaborationExchangeMode;
 use clerkenwell_session::transport::ProjectionErrorCode;
 use clerkenwell_session::{
-    AuthoringStates, Caller, Held, ModificationCounter, Modified, NumberedSnapshot,
+    AuthoringStates, Caller, Held, ModificationCounter, Modified, MonotonicClock, NumberedSnapshot,
     ProjectionFailure, ProjectionHost, ProjectionRefusal, ProjectionRegistry,
     ProjectionSubscription,
 };
@@ -124,6 +124,7 @@ pub struct Tasks {
     service: CollaborationService,
     authoring: AuthoringStates,
     modifications: Arc<ModificationCounter>,
+    clock: MonotonicClock,
     /// Each change to a task, as the store announced it.
     created: AtomicU64,
     /// The name of the list of tasks, which no document holds.
@@ -185,6 +186,7 @@ impl Tasks {
                 Some(TASKS_STORE.to_owned())
             }),
             modifications,
+            clock: MonotonicClock::default(),
             created: AtomicU64::new(1),
             name: Mutex::new("Tasks".to_owned()),
         }
@@ -469,6 +471,10 @@ impl ProjectionHost for Tasks {
 
     fn modifications(&self) -> &ModificationCounter {
         &self.modifications
+    }
+
+    fn clock(&self) -> &MonotonicClock {
+        &self.clock
     }
 
     fn describe_stored(&self, event: &ChangeEvent) -> Option<(&'static [&'static str], ())> {

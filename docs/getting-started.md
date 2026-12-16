@@ -158,6 +158,7 @@ pub fn new(clock: WallClock) -> Self {
             Some(NOTES_STORE.to_owned())
         }),
         modifications,
+        clock: MonotonicClock::default(),
         created: AtomicU64::new(1),
     }
 }

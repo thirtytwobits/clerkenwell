@@ -16,7 +16,7 @@ use clerkenwell_axum::RpcFailure;
 use clerkenwell_events::{ActorKind, ChangeEvent, Principal};
 use clerkenwell_session::transport::ProjectionErrorCode;
 use clerkenwell_session::{
-    AuthoringStates, Caller, Held, ModificationCounter, Modified, NumberedSnapshot,
+    AuthoringStates, Caller, Held, ModificationCounter, Modified, MonotonicClock, NumberedSnapshot,
     ProjectionFailure, ProjectionHost, ProjectionRefusal, ProjectionRegistry,
     ProjectionSubscription,
 };
@@ -69,6 +69,7 @@ pub struct NotesServer {
     service: CollaborationService,
     authoring: AuthoringStates,
     modifications: Arc<ModificationCounter>,
+    clock: MonotonicClock,
     created: AtomicU64,
 }
 
@@ -91,6 +92,7 @@ impl NotesServer {
                 Some(NOTES_STORE.to_owned())
             }),
             modifications,
+            clock: MonotonicClock::default(),
             created: AtomicU64::new(1),
         }
     }
@@ -211,6 +213,10 @@ impl ProjectionHost for NotesServer {
 
     fn modifications(&self) -> &ModificationCounter {
         &self.modifications
+    }
+
+    fn clock(&self) -> &MonotonicClock {
+        &self.clock
     }
 
     fn describe_stored(&self, event: &ChangeEvent) -> Option<(&'static [&'static str], ())> {
