@@ -49,6 +49,10 @@ pub use merge::{
 };
 mod error;
 mod peers;
+mod portable;
+pub use portable::{
+    PortableAgreement, PortableStatus, PortableStorage, PortableStore, WorkingStorage,
+};
 mod proposals;
 pub use proposals::{
     DocumentPresence, Proposal, ProposalDraft, ProposalPolicy, ProposalStatus, ProposalWatch,
@@ -1029,6 +1033,15 @@ impl CollaborationStores {
         name: &str,
         storage: impl CollaborationStoragePort + 'static,
     ) -> StoreResult<CollaborationService> {
+        self.register_shared(name, Arc::new(storage))
+    }
+
+    /// Registers `storage` as the store `name`, as [`Self::register`] does.
+    fn register_shared(
+        &self,
+        name: &str,
+        storage: Arc<dyn CollaborationStoragePort>,
+    ) -> StoreResult<CollaborationService> {
         let mut stores = self
             .stores
             .write()
@@ -1036,7 +1049,7 @@ impl CollaborationStores {
         if stores.contains_key(name) {
             return Err(registered(name));
         }
-        let service = self.service(name, Arc::new(storage));
+        let service = self.service(name, storage);
         stores.insert(name.to_string(), service.clone());
         Ok(service)
     }

@@ -8,6 +8,7 @@ fn clerkenwell_sqlite::Database::open(path: &Path, durability: WriteDurability) 
 struct clerkenwell_sqlite::SqliteCollaborationStorage { .. }
 derive clerkenwell_sqlite::SqliteCollaborationStorage: Clone, Debug
 impl CollaborationStoragePort for clerkenwell_sqlite::SqliteCollaborationStorage
+impl WorkingStorage for clerkenwell_sqlite::SqliteCollaborationStorage
 fn clerkenwell_sqlite::SqliteCollaborationStorage::evidence(&self, place: &str) -> StoreResult<Option<Vec<u8>>>
 fn clerkenwell_sqlite::SqliteCollaborationStorage::new(database: Database) -> Self
 struct clerkenwell_sqlite::SqliteLogStore { .. }

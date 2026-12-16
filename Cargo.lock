@@ -1083,6 +1083,7 @@ dependencies = [
  "clerkenwell-events",
  "clerkenwell-fs-kernel",
  "clerkenwell-fs-logs",
+ "clerkenwell-notebook",
  "clerkenwell-store",
  "jiff 1.0.2",
  "rusqlite",

@@ -7,8 +7,8 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     CollaborationAuditQuery, CollaborationAuditRecord, CollaborationDocumentId,
-    CollaborationStoragePort, EnvelopeWrite, JournalPosition, LoggedChange, StoreError,
-    StoreResult, StoredEnvelope,
+    CollaborationStoragePort, EnvelopeWrite, JournalPosition, LoggedChange, PortableStorage,
+    StoreError, StoreResult, StoredEnvelope, WorkingStorage,
 };
 
 #[derive(Debug, Default)]
@@ -29,6 +29,24 @@ struct MemoryState {
     withhold_stamps: bool,
     lose_swaps: bool,
     fail_swaps: bool,
+    /// The identity the port gives as a working storage, once it has given
+    /// one.
+    identity: Option<String>,
+    /// The record the port keeps as a working storage.
+    record: Option<Vec<u8>>,
+    /// The seal and the mark the port keeps as a portable storage.
+    seal: Option<Vec<u8>>,
+    mark: Option<Vec<u8>>,
+}
+
+/// Keeps `bytes` in `kept` when `kept` holds `expected`, and returns whether
+/// it kept them.
+fn swap(kept: &mut Option<Vec<u8>>, expected: Option<&[u8]>, bytes: &[u8]) -> bool {
+    let stands = kept.as_deref() == expected;
+    if stands {
+        *kept = Some(bytes.to_vec());
+    }
+    stands
 }
 
 /// Envelopes kept in memory under counter versions, whose stamp is the
@@ -274,6 +292,42 @@ impl CollaborationStoragePort for MemoryStorage {
     }
 }
 
+impl WorkingStorage for MemoryStorage {
+    fn identity(&self) -> StoreResult<String> {
+        Ok(self
+            .state()
+            .identity
+            .get_or_insert_with(|| uuid::Uuid::new_v4().to_string())
+            .clone())
+    }
+
+    fn record(&self) -> StoreResult<Option<Vec<u8>>> {
+        Ok(self.state().record.clone())
+    }
+
+    fn compare_and_record(&self, expected: Option<&[u8]>, bytes: &[u8]) -> StoreResult<bool> {
+        Ok(swap(&mut self.state().record, expected, bytes))
+    }
+}
+
+impl PortableStorage for MemoryStorage {
+    fn seal(&self) -> StoreResult<Option<Vec<u8>>> {
+        Ok(self.state().seal.clone())
+    }
+
+    fn compare_and_seal(&self, expected: Option<&[u8]>, bytes: &[u8]) -> StoreResult<bool> {
+        Ok(swap(&mut self.state().seal, expected, bytes))
+    }
+
+    fn mark(&self) -> StoreResult<Option<Vec<u8>>> {
+        Ok(self.state().mark.clone())
+    }
+
+    fn compare_and_mark(&self, expected: Option<&[u8]>, bytes: &[u8]) -> StoreResult<bool> {
+        Ok(swap(&mut self.state().mark, expected, bytes))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -301,6 +355,20 @@ mod tests {
         }
     }
 
+    impl crate::conformance::portable::WorkingHarness for MemoryHarness {
+        fn working(&self) -> Box<dyn WorkingStorage> {
+            Box::new(MemoryStorage::default())
+        }
+    }
+
+    impl crate::conformance::portable::PortableHarness for MemoryHarness {
+        fn portable(&self) -> Box<dyn PortableStorage> {
+            Box::new(MemoryStorage::default())
+        }
+    }
+
+    crate::working_storage_conformance!(harness = MemoryHarness::default());
+    crate::portable_storage_conformance!(harness = MemoryHarness::default());
     crate::collaboration_storage_conformance!(harness = MemoryHarness::default());
     crate::collaboration_merge_conformance!(harness = MemoryHarness::default());
 }
