@@ -416,7 +416,8 @@ feature, as every adapter of the storage port does.
 ## Publication marks
 
 `CollaborativeDocuments` marks a document before it commits to it. A commit made to the store by
-another path, such as `clerkenwell-ops`, is not marked. The mark stays until one of these is true:
+another path, such as `clerkenwell-operations`, is not marked. The mark stays until one of these
+is true:
 
 - no commit to the document is under way, and its files render the version accepted now
 - its removal is published
@@ -474,7 +475,9 @@ UTF-8.
 
 ## Operations
 
-`clerkenwell-fs-ops` contributes the `filesystem` namespace to Clapham. The product's gate
+`clerkenwell-fs-ops` holds the operations of the `filesystem` namespace, and
+`WorkspaceOps::operations` gives each to a front end as `clerkenwell-operations` describes an
+operation. `clerkenwell-clapham`'s `Contributor` contributes them to Clapham. The product's gate
 authorises the principal before dispatch.
 
 Every operation runs against the workspace under its lease:

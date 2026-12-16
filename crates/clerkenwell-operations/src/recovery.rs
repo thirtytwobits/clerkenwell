@@ -1,9 +1,9 @@
 //! Recovering an application's stored documents, as an operator does.
 
+use std::future::Future;
 use std::sync::Arc;
 
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
-use clapham::{Call, Contribution, Effect, Locality, Refusal, TypedOperation};
 use clerkenwell_session::Caller;
 use clerkenwell_store::{
     CollaborationAuditQuery, CollaborationAuditRecord, CollaborationDocumentId,
@@ -14,18 +14,20 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::host::OperationsHost;
-use crate::refusals::{self, CALLER_REFUSALS, STORE_REFUSALS};
-use crate::{caller_of, RECOVERY_ADMIN, RECOVERY_READ, RECOVERY_RESET};
+use crate::operation::{Call, Effect, Kind, Refusal, TypedOperation, Visit};
+use crate::refusals;
+use crate::CatalogueError;
+use crate::{RECOVERY_ADMIN, RECOVERY_READ, RECOVERY_RESET};
 
 /// No input.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Nothing {}
+pub struct Nothing {}
 
 /// One store.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct StoreInput {
+pub struct StoreInput {
     #[schemars(length(min = 1))]
     pub store: String,
 }
@@ -33,7 +35,7 @@ pub(crate) struct StoreInput {
 /// One document of a store.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct StoredDocument {
+pub struct StoredDocument {
     #[schemars(length(min = 1))]
     pub store: String,
     #[schemars(length(min = 1))]
@@ -45,7 +47,7 @@ pub(crate) struct StoredDocument {
 /// One document of a store, and why the operator acts on it.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Reasoned {
+pub struct Reasoned {
     #[schemars(length(min = 1))]
     pub store: String,
     #[schemars(length(min = 1))]
@@ -60,7 +62,7 @@ pub(crate) struct Reasoned {
 /// The audit records of a store a query selects.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct AuditInput {
+pub struct AuditInput {
     #[schemars(length(min = 1))]
     pub store: String,
     /// With `id`, the one document whose records are selected.
@@ -80,14 +82,14 @@ pub(crate) struct AuditInput {
 /// The application's stores, by name.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Stores {
+pub struct Stores {
     pub stores: Vec<String>,
 }
 
 /// What a document's stored data holds, and whether it can be read.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Inspection {
+pub struct Inspection {
     pub entity: String,
     pub id: String,
     pub schema_version: u32,
@@ -126,14 +128,14 @@ impl From<CollaborationDocumentInspection> for Inspection {
 /// A document's stored envelope.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Exported {
+pub struct Exported {
     pub envelope_base64: String,
 }
 
 /// One recorded recovery request or refused import.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct AuditRecord {
+pub struct AuditRecord {
     pub timestamp_unix_ms: u64,
     pub actor: String,
     /// `human`, `agent`, `service` or `system`.
@@ -147,21 +149,21 @@ pub(crate) struct AuditRecord {
 /// A store's audit records, oldest first.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Audit {
+pub struct Audit {
     pub records: Vec<AuditRecord>,
 }
 
 /// Where the store kept the evidence of a recovery.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Evidence {
+pub struct Evidence {
     pub evidence: String,
 }
 
 /// What a reindex read.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Reindexed {
+pub struct Reindexed {
     /// The documents read.
     pub documents: usize,
     /// The fingerprint of the redacted catalogue.
@@ -171,32 +173,39 @@ pub(crate) struct Reindexed {
 /// No output.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Done {}
+pub struct Done {}
 
-/// `name`, declaring the refusals of a recovery operation.
-fn declared<I: JsonSchema, O: JsonSchema>(
+/// A recovery operation.
+fn declared<I, O, F, Fut>(
     name: &str,
     description: &str,
     effect: Effect,
     scope: &str,
-) -> TypedOperation<I, O> {
-    let mut operation = TypedOperation::new(name, description, effect)
-        .expect("Clerkenwell's operation names are valid")
-        .locality(Locality::Workspace)
-        .require_scope(scope)
-        .open_world(false);
-    for (code, category) in STORE_REFUSALS.iter().chain(CALLER_REFUSALS) {
-        operation = operation.refusal(*code, *category);
-    }
-    operation
+    run: F,
+) -> TypedOperation<I, O>
+where
+    I: JsonSchema,
+    O: JsonSchema + 'static,
+    F: Fn(Call, I) -> Fut + Send + Sync + 'static,
+    Fut: Future<Output = Result<O, Refusal>> + Send + 'static,
+{
+    TypedOperation::declared(
+        name,
+        description,
+        Kind::Recovery,
+        effect,
+        scope,
+        |_| Vec::new(),
+        run,
+    )
 }
 
 /// The recovery operations over `stores`, for `host`'s principals.
-pub(crate) fn contribute(
-    contribution: Contribution,
+pub(crate) fn visit(
+    visit: &mut impl Visit,
     stores: CollaborationStores,
     host: Arc<dyn OperationsHost>,
-) -> Contribution {
+) -> Result<(), CatalogueError> {
     let context = Arc::new(Context { stores, host });
     let stores_context = context.clone();
     let verify_context = context.clone();
@@ -206,19 +215,15 @@ pub(crate) fn contribute(
     let repair_context = context.clone();
     let reindex_context = context.clone();
     let reset_context = context;
-    contribution
-        .typed_operation(
-            declared::<Nothing, Stores>(
-                "clerkenwell.recovery.stores",
-                "The names of the application's stores.",
-                Effect::Query,
-                RECOVERY_READ,
-            )
-            .idempotent(true),
-            move |call: Call, _: Nothing| {
+    visit.operation(
+        declared(
+            "clerkenwell.recovery.stores",
+            "The names of the application's stores.",
+            Effect::Query,
+            RECOVERY_READ,
+            move |_: Call, _: Nothing| {
                 let context = stores_context.clone();
                 async move {
-                    caller_of(&*context.host, &call)?;
                     Ok(Stores {
                         stores: context
                             .stores
@@ -230,39 +235,39 @@ pub(crate) fn contribute(
                 }
             },
         )
-        .typed_operation(
-            declared::<StoredDocument, Inspection>(
-                "clerkenwell.recovery.verify",
-                "Whether a document's stored data can be read, and what it holds.",
-                Effect::Query,
-                RECOVERY_READ,
-            )
-            .idempotent(true),
+        .idempotent(true),
+    )?;
+    visit.operation(
+        declared(
+            "clerkenwell.recovery.verify",
+            "Whether a document's stored data can be read, and what it holds.",
+            Effect::Query,
+            RECOVERY_READ,
             move |call: Call, input: StoredDocument| {
                 let context = verify_context.clone();
                 async move {
-                    let caller = caller_of(&*context.host, &call)?;
+                    let caller = call.caller()?.clone();
                     let service = context.store(&caller, &input.store)?;
-                    Ok(Inspection::from(
-                        service.verify(&CollaborationDocumentId::new(input.entity, input.id)),
-                    ))
+                    Ok(Inspection::from(service.verify(
+                        &CollaborationDocumentId::new(input.entity, input.id),
+                    )))
                 }
             },
         )
-        .typed_operation(
-            declared::<StoredDocument, Exported>(
+        .idempotent(true),
+    )?;
+    visit.operation(
+        declared(
                 "clerkenwell.recovery.export",
                 "A document's stored envelope, as the store keeps it. The store records the request in its audit.",
                 // The store audits the request before it reads the envelope,
                 // so the export writes, and each repeat records another.
                 Effect::Administrative,
                 RECOVERY_READ,
-            )
-            .idempotent(false),
             move |call: Call, input: StoredDocument| {
                 let context = export_context.clone();
                 async move {
-                    let caller = caller_of(&*context.host, &call)?;
+                    let caller = call.caller()?.clone();
                 let actor = caller.principal().clone();
                     let service = context.store(&caller, &input.store)?;
                     let bytes = service
@@ -277,18 +282,18 @@ pub(crate) fn contribute(
                 }
             },
         )
-        .typed_operation(
-            declared::<AuditInput, Audit>(
-                "clerkenwell.recovery.audit",
-                "A store's recorded recovery requests and refused imports, oldest first.",
-                Effect::Query,
-                RECOVERY_READ,
-            )
-            .idempotent(true),
+        .idempotent(false),
+    )?;
+    visit.operation(
+        declared(
+            "clerkenwell.recovery.audit",
+            "A store's recorded recovery requests and refused imports, oldest first.",
+            Effect::Query,
+            RECOVERY_READ,
             move |call: Call, input: AuditInput| {
                 let context = audit_context.clone();
                 async move {
-                    let caller = caller_of(&*context.host, &call)?;
+                    let caller = call.caller()?.clone();
                     let service = context.store(&caller, &input.store)?;
                     let document = match (input.entity, input.id) {
                         (Some(entity), Some(id)) => Some(CollaborationDocumentId::new(entity, id)),
@@ -314,19 +319,19 @@ pub(crate) fn contribute(
                 }
             },
         )
-        .typed_operation(
-            declared::<Reasoned, Evidence>(
-                "clerkenwell.recovery.quarantine",
-                "Keeps a document's stored envelope as evidence, and returns where the store kept it.",
-                Effect::Administrative,
-                RECOVERY_ADMIN,
-            )
-            .idempotent(false),
+        .idempotent(true),
+    )?;
+    visit.operation(
+        declared(
+            "clerkenwell.recovery.quarantine",
+            "Keeps a document's stored envelope as evidence, and returns where the store kept it.",
+            Effect::Administrative,
+            RECOVERY_ADMIN,
             move |call: Call, input: Reasoned| {
                 let context = quarantine_context.clone();
                 async move {
-                    let caller = caller_of(&*context.host, &call)?;
-                let actor = caller.principal().clone();
+                    let caller = call.caller()?.clone();
+                    let actor = caller.principal().clone();
                     let service = context.store(&caller, &input.store)?;
                     let evidence = service
                         .quarantine(
@@ -339,18 +344,18 @@ pub(crate) fn contribute(
                 }
             },
         )
-        .typed_operation(
-            declared::<Reasoned, Evidence>(
+        .idempotent(false),
+    )?;
+    visit.operation(
+        declared(
                 "clerkenwell.recovery.repair",
                 "Keeps a document's stored envelope as evidence, then drops its retained operations so the document reads from its checkpoint alone.",
                 Effect::Administrative,
                 RECOVERY_ADMIN,
-            )
-            .idempotent(false),
             move |call: Call, input: Reasoned| {
                 let context = repair_context.clone();
                 async move {
-                    let caller = caller_of(&*context.host, &call)?;
+                    let caller = call.caller()?.clone();
                 let actor = caller.principal().clone();
                     let service = context.store(&caller, &input.store)?;
                     let evidence = service
@@ -364,19 +369,19 @@ pub(crate) fn contribute(
                 }
             },
         )
-        .typed_operation(
-            declared::<StoreInput, Reindexed>(
-                "clerkenwell.recovery.reindex",
-                "Re-reads every document a store keeps, and fingerprints the redacted catalogue.",
-                Effect::Administrative,
-                RECOVERY_ADMIN,
-            )
-            .idempotent(true),
+        .idempotent(false),
+    )?;
+    visit.operation(
+        declared(
+            "clerkenwell.recovery.reindex",
+            "Re-reads every document a store keeps, and fingerprints the redacted catalogue.",
+            Effect::Administrative,
+            RECOVERY_ADMIN,
             move |call: Call, input: StoreInput| {
                 let context = reindex_context.clone();
                 async move {
-                    let caller = caller_of(&*context.host, &call)?;
-                let actor = caller.principal().clone();
+                    let caller = call.caller()?.clone();
+                    let actor = caller.principal().clone();
                     let service = context.store(&caller, &input.store)?;
                     let (documents, fingerprint) =
                         service.reindex(&actor).map_err(refusals::store)?;
@@ -387,19 +392,19 @@ pub(crate) fn contribute(
                 }
             },
         )
-        .typed_operation(
-            declared::<StoredDocument, Done>(
-                "clerkenwell.recovery.reset",
-                "Deletes a document, whatever its stored data holds.",
-                Effect::Destructive,
-                RECOVERY_RESET,
-            )
-            .idempotent(false),
+        .idempotent(true),
+    )?;
+    visit.operation(
+        declared(
+            "clerkenwell.recovery.reset",
+            "Deletes a document, whatever its stored data holds.",
+            Effect::Destructive,
+            RECOVERY_RESET,
             move |call: Call, input: StoredDocument| {
                 let context = reset_context.clone();
                 async move {
-                    let caller = caller_of(&*context.host, &call)?;
-                let actor = caller.principal().clone();
+                    let caller = call.caller()?.clone();
+                    let actor = caller.principal().clone();
                     let service = context.store(&caller, &input.store)?;
                     service
                         .reset(
@@ -411,6 +416,9 @@ pub(crate) fn contribute(
                 }
             },
         )
+        .idempotent(false),
+    )?;
+    Ok(())
 }
 
 /// The stores the recovery operations recover, and whose principals run

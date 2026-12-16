@@ -1,6 +1,6 @@
 [package]
-name = "clerkenwell-ops"
-description = "Clerkenwell's document, recovery and generated operations, contributed to Clapham"
+name = "clerkenwell-operations"
+description = "Clerkenwell's document, recovery and generated operations, for a CLI, an MCP server or another front end to offer"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -10,12 +10,12 @@ rust-version.workspace = true
 [dependencies]
 tokio.workspace = true
 base64.workspace = true
-clapham.workspace = true
 clerkenwell-axum = { path = "../clerkenwell-axum", default-features = false }
 clerkenwell-events = { path = "../clerkenwell-events" }
 clerkenwell-schema = { path = "../clerkenwell-schema" }
 clerkenwell-session = { path = "../clerkenwell-session" }
 clerkenwell-store = { path = "../clerkenwell-store" }
+jsonschema.workspace = true
 futures-util = { version = "0.3.32", default-features = false, features = ["std"] }
 schemars.workspace = true
 serde.workspace = true

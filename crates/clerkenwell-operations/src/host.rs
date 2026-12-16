@@ -1,23 +1,15 @@
 //! What the application supplies.
 
-use clapham::OAuthContext;
 use clerkenwell_axum::RpcFailure;
 use clerkenwell_schema::GeneratedTransportValue;
 use clerkenwell_session::{Caller, ProjectionHost};
 use clerkenwell_store::CollaborationCandidate;
 use serde_json::Value;
 
-use crate::policies::DocumentScope;
+use crate::scope::DocumentScope;
 
-/// The application's identity binding, its stores and its document
-/// validation.
+/// The application's stores and its document validation.
 pub trait OperationsHost: Send + Sync + 'static {
-    /// The caller the verified grant `auth` acts as: the principal the call
-    /// is made by, and the connection that carries the grant's calls, where
-    /// the application has one. `None` refuses the call as
-    /// `unauthenticated`.
-    fn caller(&self, auth: &OAuthContext) -> Option<Caller>;
-
     /// Readies the store `store` names for `caller`, before an operation of
     /// the caller looks the store up. The default readies nothing.
     fn ready_store(&self, caller: &Caller, store: &str) -> Result<(), Unavailable> {
@@ -76,7 +68,7 @@ impl Unavailable {
 }
 
 /// A projection host whose projections, mutations and commands Clerkenwell
-/// contributes: one built on the transport types generated from its
+/// offers as operations: one built on the transport types generated from its
 /// definition, served by a [`clerkenwell_axum::ProjectionServer`].
 pub trait GeneratedHost:
     ProjectionHost<

@@ -1,0 +1,17 @@
+[package]
+name = "clerkenwell-clapham"
+description = "Clerkenwell's operations, contributed to Clapham"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+clapham.workspace = true
+clerkenwell-axum = { path = "../clerkenwell-axum", default-features = false }
+clerkenwell-operations = { path = "../clerkenwell-operations" }
+clerkenwell-session = { path = "../clerkenwell-session" }
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true

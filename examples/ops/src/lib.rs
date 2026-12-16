@@ -9,10 +9,13 @@ use clapham::{
     Bounds, ComposeOptions, ComposedSet, CompositionError, Contribution, ExecutionMode,
     OAuthContext, OAuthResource,
 };
+use clerkenwell_clapham::Contributor;
 use clerkenwell_fs_kernel::journals::Journal;
 use clerkenwell_fs_kernel::local_store::{JournalKey, LocalStore, MemoryLocalStore};
 use clerkenwell_fs_ops::operations::{JOURNALS_READ, WORKSPACE_ADMIN, WORKSPACE_READ};
-use clerkenwell_fs_ops::{Entity, FormatStatus, Lease, MemoryLock, MemoryWorkspace, WorkspaceOps};
+use clerkenwell_fs_ops::{
+    Entity, FormatStatus, Lease, MemoryLock, MemoryWorkspace, WorkspaceOps, NAMESPACE,
+};
 use serde_json::{json, Value};
 use std::sync::Arc;
 
@@ -87,10 +90,22 @@ pub fn operations(lease: Lease) -> WorkspaceOps {
         .journal(PRODUCT_JOURNAL)
 }
 
+/// `operations` as Clapham composes them: the `filesystem` contribution. The operations
+/// judge no principal, so Clapham's scopes alone gate each call.
+pub fn contribution(operations: WorkspaceOps) -> Contribution {
+    let mut filesystem = Contributor::unattributed(NAMESPACE);
+    operations
+        .operations(&mut filesystem)
+        .expect("Clerkenwell's filesystem operations are Clapham operations");
+    filesystem.contribution()
+}
+
 /// A freshly seeded workspace's `filesystem` contribution, run in-process under a lock in
 /// memory.
 pub fn contributions() -> Vec<Contribution> {
-    vec![operations(Lease::in_process_memory(MemoryLock::new())).contribution()]
+    vec![contribution(operations(Lease::in_process_memory(
+        MemoryLock::new(),
+    )))]
 }
 
 /// A freshly seeded workspace's operations, composed as its daemon serves them.
