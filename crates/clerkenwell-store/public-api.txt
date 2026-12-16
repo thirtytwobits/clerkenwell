@@ -229,6 +229,7 @@ fn clerkenwell_store::CollaborationService::verify(&self, document: &Collaborati
 fn clerkenwell_store::CollaborationService::watch(&self, doc: &CollaborationDocumentId, after: Option<&ChangeCursor>) -> StoreResult<DocumentWatch>
 fn clerkenwell_store::CollaborationService::watch_proposals(&self, doc: &CollaborationDocumentId) -> StoreResult<ProposalWatch>
 fn clerkenwell_store::CollaborationService::watch_store(&self, after: Option<&StoreCursor>) -> StoreResult<StoreWatch>
+fn clerkenwell_store::CollaborationService::with_pause(self, pause: Pause) -> Self
 fn clerkenwell_store::CollaborationService::with_traceparent(&self, traceparent: impl Into<String>) -> Self
 fn clerkenwell_store::CollaborationService::withdraw_proposal(&self, doc: &CollaborationDocumentId, id: &str, actor: &Principal) -> StoreResult<Proposal>
 fn clerkenwell_store::CollaborationService::write_together<T, E: From<StoreError>>(&self, documents: &[CollaborationDocumentId], work: impl Fn(&CollaborationService) -> Result<T, E>) -> Result<T, E>
@@ -261,6 +262,7 @@ fn clerkenwell_store::CollaborationStores::register(&self, name: &str, storage: 
 fn clerkenwell_store::CollaborationStores::store(&self, name: &str) -> Option<CollaborationService>
 fn clerkenwell_store::CollaborationStores::store_or_register<P: CollaborationStoragePort + 'static>(&self, name: &str, storage: impl FnOnce() -> P) -> CollaborationService
 fn clerkenwell_store::CollaborationStores::stores(&self) -> Vec<(String, CollaborationService)>
+fn clerkenwell_store::CollaborationStores::with_pause(self, pause: Pause) -> Self
 struct clerkenwell_store::CollaborationTextEdit
 derive clerkenwell_store::CollaborationTextEdit: Clone, Debug
 field clerkenwell_store::CollaborationTextEdit::actor: Principal
@@ -350,6 +352,12 @@ variant clerkenwell_store::NewerChanges::Store
 variant clerkenwell_store::NewerChanges::Unrelated
 const clerkenwell_store::PEER_INDEX_BITS: u32
 const clerkenwell_store::PEER_KEY_MIN_BYTES: usize
+struct clerkenwell_store::Pause { .. }
+derive clerkenwell_store::Pause: Clone
+impl Default for clerkenwell_store::Pause
+impl std::fmt::Debug for clerkenwell_store::Pause
+fn clerkenwell_store::Pause::new(wait: impl Fn(Duration) + Send + Sync + 'static) -> Self
+fn clerkenwell_store::Pause::wait(&self, bound: Duration)
 struct clerkenwell_store::PeerBlock
 derive clerkenwell_store::PeerBlock: Clone, Debug, Eq, PartialEq
 field clerkenwell_store::PeerBlock::base: u64
@@ -469,6 +477,8 @@ trait clerkenwell_store::WorkingStorage: CollaborationStoragePort
 fn clerkenwell_store::WorkingStorage::compare_and_record(&self, expected: Option<&[u8]>, bytes: &[u8]) -> StoreResult<bool>
 fn clerkenwell_store::WorkingStorage::identity(&self) -> StoreResult<String>
 fn clerkenwell_store::WorkingStorage::record(&self) -> StoreResult<Option<Vec<u8>>>
+struct clerkenwell_store::clock::Pause { .. }
+derive clerkenwell_store::clock::Pause: Clone
 struct clerkenwell_store::clock::WallClock { .. }
 derive clerkenwell_store::clock::WallClock: Clone
 fn clerkenwell_store::clock::utc_rfc3339::deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Timestamp, D::Error>

@@ -17,7 +17,6 @@
 
 use std::future::Future;
 use std::sync::{Mutex, PoisonError};
-use std::time::Instant;
 
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -30,6 +29,7 @@ use clerkenwell_store::{CollaborationHeld, DocumentPresence};
 use crate::announcements::{Announced, AnnouncementFeed};
 use crate::authoring::{AuthoringHeld, AuthoringStates, FollowedDocument, Held};
 use crate::caller::{Caller, ConnectionId};
+use crate::clock::MonotonicClock;
 use crate::modifications::{ModificationCounter, Modified, NumberedSnapshot};
 use crate::registry::ProjectionRegistry;
 use crate::subscriptions::{ProjectionSubscription, ProjectionSubscriptions};
@@ -150,6 +150,9 @@ pub trait ProjectionHost: Sync {
 
     /// The counter shared by the host's snapshots and the modifications behind them.
     fn modifications(&self) -> &ModificationCounter;
+
+    /// The clock the session measures how long each mutation takes by.
+    fn clock(&self) -> &MonotonicClock;
 
     /// The authoring states of the collaborative documents served, which the
     /// session answers and delivers itself; `None` when none are served.
@@ -591,7 +594,7 @@ where
 {
     let operation = request.operation();
     let name = request.name().map(str::to_owned);
-    let started = Instant::now();
+    let started = host.clock().now();
     let outcome = match request {
         ProjectionRequest::Subscribe(request) => subscribe(host, connection, request).await,
         ProjectionRequest::Resync(request) => resync(host, connection, request).await,
@@ -607,7 +610,7 @@ where
     };
     let outcome = outcome.map_err(|failure| addressed(failure, operation, name.as_deref()));
     if operation == ProjectionOperation::Mutate {
-        let latency = started.elapsed();
+        let latency = host.clock().now().saturating_sub(started);
         let rejection = outcome
             .as_ref()
             .err()

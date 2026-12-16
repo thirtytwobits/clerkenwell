@@ -55,7 +55,7 @@ async fn disconnect(mut socket: Socket) {
     socket.send.close().await.expect("close");
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn shutdown_counts_an_unpolled_driver_and_refuses_new_sessions() {
     let (_, server) = start(8).await;
     let admit = || {
@@ -76,7 +76,7 @@ async fn shutdown_counts_an_unpolled_driver_and_refuses_new_sessions() {
         .expect("shutdown");
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_failed_input_or_output_ends_the_session() {
     let (_, server) = start(8).await;
     let (mut input, requests) = mpsc::channel::<Result<String, ()>>(1);
@@ -111,7 +111,7 @@ async fn a_failed_input_or_output_ends_the_session() {
 // host once the command has run. The test sends the command, which waits at a
 // gate, closes the client's input after it, waits for the server to close the
 // session's output, and only then opens the gate.
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn the_host_hears_a_session_ended_once_its_running_command_has_run() {
     let (url, server) = start(8).await;
     let counters = server.application();
@@ -131,7 +131,7 @@ async fn the_host_hears_a_session_ended_once_its_running_command_has_run() {
 
 // A command the application runs for a caller reaches the host with the
 // caller's connection.
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_command_the_application_runs_reaches_the_host_on_its_caller_s_connection() {
     let (_, server) = start(8).await;
     let connection = ConnectionId::allocate();

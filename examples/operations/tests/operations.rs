@@ -45,9 +45,14 @@ fn clock() -> WallClock {
     WallClock::new(|| std::time::UNIX_EPOCH)
 }
 
+/// A monotonic clock fixed at its origin.
+fn monotonic() -> clerkenwell_session::MonotonicClock {
+    clerkenwell_session::MonotonicClock::new(|| std::time::Duration::ZERO)
+}
+
 /// A server of freshly seeded tasks, whose store reads the fixed clock.
 fn server() -> Arc<ProjectionServer<Tasks>> {
-    operations::server(clock())
+    operations::server(clock(), monotonic())
 }
 
 fn person() -> OAuthContext {
@@ -1009,7 +1014,7 @@ async fn a_recovery_operation_is_refused_to_a_grant_without_its_scope() {
 
 #[tokio::test]
 async fn a_held_workspace_is_recovered_without_a_server() {
-    let tasks = Tasks::seeded(&[("task-1", "Write the report")], clock());
+    let tasks = Tasks::seeded(&[("task-1", "Write the report")], clock(), monotonic());
     let authoring = clerkenwell_session::ProjectionHost::authoring_states(&tasks)
         .expect("the tasks' authoring states")
         .clone();

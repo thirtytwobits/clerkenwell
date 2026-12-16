@@ -5,6 +5,8 @@
  */
 import React from "react";
 
+import { PLATFORM_TIMERS, type Timers } from "@clerkenwell/client";
+
 export const DEFAULT_COLLABORATIVE_AUTOSYNC_DELAY_MS = 650;
 
 export interface CollaborativeAutosyncOptions<TDocument> {
@@ -20,6 +22,8 @@ export interface CollaborativeAutosyncOptions<TDocument> {
   isDirty: boolean;
   isSyncing: boolean;
   delayMs?: number;
+  /** The timers the hook schedules each sync by; the platform's when omitted. */
+  timers?: Timers;
   draft: TDocument | null;
   syncDraft: (draft: TDocument) => Promise<boolean | void> | boolean | void;
 }
@@ -66,7 +70,8 @@ export function useCollaborativeAutosync<TDocument>({
   isBlocked = false,
   isDirty,
   isSyncing,
-  syncDraft
+  syncDraft,
+  timers = PLATFORM_TIMERS
 }: CollaborativeAutosyncOptions<TDocument>): CollaborativeAutosyncHandle {
   const lastRejectedDraftKeyRef = React.useRef<string | null>(null);
   const lastSeenDraftKeyRef = React.useRef<string | null>(null);
@@ -106,7 +111,7 @@ export function useCollaborativeAutosync<TDocument>({
     }
 
     const draftSnapshot = structuredClone(draft);
-    const timer = window.setTimeout(() => {
+    const timer = timers.schedule(() => {
       void Promise.resolve(syncDraft(draftSnapshot)).then((synced) => {
         if (synced === false) {
           lastRejectedDraftKeyRef.current = syncKey;
@@ -117,7 +122,7 @@ export function useCollaborativeAutosync<TDocument>({
     }, delayMs);
 
     return () => {
-      window.clearTimeout(timer);
+      timers.cancel(timer);
     };
   }, [
     delayMs,
@@ -127,7 +132,8 @@ export function useCollaborativeAutosync<TDocument>({
     isBlocked,
     isDirty,
     isSyncing,
-    syncDraft
+    syncDraft,
+    timers
   ]);
 
   return { clearRejectedDraft };

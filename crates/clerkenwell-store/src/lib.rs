@@ -30,7 +30,7 @@
 
 mod change_log;
 pub mod clock;
-pub use clock::WallClock;
+pub use clock::{Pause, WallClock};
 mod copy;
 mod digest;
 pub use digest::StoreDigest;
@@ -952,7 +952,7 @@ pub struct CommitPolicy {
     /// Commits an import attempts before it is refused as contended.
     pub attempts: NonZeroU32,
     /// The bound on the pause before an import's second attempt. Each later
-    /// bound doubles, and each pause is a random fraction of its bound.
+    /// bound doubles, and the service's [`Pause`] waits within each bound.
     pub backoff: Duration,
     /// The proposal policy of a document the service creates. The document
     /// keeps the policy until `set_proposal_policy` gives it another.
@@ -970,6 +970,7 @@ pub struct CollaborationService {
     policy: CommitPolicy,
     key: PeerKey,
     clock: WallClock,
+    pause: Pause,
     counters: Arc<CollaborationRuntimeCounters>,
     changes: Arc<ChangeFeed>,
     source: Arc<str>,
@@ -995,6 +996,7 @@ pub struct CollaborationStores {
     policy: CommitPolicy,
     key: PeerKey,
     clock: WallClock,
+    pause: Pause,
     counters: Arc<CollaborationRuntimeCounters>,
     changes: Arc<ChangeFeed>,
     stores: Arc<RwLock<BTreeMap<String, CollaborationService>>>,
@@ -1032,10 +1034,17 @@ impl CollaborationStores {
             policy,
             key,
             clock,
+            pause: Pause::default(),
             counters: Arc::new(CollaborationRuntimeCounters::default()),
             changes: Arc::new(ChangeFeed::default()),
             stores: Arc::default(),
         }
+    }
+
+    /// The set, whose stores registered from now on wait by `pause` before
+    /// they try a contended commit again.
+    pub fn with_pause(self, pause: Pause) -> Self {
+        Self { pause, ..self }
     }
 
     /// Registers `storage` as the store named `name`, and refuses a name the
@@ -1117,6 +1126,7 @@ impl CollaborationStores {
             },
             name.to_string(),
         )
+        .with_pause(self.pause.clone())
     }
 
     /// The store registered as `name`.
@@ -1199,6 +1209,7 @@ impl CollaborationService {
             policy,
             key,
             clock,
+            pause: Pause::default(),
             journal_wake: tokio::sync::watch::channel(()).0,
             digests: Default::default(),
             presence: Default::default(),
@@ -1242,6 +1253,12 @@ impl CollaborationService {
         &self.changes
     }
 
+    /// The service, waiting by `pause` before it tries a contended commit
+    /// again.
+    pub fn with_pause(self, pause: Pause) -> Self {
+        Self { pause, ..self }
+    }
+
     /// Binds the calling request's trace context to writes through this handle.
     pub fn with_traceparent(&self, traceparent: impl Into<String>) -> Self {
         Self {
@@ -1262,7 +1279,7 @@ impl CollaborationService {
             Uuid::new_v4().to_string(),
             self.source.as_ref(),
             kind,
-            format!("{:.3}", jiff::Timestamp::now()),
+            format!("{:.3}", self.clock.utc()),
             generation,
             actor,
             ChangeData {
@@ -2878,15 +2895,15 @@ impl CollaborationService {
         }))
     }
 
-    /// Sleeps a random fraction of the bound before commit `attempt`, which
-    /// doubles from the policy's backoff with each attempt after the second.
+    /// Waits by the service's pause before commit `attempt`, within a bound
+    /// that doubles from the policy's backoff with each attempt after the
+    /// second.
     fn pause_before_attempt(&self, attempt: u32) {
-        let bound = self
-            .policy
-            .backoff
-            .saturating_mul(1 << (attempt - 1).min(16));
-        let (random, _) = Uuid::new_v4().as_u64_pair();
-        std::thread::sleep(bound.mul_f64(random as f64 / u64::MAX as f64));
+        self.pause.wait(
+            self.policy
+                .backoff
+                .saturating_mul(1 << (attempt - 1).min(16)),
+        );
     }
 
     /// Removes `document`'s envelope, whatever it holds, as `actor` asked,

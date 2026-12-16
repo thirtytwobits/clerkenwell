@@ -140,8 +140,9 @@ registers one store over a storage port:
 
 <!-- source: examples/notes/src/server.rs -->
 ```rust
-/// Notes kept in a new store, which reads the time from `clock`.
-pub fn new(clock: WallClock) -> Self {
+/// Notes kept in a new store, which reads the time from `clock`. A session
+/// measures how long each mutation takes by `monotonic`.
+pub fn new(clock: WallClock, monotonic: MonotonicClock) -> Self {
     let stores = CollaborationStores::new(
         GENERATED_COLLABORATION_SPECS,
         COMMIT_POLICY,
@@ -158,6 +159,7 @@ pub fn new(clock: WallClock) -> Self {
             Some(NOTES_STORE.to_owned())
         }),
         modifications,
+        clock: monotonic,
         created: AtomicU64::new(1),
     }
 }
@@ -299,7 +301,7 @@ connections at a path:
 async fn main() -> std::io::Result<()> {
     let arguments = Arguments::parse();
     let server = ProjectionServer::new(
-        NotesServer::new(WallClock::default()),
+        NotesServer::new(WallClock::default(), MonotonicClock::default()),
         PUBLICATION_WINDOW,
         COMMAND_LIMIT,
     );

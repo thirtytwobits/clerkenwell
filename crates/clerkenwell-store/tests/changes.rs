@@ -23,12 +23,20 @@ fn seed() -> Value {
 
 /// A service over a fresh store, and everything it announces.
 fn heard_service() -> (CollaborationService, Arc<Mutex<Vec<ChangeEvent>>>) {
+    heard_service_at(std::time::UNIX_EPOCH)
+}
+
+/// A service over a fresh store whose clock reads `moment`, and everything it
+/// announces.
+fn heard_service_at(
+    moment: std::time::SystemTime,
+) -> (CollaborationService, Arc<Mutex<Vec<ChangeEvent>>>) {
     let service = CollaborationService::new(
         MemoryStorage::default(),
         PLANS,
         POLICY,
         key(),
-        clerkenwell_store::WallClock::new(|| std::time::UNIX_EPOCH),
+        clerkenwell_store::WallClock::new(move || moment),
         "notes",
     );
     let heard = Arc::new(Mutex::new(Vec::new()));
@@ -324,7 +332,25 @@ fn each_announcement_is_timed_in_utc_to_the_millisecond() {
     }
 }
 
-#[tokio::test]
+#[test]
+fn each_announcement_is_timed_by_the_services_clock() {
+    let moment = std::time::UNIX_EPOCH + std::time::Duration::from_millis(1_700_000_000_123);
+    let (service, heard) = heard_service_at(moment);
+    bootstrap(&service);
+    edit(&service, "edit-timed", "Timed.");
+    service
+        .delete(&operator(), &note("note-1"))
+        .expect("deletion");
+
+    let heard = heard.lock().unwrap();
+    assert_eq!(heard.len(), 3, "the bootstrap, the edit and the deletion");
+    for change in heard.iter() {
+        let time: jiff::Timestamp = change.time.parse().expect("an RFC 3339 timestamp");
+        assert_eq!(std::time::SystemTime::try_from(time).unwrap(), moment);
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn resuming_a_watch_after_recreation_replays_through_the_old_deletion() {
     use std::num::NonZeroUsize;
     let storage = MemoryStorage::default();
@@ -382,7 +408,7 @@ async fn resuming_a_watch_after_recreation_replays_through_the_old_deletion() {
         .is_none());
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_pending_watch_observes_a_commit_without_a_process_notification() {
     let storage = MemoryStorage::default();
     let open = || {
@@ -500,7 +526,7 @@ fn legacy_history_starts_at_an_explicit_baseline_and_earlier_attribution_is_unkn
     assert_eq!(event.data.operation_id.as_deref(), Some("attributed"));
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_watch_opened_while_a_committer_is_announcing_catches_both_writers_in_order() {
     use std::sync::mpsc;
     let storage = MemoryStorage::default();

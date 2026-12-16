@@ -8,10 +8,12 @@ use clerkenwell_store::testing::{self, DurableCollaborationEnvelope, MemoryStora
 use clerkenwell_store::{
     CollaborationAuditEvent, CollaborationAuditQuery, CollaborationDocumentId,
     CollaborationImportRequest, CollaborationService, CollaborationStoragePort, CommitPolicy,
-    PeerBlock,
+    Pause, PeerBlock,
 };
 use serde_json::{json, Value};
 use std::num::NonZeroU32;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use support::{accept, key, operator, writer, Renamed, NOTE_PLAN, PLANS, POLICY};
 
 /// The peer the seed is written under, outside every block the tests allocate.
@@ -19,6 +21,11 @@ const SEED_PEER: u64 = 1;
 
 fn note() -> CollaborationDocumentId {
     CollaborationDocumentId::new("Note", "note-1")
+}
+
+/// A pause that returns at once.
+fn no_wait() -> Pause {
+    Pause::new(|_| ())
 }
 
 fn seed_document() -> Value {
@@ -242,7 +249,8 @@ fn commits_racing_through_one_port_both_land() {
         key(),
         clerkenwell_store::WallClock::new(|| std::time::UNIX_EPOCH),
         "memory",
-    );
+    )
+    .with_pause(no_wait());
     let second = CollaborationService::new(
         port,
         PLANS,
@@ -250,7 +258,8 @@ fn commits_racing_through_one_port_both_land() {
         key(),
         clerkenwell_store::WallClock::new(|| std::time::UNIX_EPOCH),
         "memory",
-    );
+    )
+    .with_pause(no_wait());
     let document = note();
     first
         .bootstrap(&NOTE_PLAN, &document, &seed_document(), accept)
@@ -299,7 +308,8 @@ fn an_import_that_keeps_losing_its_commit_is_refused_after_the_attempts_its_poli
         key(),
         clerkenwell_store::WallClock::new(|| std::time::UNIX_EPOCH),
         "memory",
-    );
+    )
+    .with_pause(no_wait());
     service
         .bootstrap_update(
             &NOTE_PLAN,
@@ -328,6 +338,62 @@ fn an_import_that_keeps_losing_its_commit_is_refused_after_the_attempts_its_poli
     );
     // Each attempt's swap, then the refusal's audit record.
     assert_eq!(port.writes() - writes, policy.attempts.get() as usize + 1);
+}
+
+#[test]
+fn an_import_waits_by_the_services_pause_within_a_doubling_bound_before_each_later_attempt() {
+    let edits = edits(1);
+    let port = MemoryStorage::default();
+    let policy = CommitPolicy {
+        attempts: NonZeroU32::new(4).expect("attempts"),
+        backoff: Duration::from_secs(3),
+        ..POLICY
+    };
+    let waits = Arc::new(Mutex::new(Vec::new()));
+    let (waited, counted) = (waits.clone(), port.clone());
+    let service = CollaborationService::new(
+        port.clone(),
+        PLANS,
+        policy,
+        key(),
+        clerkenwell_store::WallClock::new(|| std::time::UNIX_EPOCH),
+        "memory",
+    )
+    .with_pause(Pause::new(move |bound| {
+        waited.lock().unwrap().push((bound, counted.writes()));
+    }));
+    service
+        .bootstrap_update(
+            &NOTE_PLAN,
+            &note(),
+            NOTE_PLAN.schema_version,
+            &edits.seed_update,
+            None,
+            accept,
+        )
+        .expect("seed");
+    port.lose_swaps(true);
+    let writes = port.writes();
+
+    let (operation_id, base, update) = &edits.edits[0];
+    service
+        .import(
+            &NOTE_PLAN,
+            request(&edits, operation_id, base, update),
+            accept,
+        )
+        .expect_err("every commit loses");
+
+    // One wait after each lost swap but the last, each bound double the one before.
+    let backoff = policy.backoff;
+    assert_eq!(
+        *waits.lock().unwrap(),
+        [
+            (backoff, writes + 1),
+            (backoff * 2, writes + 2),
+            (backoff * 4, writes + 3),
+        ]
+    );
 }
 
 #[test]

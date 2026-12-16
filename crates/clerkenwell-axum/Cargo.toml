@@ -28,5 +28,5 @@ testing = ["clerkenwell-session/testing"]
 futures-channel = { version = "0.3.32", features = ["sink"] }
 clerkenwell-axum = { path = ".", default-features = false, features = ["testing"] }
 clerkenwell-schema = { path = "../clerkenwell-schema" }
-tokio = { version = "1.50.0", features = ["macros", "net", "rt-multi-thread", "time"] }
+tokio = { version = "1.50.0", features = ["macros", "net", "rt-multi-thread", "test-util", "time"] }
 tokio-tungstenite = "0.30.0"

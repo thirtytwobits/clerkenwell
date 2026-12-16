@@ -32,7 +32,7 @@ use clerkenwell_events::{ChangeEvent, Principal};
 use clerkenwell_schema::CollaborationExchangeMode;
 use clerkenwell_session::transport::ProjectionErrorCode;
 use clerkenwell_session::{
-    AuthoringStates, Caller, Held, ModificationCounter, Modified, NumberedSnapshot,
+    AuthoringStates, Caller, Held, ModificationCounter, Modified, MonotonicClock, NumberedSnapshot,
     ProjectionFailure, ProjectionHost, ProjectionRefusal, ProjectionRegistry,
     ProjectionSubscription,
 };
@@ -124,6 +124,7 @@ pub struct Tasks {
     service: CollaborationService,
     authoring: AuthoringStates,
     modifications: Arc<ModificationCounter>,
+    clock: MonotonicClock,
     /// Each change to a task, as the store announced it.
     created: AtomicU64,
     /// The name of the list of tasks, which no document holds.
@@ -133,9 +134,10 @@ pub struct Tasks {
 impl Tasks {
     /// A new store holding a task for each of `seeded`'s ids and titles, each
     /// open and without notes, written by the store itself. The store reads the
-    /// time from `clock`.
-    pub fn seeded(seeded: &[(&str, &str)], clock: WallClock) -> Self {
-        let tasks = Self::kept_in(MemoryStorage::default(), clock);
+    /// time from `clock`, and a session measures how long each mutation takes
+    /// by `monotonic`.
+    pub fn seeded(seeded: &[(&str, &str)], clock: WallClock, monotonic: MonotonicClock) -> Self {
+        let tasks = Self::kept_in(MemoryStorage::default(), clock, monotonic);
         for (id, title) in seeded {
             tasks
                 .service
@@ -151,10 +153,12 @@ impl Tasks {
     }
 
     /// A new store holding each of `envelopes`: a task's id and the stored
-    /// envelope of its document. The store reads the time from `clock`.
+    /// envelope of its document. The store reads the time from `clock`, and a
+    /// session measures how long each mutation takes by `monotonic`.
     pub fn stored<'a>(
         envelopes: impl IntoIterator<Item = (&'a str, &'a [u8])>,
         clock: WallClock,
+        monotonic: MonotonicClock,
     ) -> Self {
         let storage = MemoryStorage::default();
         for (id, envelope) in envelopes {
@@ -163,12 +167,13 @@ impl Tasks {
                 .expect("memory storage keeps an envelope")
                 .expect("a new store holds no task");
         }
-        Self::kept_in(storage, clock)
+        Self::kept_in(storage, clock, monotonic)
     }
 
     /// The tasks `storage` keeps, served from the one store, which reads the
-    /// time from `clock`.
-    fn kept_in(storage: MemoryStorage, clock: WallClock) -> Self {
+    /// time from `clock`. A session measures how long each mutation takes by
+    /// `monotonic`.
+    fn kept_in(storage: MemoryStorage, clock: WallClock, monotonic: MonotonicClock) -> Self {
         let stores = CollaborationStores::new(
             GENERATED_COLLABORATION_SPECS,
             COMMIT_POLICY,
@@ -185,6 +190,7 @@ impl Tasks {
                 Some(TASKS_STORE.to_owned())
             }),
             modifications,
+            clock: monotonic,
             created: AtomicU64::new(1),
             name: Mutex::new("Tasks".to_owned()),
         }
@@ -469,6 +475,10 @@ impl ProjectionHost for Tasks {
 
     fn modifications(&self) -> &ModificationCounter {
         &self.modifications
+    }
+
+    fn clock(&self) -> &MonotonicClock {
+        &self.clock
     }
 
     fn describe_stored(&self, event: &ChangeEvent) -> Option<(&'static [&'static str], ())> {

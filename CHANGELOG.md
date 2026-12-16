@@ -29,8 +29,16 @@
   when it is created and the record of a portable store. `Database::open` refuses a database in
   format 1.
 
+- `ProjectionHost` gains `clock`, which gives the `MonotonicClock` the session measures how long
+  each mutation takes by. `MonotonicClock::default()` reads the system's monotonic clock.
+
 ### Added
 
+- `Pause` of `clerkenwell-store` is how a store waits before it tries a contended commit again.
+  `CollaborationService::with_pause` and `CollaborationStores::with_pause` give a store its
+  pause, and `Pause::default()` blocks the calling thread for a random fraction of the bound the
+  commit policy's `backoff` sets.
+- `useCollaborativeAutosync` of `@clerkenwell/react` takes the `timers` it schedules each sync by.
 - `PortableStore` of `clerkenwell-store` keeps one store in a working storage and in portable files
   (#232). `create` takes storage that holds no envelope of any entity, registers the working storage
   in a `CollaborationStores` and seals the files at the store's first state. `write_files` copies
@@ -63,6 +71,10 @@
 - `clerkenwell_clapham::Contributor` is a `Visit` that contributes the operations it is given to
   Clapham under one namespace, each called as the caller a `GrantHost` maps the grant to, or by no
   principal.
+
+### Fixed
+
+- A change event's `time` is the time on its store's `WallClock`.
 
 ### Documentation
 
