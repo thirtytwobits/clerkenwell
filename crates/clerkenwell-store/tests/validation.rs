@@ -25,8 +25,14 @@ impl From<StoreError> for AppError {
 
 #[test]
 fn a_rejecting_validator_fails_the_commit_with_its_own_error() {
-    let service =
-        CollaborationService::new(MemoryStorage::default(), PLANS, POLICY, key(), "notes");
+    let service = CollaborationService::new(
+        MemoryStorage::default(),
+        PLANS,
+        POLICY,
+        key(),
+        clerkenwell_store::WallClock::new(|| std::time::UNIX_EPOCH),
+        "notes",
+    );
     let document = CollaborationDocumentId::new("Note", "note-1");
     let reason = "notes must not be empty";
     let seed = json!({ "note_id": "note-1", "body": "", "etag": "" });
@@ -54,8 +60,14 @@ fn a_rejecting_validator_fails_the_commit_with_its_own_error() {
 
 #[test]
 fn an_import_s_validator_is_given_the_document_the_store_holds() {
-    let service =
-        CollaborationService::new(MemoryStorage::default(), PLANS, POLICY, key(), "notes");
+    let service = CollaborationService::new(
+        MemoryStorage::default(),
+        PLANS,
+        POLICY,
+        key(),
+        clerkenwell_store::WallClock::new(|| std::time::UNIX_EPOCH),
+        "notes",
+    );
     let document = CollaborationDocumentId::new("Note", "note-1");
     let seen = Mutex::new(Vec::new());
     let seed = json!({ "note_id": "note-1", "body": "Seeded.", "etag": "" });

@@ -15,7 +15,7 @@ use clapham::OAuthContext;
 use clapham_conformance::{Case, Fixture};
 use clerkenwell_axum::ProjectionServer;
 use clerkenwell_events::{ActorKind, ChangeCursor, Principal};
-use clerkenwell_store::{testing::MemoryStorage, CollaborationStoragePort};
+use clerkenwell_store::{testing::MemoryStorage, CollaborationStoragePort, WallClock};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -48,9 +48,10 @@ pub struct Seed {
 }
 
 impl Seed {
-    /// The envelopes of freshly seeded tasks.
-    pub fn mint() -> Self {
-        let tasks = Tasks::seeded(SEEDED);
+    /// The envelopes of freshly seeded tasks, minted by a store that reads the
+    /// time from `clock`.
+    pub fn mint(clock: WallClock) -> Self {
+        let tasks = Tasks::seeded(SEEDED, clock.clone());
         let seeder = Principal::new("seeder", ActorKind::System);
         let document = task("task-2");
         let service = tasks.service();
@@ -88,7 +89,7 @@ impl Seed {
             })
             .collect();
         let storage = MemoryStorage::default();
-        let closed = Tasks::kept_in(storage.clone());
+        let closed = Tasks::kept_in(storage.clone(), clock);
         let doc = task(CLOSED_TASK);
         closed.service().bootstrap(TASK,&doc,&json!({"task_id":CLOSED_TASK,"etag":"","title":"Archived","notes":"","status":"open"}),crate::validate).unwrap();
         let before_deletion = closed.service().watch(&doc, None).unwrap().cursor().clone();
@@ -108,12 +109,14 @@ impl Seed {
         }
     }
 
-    /// The seed kept in the file [`SEED_VARIABLE`] names, or a freshly minted
-    /// one where it names none.
-    pub fn from_environment() -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
+    /// The seed kept in the file [`SEED_VARIABLE`] names, or one freshly minted
+    /// on `clock` where it names none.
+    pub fn from_environment(
+        clock: WallClock,
+    ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
         match std::env::var_os(SEED_VARIABLE) {
             Some(path) => Ok(serde_json::from_slice(&std::fs::read(path)?)?),
-            None => Ok(Self::mint()),
+            None => Ok(Self::mint(clock)),
         }
     }
 
@@ -123,7 +126,7 @@ impl Seed {
     }
 
     /// Tasks holding the seeded envelopes.
-    pub fn tasks(&self) -> Tasks {
+    pub fn tasks(&self, clock: WallClock) -> Tasks {
         let envelopes: Vec<(&str, Vec<u8>)> = self
             .envelopes
             .iter()
@@ -134,7 +137,10 @@ impl Seed {
                 (id.as_str(), bytes)
             })
             .collect();
-        let tasks = Tasks::stored(envelopes.iter().map(|(id, bytes)| (*id, bytes.as_slice())));
+        let tasks = Tasks::stored(
+            envelopes.iter().map(|(id, bytes)| (*id, bytes.as_slice())),
+            clock,
+        );
         for (digest, block) in &self.blocks {
             tasks
                 .service()
@@ -178,8 +184,8 @@ fn written(result: &Value) -> Value {
 
 /// The tasks' fixture over `seed`: its cases, and a grant without a scope,
 /// which the scope gate refuses every operation but describe.
-pub fn fixture(seed: Seed) -> Fixture {
-    let tasks = seed.tasks();
+pub fn fixture(seed: Seed, clock: WallClock) -> Fixture {
+    let tasks = seed.tasks(clock.clone());
     let read = |id: &str| {
         tasks
             .service()
@@ -339,7 +345,7 @@ pub fn fixture(seed: Seed) -> Fixture {
     let mut fixture = Fixture::configured(
         move || {
             configured(ProjectionServer::new(
-                seed.tasks(),
+                seed.tasks(clock.clone()),
                 PUBLICATION_WINDOW,
                 COMMAND_LIMIT,
             ))

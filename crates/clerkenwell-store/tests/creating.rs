@@ -24,8 +24,14 @@ fn note() -> CollaborationDocumentId {
 
 /// A service holding nothing, and everything it announces.
 fn empty() -> (CollaborationService, Arc<Mutex<Vec<ChangeEvent>>>) {
-    let service =
-        CollaborationService::new(MemoryStorage::default(), PLANS, POLICY, key(), "notes");
+    let service = CollaborationService::new(
+        MemoryStorage::default(),
+        PLANS,
+        POLICY,
+        key(),
+        clerkenwell_store::WallClock::new(|| std::time::UNIX_EPOCH),
+        "notes",
+    );
     let heard = Arc::new(Mutex::new(Vec::new()));
     let log = heard.clone();
     service

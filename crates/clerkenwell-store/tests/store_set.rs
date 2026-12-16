@@ -19,7 +19,12 @@ fn seed() -> Value {
 
 #[test]
 fn a_name_the_set_holds_is_the_store_it_keeps() {
-    let stores = CollaborationStores::new(PLANS, POLICY, key());
+    let stores = CollaborationStores::new(
+        PLANS,
+        POLICY,
+        key(),
+        clerkenwell_store::WallClock::new(|| std::time::UNIX_EPOCH),
+    );
     let first = stores.store_or_register("tasks", MemoryStorage::default);
     let again = stores.store_or_register("tasks", MemoryStorage::default);
 
@@ -32,7 +37,12 @@ fn a_name_the_set_holds_is_the_store_it_keeps() {
 
 #[test]
 fn registering_a_name_the_set_holds_is_refused() {
-    let stores = CollaborationStores::new(PLANS, POLICY, key());
+    let stores = CollaborationStores::new(
+        PLANS,
+        POLICY,
+        key(),
+        clerkenwell_store::WallClock::new(|| std::time::UNIX_EPOCH),
+    );
     stores
         .register("tasks", MemoryStorage::default())
         .expect("register");
@@ -44,7 +54,12 @@ fn registering_a_name_the_set_holds_is_refused() {
 
 #[test]
 fn one_set_holds_stores_kept_by_different_kinds_of_storage() {
-    let stores = CollaborationStores::new(PLANS, POLICY, key());
+    let stores = CollaborationStores::new(
+        PLANS,
+        POLICY,
+        key(),
+        clerkenwell_store::WallClock::new(|| std::time::UNIX_EPOCH),
+    );
     let memory = stores
         .register("memory", MemoryStorage::default())
         .expect("register");
@@ -66,7 +81,12 @@ fn one_set_holds_stores_kept_by_different_kinds_of_storage() {
 
 #[test]
 fn the_set_holds_each_store_until_it_is_forgotten() {
-    let stores = CollaborationStores::new(PLANS, POLICY, key());
+    let stores = CollaborationStores::new(
+        PLANS,
+        POLICY,
+        key(),
+        clerkenwell_store::WallClock::new(|| std::time::UNIX_EPOCH),
+    );
     stores
         .register("second", MemoryStorage::default())
         .expect("register");
@@ -84,7 +104,12 @@ fn the_set_holds_each_store_until_it_is_forgotten() {
 
 #[test]
 fn every_store_announces_on_the_sets_feed_under_its_own_name() {
-    let stores = CollaborationStores::new(PLANS, POLICY, key());
+    let stores = CollaborationStores::new(
+        PLANS,
+        POLICY,
+        key(),
+        clerkenwell_store::WallClock::new(|| std::time::UNIX_EPOCH),
+    );
     let sources = Arc::new(Mutex::new(Vec::new()));
     let heard = sources.clone();
     stores.changes().listen(move |change| {
@@ -104,7 +129,12 @@ fn every_store_announces_on_the_sets_feed_under_its_own_name() {
 
 #[test]
 fn the_set_counts_what_every_store_in_it_counts() {
-    let stores = CollaborationStores::new(PLANS, POLICY, key());
+    let stores = CollaborationStores::new(
+        PLANS,
+        POLICY,
+        key(),
+        clerkenwell_store::WallClock::new(|| std::time::UNIX_EPOCH),
+    );
     let store = stores
         .register("tasks", MemoryStorage::default())
         .expect("register");

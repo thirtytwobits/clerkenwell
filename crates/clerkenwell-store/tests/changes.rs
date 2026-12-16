@@ -23,8 +23,14 @@ fn seed() -> Value {
 
 /// A service over a fresh store, and everything it announces.
 fn heard_service() -> (CollaborationService, Arc<Mutex<Vec<ChangeEvent>>>) {
-    let service =
-        CollaborationService::new(MemoryStorage::default(), PLANS, POLICY, key(), "notes");
+    let service = CollaborationService::new(
+        MemoryStorage::default(),
+        PLANS,
+        POLICY,
+        key(),
+        clerkenwell_store::WallClock::new(|| std::time::UNIX_EPOCH),
+        "notes",
+    );
     let heard = Arc::new(Mutex::new(Vec::new()));
     let log = heard.clone();
     service
@@ -322,7 +328,16 @@ fn each_announcement_is_timed_in_utc_to_the_millisecond() {
 async fn resuming_a_watch_after_recreation_replays_through_the_old_deletion() {
     use std::num::NonZeroUsize;
     let storage = MemoryStorage::default();
-    let open = || CollaborationService::new(storage.clone(), PLANS, POLICY, key(), "notes");
+    let open = || {
+        CollaborationService::new(
+            storage.clone(),
+            PLANS,
+            POLICY,
+            key(),
+            clerkenwell_store::WallClock::new(|| std::time::UNIX_EPOCH),
+            "notes",
+        )
+    };
     let writer = open();
     let reader = open();
     let doc = note("note-1");
@@ -370,7 +385,16 @@ async fn resuming_a_watch_after_recreation_replays_through_the_old_deletion() {
 #[tokio::test]
 async fn a_pending_watch_observes_a_commit_without_a_process_notification() {
     let storage = MemoryStorage::default();
-    let open = || CollaborationService::new(storage.clone(), PLANS, POLICY, key(), "notes");
+    let open = || {
+        CollaborationService::new(
+            storage.clone(),
+            PLANS,
+            POLICY,
+            key(),
+            clerkenwell_store::WallClock::new(|| std::time::UNIX_EPOCH),
+            "notes",
+        )
+    };
     let reader = open();
     let writer = open();
     let doc = note("note-1");
@@ -424,7 +448,14 @@ fn legacy_history_starts_at_an_explicit_baseline_and_earlier_attribution_is_unkn
     use clerkenwell_store::CollaborationStoragePort;
     use std::num::NonZeroUsize;
     let storage = MemoryStorage::default();
-    let service = CollaborationService::new(storage.clone(), PLANS, POLICY, key(), "notes");
+    let service = CollaborationService::new(
+        storage.clone(),
+        PLANS,
+        POLICY,
+        key(),
+        clerkenwell_store::WallClock::new(|| std::time::UNIX_EPOCH),
+        "notes",
+    );
     bootstrap(&service);
     let doc = note("note-1");
     let stored = storage.read(&storage.source(&doc)).unwrap().unwrap();
@@ -473,7 +504,16 @@ fn legacy_history_starts_at_an_explicit_baseline_and_earlier_attribution_is_unkn
 async fn a_watch_opened_while_a_committer_is_announcing_catches_both_writers_in_order() {
     use std::sync::mpsc;
     let storage = MemoryStorage::default();
-    let open = || CollaborationService::new(storage.clone(), PLANS, POLICY, key(), "notes");
+    let open = || {
+        CollaborationService::new(
+            storage.clone(),
+            PLANS,
+            POLICY,
+            key(),
+            clerkenwell_store::WallClock::new(|| std::time::UNIX_EPOCH),
+            "notes",
+        )
+    };
     let first = open();
     bootstrap(&first);
     let doc = note("note-1");
@@ -514,7 +554,14 @@ fn deletion_closes_readable_history_when_the_checkpoint_is_unreadable() {
     use clerkenwell_store::CollaborationStoragePort;
     use std::num::NonZeroUsize;
     let storage = MemoryStorage::default();
-    let service = CollaborationService::new(storage.clone(), PLANS, POLICY, key(), "notes");
+    let service = CollaborationService::new(
+        storage.clone(),
+        PLANS,
+        POLICY,
+        key(),
+        clerkenwell_store::WallClock::new(|| std::time::UNIX_EPOCH),
+        "notes",
+    );
     bootstrap(&service);
     let doc = note("note-1");
     let before = service.watch(&doc, None).unwrap().cursor().clone();
@@ -553,7 +600,14 @@ fn corrupt_tombstones_remain_visible_and_recoverable() {
     use std::num::NonZeroUsize;
 
     let storage = MemoryStorage::default();
-    let service = CollaborationService::new(storage.clone(), PLANS, POLICY, key(), "notes");
+    let service = CollaborationService::new(
+        storage.clone(),
+        PLANS,
+        POLICY,
+        key(),
+        clerkenwell_store::WallClock::new(|| std::time::UNIX_EPOCH),
+        "notes",
+    );
     let doc = note("note-1");
     bootstrap(&service);
     service.delete(&operator(), &doc).unwrap();
@@ -618,7 +672,14 @@ fn corrupt_tombstones_remain_visible_and_recoverable() {
 fn resetting_unreadable_bytes_announces_one_deletion_without_a_cursor() {
     use clerkenwell_store::CollaborationStoragePort;
     let storage = MemoryStorage::default();
-    let service = CollaborationService::new(storage.clone(), PLANS, POLICY, key(), "notes");
+    let service = CollaborationService::new(
+        storage.clone(),
+        PLANS,
+        POLICY,
+        key(),
+        clerkenwell_store::WallClock::new(|| std::time::UNIX_EPOCH),
+        "notes",
+    );
     let doc = note("note-1");
     bootstrap(&service);
     let source = storage.source(&doc);
@@ -651,7 +712,14 @@ fn an_unindexed_journal_remains_readable_across_an_indexed_append() {
     use sha2::{Digest, Sha256};
     use std::num::NonZeroUsize;
     let storage = MemoryStorage::default();
-    let service = CollaborationService::new(storage.clone(), PLANS, POLICY, key(), "notes");
+    let service = CollaborationService::new(
+        storage.clone(),
+        PLANS,
+        POLICY,
+        key(),
+        clerkenwell_store::WallClock::new(|| std::time::UNIX_EPOCH),
+        "notes",
+    );
     let doc = note("note-1");
     bootstrap(&service);
     edit(&service, "first", "First");
@@ -717,6 +785,7 @@ fn blame_addresses_keyed_items_by_identity_and_positional_items_by_index() {
         GENERATED_COLLABORATION_SPECS,
         POLICY,
         key(),
+        clerkenwell_store::WallClock::new(|| std::time::UNIX_EPOCH),
         "boards",
     );
     let doc = CollaborationDocumentId::new(BOARD.name, "board-1");
@@ -788,7 +857,14 @@ fn blame_addresses_keyed_items_by_identity_and_positional_items_by_index() {
         }
     }
 
-    let archive = CollaborationService::new(storage, &[], POLICY, key(), "boards");
+    let archive = CollaborationService::new(
+        storage,
+        &[],
+        POLICY,
+        key(),
+        clerkenwell_store::WallClock::new(|| std::time::UNIX_EPOCH),
+        "boards",
+    );
     let path = [Field("columns".into()), Index(0), Field("title".into())];
     assert_eq!(
         archive.blame(&doc, &path, None).unwrap_err().kind,
@@ -819,6 +895,7 @@ fn a_tree_reads_back_from_a_reopened_store_and_history_and_blame_report_a_move()
             GENERATED_COLLABORATION_SPECS,
             POLICY,
             key(),
+            clerkenwell_store::WallClock::new(|| std::time::UNIX_EPOCH),
             "outlines",
         )
     };
@@ -918,7 +995,14 @@ fn reset_removes_an_invalid_journal_head_and_announces_no_resume_cursor() {
     use clerkenwell_store::CollaborationStoragePort;
 
     let storage = MemoryStorage::default();
-    let service = CollaborationService::new(storage.clone(), PLANS, POLICY, key(), "notes");
+    let service = CollaborationService::new(
+        storage.clone(),
+        PLANS,
+        POLICY,
+        key(),
+        clerkenwell_store::WallClock::new(|| std::time::UNIX_EPOCH),
+        "notes",
+    );
     let doc = note("note-1");
     let source = storage.source(&doc);
     bootstrap(&service);
@@ -992,7 +1076,14 @@ fn reset_preserves_a_readable_history_when_the_tombstone_write_fails() {
     use clerkenwell_store::CollaborationStoragePort;
 
     let storage = MemoryStorage::default();
-    let service = CollaborationService::new(storage.clone(), PLANS, POLICY, key(), "notes");
+    let service = CollaborationService::new(
+        storage.clone(),
+        PLANS,
+        POLICY,
+        key(),
+        clerkenwell_store::WallClock::new(|| std::time::UNIX_EPOCH),
+        "notes",
+    );
     let doc = note("note-1");
     bootstrap(&service);
     let cursor = service.watch(&doc, None).unwrap().cursor().clone();
@@ -1027,7 +1118,14 @@ fn inspection_and_reindex_count_a_corrupt_tombstone_alongside_live_documents() {
     use clerkenwell_store::CollaborationStoragePort;
 
     let storage = MemoryStorage::default();
-    let service = CollaborationService::new(storage.clone(), PLANS, POLICY, key(), "notes");
+    let service = CollaborationService::new(
+        storage.clone(),
+        PLANS,
+        POLICY,
+        key(),
+        clerkenwell_store::WallClock::new(|| std::time::UNIX_EPOCH),
+        "notes",
+    );
     for id in ["live", "deleted", "damaged"] {
         let mut document = seed();
         document["note_id"] = json!(id);
@@ -1095,6 +1193,7 @@ fn a_rich_text_reads_back_from_a_reopened_store_and_history_and_blame_report_a_c
             GENERATED_COLLABORATION_SPECS,
             POLICY,
             key(),
+            clerkenwell_store::WallClock::new(|| std::time::UNIX_EPOCH),
             "notes",
         )
     };

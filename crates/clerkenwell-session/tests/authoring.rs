@@ -250,6 +250,7 @@ impl Library {
             PLANS,
             POLICY,
             PeerKey::new([7; 32]).expect("a key of 32 bytes"),
+            clerkenwell_store::WallClock::new(|| std::time::UNIX_EPOCH),
         );
         let changes = Arc::new(Mutex::new(Vec::new()));
         let heard = changes.clone();

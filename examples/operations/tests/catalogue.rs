@@ -4,18 +4,26 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
+use clerkenwell_axum::ProjectionServer;
 use clerkenwell_events::{ActorKind, Principal};
-use clerkenwell_example_operations::operations::{server, TasksOperations};
+use clerkenwell_example_operations::operations::{self, TasksOperations};
+use clerkenwell_example_operations::Tasks;
 use clerkenwell_operations::{
     Call, Catalogue, Category, Dispatch, DocumentInput, Kind, Records, Refusal, VisitInputs,
 };
 use clerkenwell_session::Caller;
+use clerkenwell_store::WallClock;
 use schemars::generate::SchemaSettings;
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
 use serde_json::{json, Map, Value};
 
 /// The catalogue of a server of freshly seeded tasks.
+/// The tasks' server, on a clock fixed at one moment.
+fn server() -> Arc<ProjectionServer<Tasks>> {
+    operations::server(WallClock::new(|| std::time::UNIX_EPOCH))
+}
+
 fn tasks() -> Catalogue {
     clerkenwell_operations::catalogue(&server(), Arc::new(TasksOperations))
         .expect("every entry of the tasks definition is an operation")

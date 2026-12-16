@@ -16,7 +16,14 @@ fn note(resource_id: &str) -> CollaborationDocumentId {
 }
 
 fn service(port: &MemoryStorage) -> CollaborationService {
-    CollaborationService::new(port.clone(), PLANS, POLICY, key(), "notes")
+    CollaborationService::new(
+        port.clone(),
+        PLANS,
+        POLICY,
+        key(),
+        clerkenwell_store::WallClock::new(|| std::time::UNIX_EPOCH),
+        "notes",
+    )
 }
 
 fn bootstrap(service: &CollaborationService, resource_id: &str) {
@@ -198,7 +205,12 @@ fn a_deleted_document_is_no_longer_served() {
 
 #[test]
 fn the_counters_report_what_the_stores_hold_until_they_let_it_go() {
-    let stores = CollaborationStores::new(PLANS, POLICY, key());
+    let stores = CollaborationStores::new(
+        PLANS,
+        POLICY,
+        key(),
+        clerkenwell_store::WallClock::new(|| std::time::UNIX_EPOCH),
+    );
     let store = stores
         .register("notes", MemoryStorage::default())
         .expect("register");

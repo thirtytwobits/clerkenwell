@@ -1,5 +1,5 @@
 # The public API of clerkenwell_fs_kernel. Written by `cargo run -p clerkenwell-public-api`.
-# Types named from: anyhow, cap_std, clerkenwell_store, jiff, serde, serde_json, tokio, tokio_util
+# Types named from: anyhow, cap_std, clerkenwell_store, serde_json, tokio, tokio_util
 
 struct clerkenwell_fs_kernel::DocumentId { .. }
 derive clerkenwell_fs_kernel::DocumentId: Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd
@@ -26,15 +26,7 @@ fn clerkenwell_fs_kernel::KernelError::reason_code(&self) -> Option<&str>
 fn clerkenwell_fs_kernel::KernelError::with_data(mut self, data: Value) -> Self
 fn clerkenwell_fs_kernel::KernelError::with_reason(mut self, code: &'static str) -> Self
 type clerkenwell_fs_kernel::KernelResult<T> = std::result::Result<T, KernelError>
-struct clerkenwell_fs_kernel::WallClock { .. }
-derive clerkenwell_fs_kernel::WallClock: Clone
-impl Default for clerkenwell_fs_kernel::WallClock
-impl std::fmt::Debug for clerkenwell_fs_kernel::WallClock
-fn clerkenwell_fs_kernel::WallClock::epoch_ms(&self) -> i64
-fn clerkenwell_fs_kernel::WallClock::new(now: impl Fn() -> SystemTime + Send + Sync + 'static) -> Self
-fn clerkenwell_fs_kernel::WallClock::now(&self) -> SystemTime
-fn clerkenwell_fs_kernel::WallClock::rfc3339(&self) -> String
-fn clerkenwell_fs_kernel::WallClock::utc(&self) -> Timestamp
+use clerkenwell_fs_kernel::WallClock = clerkenwell_store::clock::WallClock
 struct clerkenwell_fs_kernel::clock::Moment { .. }
 derive clerkenwell_fs_kernel::clock::Moment: Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd
 impl std::ops::Add<Duration> for clerkenwell_fs_kernel::clock::Moment
@@ -43,10 +35,8 @@ fn clerkenwell_fs_kernel::clock::Moment::duration_since(self, earlier: Moment) -
 fn clerkenwell_fs_kernel::clock::Moment::elapsed(self) -> Duration
 fn clerkenwell_fs_kernel::clock::Moment::now() -> Self
 fn clerkenwell_fs_kernel::clock::Moment::remaining(self) -> Duration
-struct clerkenwell_fs_kernel::clock::WallClock { .. }
-derive clerkenwell_fs_kernel::clock::WallClock: Clone
-fn clerkenwell_fs_kernel::clock::utc_rfc3339::deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Timestamp, D::Error>
-fn clerkenwell_fs_kernel::clock::utc_rfc3339::serialize<S: Serializer>(timestamp: &Timestamp, serializer: S) -> Result<S::Ok, S::Error>
+use clerkenwell_fs_kernel::clock::WallClock = clerkenwell_store::clock::WallClock
+use clerkenwell_fs_kernel::clock::utc_rfc3339 = clerkenwell_store::clock::utc_rfc3339
 struct clerkenwell_fs_kernel::collaboration_storage::FileCollaborationStorage { .. }
 derive clerkenwell_fs_kernel::collaboration_storage::FileCollaborationStorage: Clone, Debug
 impl CollaborationStoragePort for clerkenwell_fs_kernel::collaboration_storage::FileCollaborationStorage

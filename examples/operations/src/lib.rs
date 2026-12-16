@@ -41,6 +41,7 @@ use clerkenwell_store::{
     CollaborationCandidate, CollaborationDocumentEdit, CollaborationDocumentId,
     CollaborationDocumentSummary, CollaborationImportRequest, CollaborationService,
     CollaborationStoragePort, CollaborationStores, CommitPolicy, ImportFence, PeerKey, StoreError,
+    WallClock,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
@@ -131,9 +132,10 @@ pub struct Tasks {
 
 impl Tasks {
     /// A new store holding a task for each of `seeded`'s ids and titles, each
-    /// open and without notes, written by the store itself.
-    pub fn seeded(seeded: &[(&str, &str)]) -> Self {
-        let tasks = Self::kept_in(MemoryStorage::default());
+    /// open and without notes, written by the store itself. The store reads the
+    /// time from `clock`.
+    pub fn seeded(seeded: &[(&str, &str)], clock: WallClock) -> Self {
+        let tasks = Self::kept_in(MemoryStorage::default(), clock);
         for (id, title) in seeded {
             tasks
                 .service
@@ -149,8 +151,11 @@ impl Tasks {
     }
 
     /// A new store holding each of `envelopes`: a task's id and the stored
-    /// envelope of its document.
-    pub fn stored<'a>(envelopes: impl IntoIterator<Item = (&'a str, &'a [u8])>) -> Self {
+    /// envelope of its document. The store reads the time from `clock`.
+    pub fn stored<'a>(
+        envelopes: impl IntoIterator<Item = (&'a str, &'a [u8])>,
+        clock: WallClock,
+    ) -> Self {
         let storage = MemoryStorage::default();
         for (id, envelope) in envelopes {
             storage
@@ -158,13 +163,18 @@ impl Tasks {
                 .expect("memory storage keeps an envelope")
                 .expect("a new store holds no task");
         }
-        Self::kept_in(storage)
+        Self::kept_in(storage, clock)
     }
 
-    /// The tasks `storage` keeps, served from the one store.
-    fn kept_in(storage: MemoryStorage) -> Self {
-        let stores =
-            CollaborationStores::new(GENERATED_COLLABORATION_SPECS, COMMIT_POLICY, peer_key());
+    /// The tasks `storage` keeps, served from the one store, which reads the
+    /// time from `clock`.
+    fn kept_in(storage: MemoryStorage, clock: WallClock) -> Self {
+        let stores = CollaborationStores::new(
+            GENERATED_COLLABORATION_SPECS,
+            COMMIT_POLICY,
+            peer_key(),
+            clock,
+        );
         let service = stores
             .register(TASKS_STORE, storage)
             .expect("a new set holds no other store");

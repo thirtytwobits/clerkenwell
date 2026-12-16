@@ -186,7 +186,14 @@ pub fn note(resource_id: &str) -> CollaborationDocumentId {
 
 /// A service over `storage`, as a process that opens the store builds it.
 pub fn open(storage: &MemoryStorage) -> CollaborationService {
-    CollaborationService::new(storage.clone(), PLANS, POLICY, key(), "notes")
+    CollaborationService::new(
+        storage.clone(),
+        PLANS,
+        POLICY,
+        key(),
+        clerkenwell_store::WallClock::new(|| std::time::UNIX_EPOCH),
+        "notes",
+    )
 }
 
 /// Creates the note `resource_id`.

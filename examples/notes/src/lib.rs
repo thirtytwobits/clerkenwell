@@ -22,7 +22,7 @@ use clerkenwell_schema::CollaborationExchangeMode;
 use clerkenwell_store::{
     CollaborationAuditQuery, CollaborationAuditRecord, CollaborationCandidate,
     CollaborationDocumentId, CollaborationImportRequest, CollaborationImportResult,
-    CollaborationService, CommitPolicy, ImportFence, PeerKey, StoreError,
+    CollaborationService, CommitPolicy, ImportFence, PeerKey, StoreError, WallClock,
 };
 use model::{GeneratedCollaborationEntitySpec, NoteDocumentStatus};
 use serde_json::{json, Value};
@@ -243,13 +243,14 @@ impl Notes {
     }
 }
 
-/// Step 1: a store holding the note.
-pub fn create_note() -> Result<Notes> {
+/// Step 1: a store holding the note. The store reads the time from `clock`.
+pub fn create_note(clock: WallClock) -> Result<Notes> {
     let service = CollaborationService::new(
         MemoryStorage::default(),
         model::GENERATED_COLLABORATION_SPECS,
         COMMIT_POLICY,
         peer_key(),
+        clock,
         "notes",
     );
     let note = CollaborationDocumentId::new(NOTE.name, NOTE_ID);

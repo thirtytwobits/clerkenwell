@@ -135,7 +135,14 @@ fn operator() -> Principal {
 }
 
 fn open_service(storage: &MemoryStorage) -> CollaborationService {
-    CollaborationService::new(storage.clone(), PLANS, POLICY, test_key(), "notes")
+    CollaborationService::new(
+        storage.clone(),
+        PLANS,
+        POLICY,
+        test_key(),
+        crate::WallClock::new(|| std::time::UNIX_EPOCH),
+        "notes",
+    )
 }
 
 fn initialise(
@@ -1431,6 +1438,7 @@ fn shifting_a_positional_list_attributes_changes_to_the_selected_descendant() {
         ATTACHMENT_PLANS,
         POLICY,
         test_key(),
+        crate::WallClock::new(|| std::time::UNIX_EPOCH),
         "notes",
     );
     let doc = CollaborationDocumentId::new("Note", "test");

@@ -11,7 +11,14 @@ use std::sync::{Barrier, Mutex};
 use support::{accept, bodies, key, operator, NOTE_PLAN, PLANS, POLICY};
 
 fn service(storage: MemoryStorage) -> CollaborationService {
-    CollaborationService::new(storage, PLANS, POLICY, key(), "notes")
+    CollaborationService::new(
+        storage,
+        PLANS,
+        POLICY,
+        key(),
+        clerkenwell_store::WallClock::new(|| std::time::UNIX_EPOCH),
+        "notes",
+    )
 }
 
 fn seeded() -> (MemoryStorage, CollaborationService, CollaborationDocumentId) {
@@ -287,7 +294,14 @@ fn a_document_starts_with_the_proposal_policy_of_the_service_that_creates_it() {
         proposals: ProposalPolicy::Direct,
         ..POLICY
     };
-    let s = CollaborationService::new(storage.clone(), PLANS, direct, key(), "notes");
+    let s = CollaborationService::new(
+        storage.clone(),
+        PLANS,
+        direct,
+        key(),
+        clerkenwell_store::WallClock::new(|| std::time::UNIX_EPOCH),
+        "notes",
+    );
     let doc = CollaborationDocumentId::new("Note", "note-1");
     let seed = json!({"note_id":"note-1","body":"Seed","etag":""});
     s.bootstrap(&NOTE_PLAN, &doc, &seed, accept).unwrap();
@@ -349,6 +363,7 @@ fn a_writer_override_requires_review_and_acceptance_preserves_the_field_conflict
         REVIEW_PLANS,
         POLICY,
         key(),
+        clerkenwell_store::WallClock::new(|| std::time::UNIX_EPOCH),
         "notes",
     );
     let doc = CollaborationDocumentId::new("Note", "note-1");
@@ -463,6 +478,7 @@ fn an_open_proposal_remains_reviewable_after_the_authority_rotates_its_peer_key(
         PLANS,
         POLICY,
         clerkenwell_store::PeerKey::new([8; 32]).unwrap(),
+        clerkenwell_store::WallClock::new(|| std::time::UNIX_EPOCH),
         "notes",
     );
     let read = service.read_document(&NOTE_PLAN, &doc).unwrap().unwrap();

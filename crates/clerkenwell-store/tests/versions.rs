@@ -26,7 +26,14 @@ fn seed() -> Value {
 }
 
 fn service() -> CollaborationService {
-    CollaborationService::new(MemoryStorage::default(), PLANS, POLICY, key(), "notes")
+    CollaborationService::new(
+        MemoryStorage::default(),
+        PLANS,
+        POLICY,
+        key(),
+        clerkenwell_store::WallClock::new(|| std::time::UNIX_EPOCH),
+        "notes",
+    )
 }
 
 fn seeded() -> CollaborationService {

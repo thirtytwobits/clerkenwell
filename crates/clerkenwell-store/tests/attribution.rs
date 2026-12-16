@@ -3,7 +3,7 @@
 
 mod support;
 
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use clerkenwell_doc::CollaborationReplica;
 use clerkenwell_events::{ActorKind, Principal};
@@ -16,7 +16,7 @@ use clerkenwell_store::testing::MemoryStorage;
 use clerkenwell_store::{
     CollaborationAuditEvent, CollaborationAuditQuery, CollaborationCandidate,
     CollaborationDocumentId, CollaborationImportRequest, CollaborationService, StoreError,
-    PEER_INDEX_BITS,
+    WallClock, PEER_INDEX_BITS,
 };
 use serde_json::{json, Value};
 use support::{accept, field, key, request, writer, POLICY};
@@ -84,11 +84,28 @@ fn agent() -> Principal {
 }
 
 fn service() -> CollaborationService {
-    CollaborationService::new(MemoryStorage::default(), PLANS, POLICY, key(), "tasks")
+    service_at(UNIX_EPOCH)
+}
+
+/// A service whose clock reads `moment`.
+fn service_at(moment: SystemTime) -> CollaborationService {
+    CollaborationService::new(
+        MemoryStorage::default(),
+        PLANS,
+        POLICY,
+        key(),
+        WallClock::new(move || moment),
+        "tasks",
+    )
 }
 
 fn seeded() -> CollaborationService {
-    let service = service();
+    seeded_at(UNIX_EPOCH)
+}
+
+/// A service that holds the task, whose clock reads `moment`.
+fn seeded_at(moment: SystemTime) -> CollaborationService {
+    let service = service_at(moment);
     service
         .bootstrap(&TASK_PLAN, &task(), &seed(), accept)
         .expect("bootstrap");
@@ -479,7 +496,8 @@ fn every_refused_import_is_audited_under_its_principal() {
 
 #[test]
 fn the_audit_answers_a_time_range_and_keeps_what_retention_leaves() {
-    let service = seeded();
+    let moment = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+    let service = seeded_at(moment);
     service
         .import(
             &TASK_PLAN,
@@ -491,6 +509,10 @@ fn the_audit_answers_a_time_range_and_keeps_what_retention_leaves() {
         .audit(&CollaborationAuditQuery::default())
         .expect("audit")[0]
         .timestamp_unix_ms;
+    assert_eq!(
+        recorded,
+        moment.duration_since(UNIX_EPOCH).unwrap().as_millis()
+    );
 
     let range = |from: u128, until: u128| {
         service
@@ -506,15 +528,10 @@ fn the_audit_answers_a_time_range_and_keeps_what_retention_leaves() {
     assert_eq!(range(recorded + 1, recorded + 2), 0);
     assert_eq!(range(recorded - 1, recorded), 0);
 
+    assert_eq!(service.discard_audit_before(moment).expect("discard"), 0);
     assert_eq!(
         service
-            .discard_audit_before(SystemTime::now() - Duration::from_secs(3600))
-            .expect("discard"),
-        0
-    );
-    assert_eq!(
-        service
-            .discard_audit_before(SystemTime::now() + Duration::from_secs(1))
+            .discard_audit_before(moment + Duration::from_millis(1))
             .expect("discard"),
         1
     );

@@ -22,7 +22,7 @@ use clerkenwell_session::{
 };
 use clerkenwell_store::{
     CollaborationCandidate, CollaborationDocumentCreation, CollaborationDocumentId,
-    CollaborationService, CollaborationStores, StoreError,
+    CollaborationService, CollaborationStores, StoreError, WallClock,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
@@ -72,11 +72,15 @@ pub struct NotesServer {
     created: AtomicU64,
 }
 
-impl Default for NotesServer {
-    /// Notes kept in a new store.
-    fn default() -> Self {
-        let stores =
-            CollaborationStores::new(GENERATED_COLLABORATION_SPECS, COMMIT_POLICY, peer_key());
+impl NotesServer {
+    /// Notes kept in a new store, which reads the time from `clock`.
+    pub fn new(clock: WallClock) -> Self {
+        let stores = CollaborationStores::new(
+            GENERATED_COLLABORATION_SPECS,
+            COMMIT_POLICY,
+            peer_key(),
+            clock,
+        );
         let service = stores
             .register(NOTES_STORE, MemoryStorage::default())
             .expect("a new set holds no other store");
@@ -90,9 +94,7 @@ impl Default for NotesServer {
             created: AtomicU64::new(1),
         }
     }
-}
 
-impl NotesServer {
     /// The store every note is kept in.
     pub fn service(&self) -> &CollaborationService {
         &self.service

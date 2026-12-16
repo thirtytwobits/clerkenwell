@@ -16,6 +16,7 @@ use clapham_conformance::scripted_access;
 use clapham_mcp_server::{Authenticator, Credential, HttpServer, OAuthIntrospector, Server};
 use clerkenwell_example_operations::conformance::{fixture, Seed};
 use clerkenwell_operations::{DOCUMENT_RESOURCE, PROPOSALS_RESOURCE};
+use clerkenwell_store::WallClock;
 use serde_json::{json, Value};
 use tokio::io::AsyncReadExt;
 
@@ -47,10 +48,13 @@ fn main() -> ExitCode {
 /// The tasks of the seed the environment names, or of a freshly minted one,
 /// composed as a daemon serves them.
 fn composed() -> Result<ComposedSet> {
-    Ok(fixture(Seed::from_environment()?).compose(ComposeOptions {
-        execution: ExecutionMode::Daemon,
-        ..Default::default()
-    })?)
+    let clock = WallClock::default();
+    Ok(
+        fixture(Seed::from_environment(clock.clone())?, clock).compose(ComposeOptions {
+            execution: ExecutionMode::Daemon,
+            ..Default::default()
+        })?,
+    )
 }
 
 fn fixture_mode() -> bool {

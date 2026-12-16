@@ -4,6 +4,10 @@
 
 ### Breaking
 
+- `CollaborationService::new` and `CollaborationStores::new` take the `WallClock` the store reads
+  the time from, and an audit record carries the time on that clock.
+- `WallClock` and `clock::utc_rfc3339` are defined in `clerkenwell-store`. `clerkenwell-fs-kernel`
+  exports them under the names it did.
 - `clerkenwell-ops` is renamed `clerkenwell-clapham`, and is the Clapham adapter of the new
   `clerkenwell-operations`. `OperationsHost`, `GeneratedHost`, `Invalid`, `Unavailable`,
   `DocumentScope`, `NAMESPACE`, the scope constants, `DOCUMENT_RESOURCE` and `PROPOSALS_RESOURCE`

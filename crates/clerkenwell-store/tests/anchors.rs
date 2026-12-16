@@ -20,8 +20,14 @@ fn note() -> CollaborationDocumentId {
 
 /// A service holding a note whose body is `body`.
 fn seeded(body: &str) -> CollaborationService {
-    let service =
-        CollaborationService::new(MemoryStorage::default(), PLANS, POLICY, key(), "notes");
+    let service = CollaborationService::new(
+        MemoryStorage::default(),
+        PLANS,
+        POLICY,
+        key(),
+        clerkenwell_store::WallClock::new(|| std::time::UNIX_EPOCH),
+        "notes",
+    );
     service
         .bootstrap(
             &NOTE_PLAN,

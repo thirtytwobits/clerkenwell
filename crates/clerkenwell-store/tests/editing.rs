@@ -31,8 +31,14 @@ fn note() -> CollaborationDocumentId {
 /// A service holding the seeded note, and everything it announces after the
 /// seed.
 fn seeded() -> (CollaborationService, Arc<Mutex<Vec<ChangeEvent>>>) {
-    let service =
-        CollaborationService::new(MemoryStorage::default(), PLANS, POLICY, key(), "notes");
+    let service = CollaborationService::new(
+        MemoryStorage::default(),
+        PLANS,
+        POLICY,
+        key(),
+        clerkenwell_store::WallClock::new(|| std::time::UNIX_EPOCH),
+        "notes",
+    );
     service
         .bootstrap(
             &NOTE_PLAN,
@@ -479,6 +485,7 @@ fn a_retried_text_edit_is_a_duplicate_after_a_later_edit_of_an_explicit_field() 
         DRAFT_PLANS,
         POLICY,
         key(),
+        clerkenwell_store::WallClock::new(|| std::time::UNIX_EPOCH),
         "drafts",
     );
     service
@@ -638,7 +645,14 @@ fn overlapped(
     Vec<ChangeEvent>,
 ) {
     let port = Overlapping::default();
-    let service = CollaborationService::new(port.clone(), PLANS, POLICY, key(), "notes");
+    let service = CollaborationService::new(
+        port.clone(),
+        PLANS,
+        POLICY,
+        key(),
+        clerkenwell_store::WallClock::new(|| std::time::UNIX_EPOCH),
+        "notes",
+    );
     service
         .bootstrap(
             &NOTE_PLAN,

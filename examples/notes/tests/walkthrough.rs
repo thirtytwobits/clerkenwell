@@ -9,7 +9,8 @@ use clerkenwell_store::{CollaborationAuditEvent, CollaborationRecoveryAction, St
 use serde_json::{json, Value};
 
 fn store() -> Notes {
-    create_note().expect("create the note")
+    create_note(clerkenwell_store::WallClock::new(|| std::time::UNIX_EPOCH))
+        .expect("create the note")
 }
 
 /// The note without its revision, which changes with every commit.
