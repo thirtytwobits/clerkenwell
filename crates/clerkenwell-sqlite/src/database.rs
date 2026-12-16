@@ -11,14 +11,20 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 /// The format of a database this release writes and reads, which the database keeps as its
 /// `user_version`.
-const FORMAT: i64 = 1;
+const FORMAT: i64 = 2;
 
 /// The tables of a database in [`FORMAT`].
 ///
 /// An audit record's `timestamp` is its milliseconds as sixteen bytes, most significant first, so
 /// that timestamps order as they are kept. A log position is kept less 2^63, so that every
-/// position is an `INTEGER` and positions order as they are kept.
+/// position is an `INTEGER` and positions order as they are kept. `working_storage` holds one row:
+/// the identity the database is given when it is created, and the record a portable store keeps
+/// in its working storage.
 const SCHEMA: &str = "
+    CREATE TABLE working_storage (
+        identity TEXT NOT NULL,
+        record BLOB
+    );
     CREATE TABLE envelope (
         entity TEXT NOT NULL,
         resource TEXT NOT NULL,
@@ -129,6 +135,12 @@ impl Database {
         match format {
             0 => {
                 transaction.execute_batch(SCHEMA).map_err(failed)?;
+                transaction
+                    .execute(
+                        "INSERT INTO working_storage (identity) VALUES (?1)",
+                        [uuid::Uuid::new_v4().to_string()],
+                    )
+                    .map_err(failed)?;
                 transaction
                     .pragma_update(None, "user_version", FORMAT)
                     .map_err(failed)?;

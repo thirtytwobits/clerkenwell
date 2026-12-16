@@ -10,7 +10,7 @@
 | `clerkenwell-axum` | the session protocol as JSON-RPC 2.0 over ordered text frames or axum WebSocket connections (default feature `websocket`), each authenticated as a principal by the application and carried by a connection of its own, whose end the host is told of once its commands have run, each mutation, command and application announcement published to every connection's subscriptions, the mutations and commands the application makes for a caller among them, and each store change to its authoring-state subscriptions with the application's announcements of it, the frames of one request or one publication sent to a connection as one message, a JSON-RPC batch when there are several, each command run while its connection serves its other requests, and a shutdown that answers every running command before it closes each connection |
 | `clerkenwell-tauri` | the session protocol to a Tauri application's webviews: a Tauri plugin whose commands open a text-frame session on a `ProjectionServer` as the principal the application names for the webview, carry the session's frames each way, the server's over a Tauri channel, and end a webview's sessions when the webview loads a page or its window is destroyed |
 | `clerkenwell-events` | principals, and the change-event envelope: a CloudEvents 1.0 event naming a document, its generation, the frontiers a change took it between and the principal that made it, and the in-process feed that carries it; it depends on nothing collaborative |
-| `clerkenwell-store` | durable single-authority storage: a set of named stores over whatever storage ports the application registers, accepted documents held in memory and written through, envelopes, each document's version and the incarnation it belongs to, a replaceable storage port and the conformance suite its adapters pass, fenced compare-and-swap commits, a change to several documents of one store written all or none, a principal's new document, its edits of a whole document or of one text field, and its reversal of a journalled change, written as operations under a peer allocated to it, the peer blocks writers write under and the principal each peer is bound to, quarantine, repair, and an audit of every recovery request and refused import; each accepted generation has a durable, cursor-addressed change event, the store announces the events of one change together and logs them in the order it accepted them, for a reader to resume from a store cursor |
+| `clerkenwell-store` | durable single-authority storage: a set of named stores over whatever storage ports the application registers, accepted documents held in memory and written through, envelopes, each document's version and the incarnation it belongs to, a replaceable storage port and the conformance suite its adapters pass, fenced compare-and-swap commits, a change to several documents of one store written all or none, a principal's new document, its edits of a whole document or of one text field, and its reversal of a journalled change, written as operations under a peer allocated to it, the peer blocks writers write under and the principal each peer is bound to, quarantine, repair, and an audit of every recovery request and refused import; each accepted generation has a durable, cursor-addressed change event, the store announces the events of one change together and logs them in the order it accepted them, for a reader to resume from a store cursor; a portable store kept in a working storage and in sealed portable files |
 | `clerkenwell-codegen` | the definition language, the authoring-state projection it declares for each collaborative entity, its validation, and the Rust, TypeScript and fixture generator |
 | `clerkenwell-notebook` | the example definition the tests share, and its generated bindings |
 | `clerkenwell-conformance` | cross-language conformance: Rust and TypeScript replicas of one definition's entities exchange the generated fixture operations, concurrent edits and text consumption, and must converge on the wire document a replica holds of what was written; the TypeScript compiler checks each document TypeScript materialises against its entity's generated `CollaborationDocument`; TypeScript clients sync a note through the Rust notes server. An application runs it in its npm project, against the `@clerkenwell/client` installed there |
@@ -134,7 +134,9 @@ has an entry, and no entry names a change the store did not accept.
 `CollaborationService::copy_to` copies a store into another storage port, and keeps the copy by
 following the change log from the cursor the copy last reported. For each document the log
 names, the copy supplies the journal blocks the target lacks with the envelope, so the
-target holds no envelope whose journal it lacks. A copy without a cursor copies every document. A
+target holds no envelope whose journal it lacks. For a document the target already holds as the
+store does, the copy calls the port's `settle`, which makes durable what a write that returned an
+error left. A copy without a cursor copies every document. A
 service opened on the target under the store's name serves what the store serves. A copy refuses
 an envelope of the store that does not name its document.
 
@@ -162,6 +164,28 @@ the SHA-256 of its envelope, in order, so two stores report the same digest exac
 the same envelopes, whatever adapters keep them. A service keeps the digest by following the
 change log, and `digest_of_storage` computes it from every stored envelope. Each refuses an
 envelope that does not name its document.
+
+`PortableStore` keeps one store in a working storage, where it is edited, and in portable files,
+which hold a copy that alone recovers the store. The files hold a seal, which names a verified
+state of the store by its digest and names the seal before it, and, while a working storage
+writes changes after that state, a mark, which names the working storage and the seal it started
+from. The working storage holds its own identity and a record of the seal it last agreed and the
+position in its change log the files have reached. `PortableStore::create` takes storage that
+holds no envelope of any entity, and a name its `CollaborationStores` does not hold, seals the files at the store's first state, and
+registers the store once the seal and the record are written.
+`write_files` refuses with `portable_files_changed` unless the files hold the agreed seal and no
+mark of another writer. Sealed files must hold the state their seal names, and take the mark
+before they change; files the working storage has marked must still hold its mark. The write
+then keeps the copy as `copy_to` does. The position is recorded once the copy succeeds, so a write that failed is run
+again from the position before it. One write of a store's files runs at a time, and edits through
+`PortableStore::service` do not wait for a write. `status` reports `Behind` while the working
+storage holds changes the files lack, `Current` once the files hold every change under the mark,
+and `Sealed` while they hold the sealed state, with the failure of the last write until a write
+succeeds. From a write refused as `portable_files_changed` until a write succeeds, it reports
+`Changed`. The caller chooses the name and both storages, and chooses when `write_files` runs.
+`SqliteCollaborationStorage` is a working storage. `FileCollaborationStorage` is a portable
+storage: it keeps the seal and the mark as files of its root, and its hold excludes a second
+process that asks for the hold on the directory.
 
 A session host grants access to a document's history through `ProjectionHost::history_store`.
 The `document.watch` reply identifies the subscription and starting cursor. Each

@@ -1056,6 +1056,54 @@ pub fn writers_at_once_log_an_entry_for_each_write_the_port_keeps(harness: &dyn 
     assert_eq!(log.len() as u64, WRITERS as u64 * OWN + count);
 }
 
+/// `entities` names each entity the port keeps an envelope of, once, and no
+/// entity whose envelopes were all removed.
+pub fn entities_names_each_entity_the_port_keeps_an_envelope_of(harness: &dyn Harness) {
+    let fixture = Fixture::new(harness);
+    let entities = || -> BTreeSet<String> {
+        let named = fixture.port.entities().unwrap();
+        let once: BTreeSet<String> = named.iter().cloned().collect();
+        assert_eq!(once.len(), named.len(), "{named:?}");
+        once
+    };
+    assert!(entities().is_empty());
+
+    for document in [note("a"), note("b"), task("a")] {
+        fixture.write(&document, b"kept");
+    }
+    assert_eq!(entities(), [NOTE, TASK].map(String::from).into());
+
+    fixture.remove(&task("a"));
+    assert_eq!(entities(), [NOTE].map(String::from).into());
+}
+
+/// Settling a document changes nothing the port holds, whether the port
+/// keeps an envelope for the document, has removed one or never kept one:
+/// every envelope and every change log entry reads afterwards as it did
+/// before.
+pub fn settling_a_document_changes_nothing_the_port_holds(harness: &dyn Harness) {
+    let fixture = Fixture::new(harness);
+    let (kept, removed, absent) = (note("kept"), note("removed"), note("absent"));
+    fixture.write_logging(&kept, b"kept", &[position("one", 1)]);
+    fixture.write(&removed, b"removed");
+    fixture.remove(&removed);
+    let documents = [kept, removed, absent];
+    let state = || {
+        (
+            fixture.sources(NOTE),
+            documents.clone().map(|document| fixture.kept(&document)),
+            fixture.log(),
+        )
+    };
+    let before = state();
+
+    for document in &documents {
+        fixture.port.settle(document).unwrap();
+    }
+
+    assert_eq!(state(), before);
+}
+
 /// `source`, `sources`, `read`, `stamp`, `history_block`, `audit` and
 /// `change_log` change nothing, whether what they are asked for is kept or
 /// not: every envelope, history block, piece of evidence, audit record and

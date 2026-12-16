@@ -567,6 +567,10 @@ impl CollaborationStoragePort for Overlapping {
         self.storage.sources(entity)
     }
 
+    fn entities(&self) -> StoreResult<Vec<String>> {
+        self.storage.entities()
+    }
+
     fn read(&self, source: &str) -> StoreResult<Option<StoredEnvelope>> {
         self.storage.read(source)
     }
@@ -622,6 +626,10 @@ impl CollaborationStoragePort for Overlapping {
 
     fn audit(&self, query: &CollaborationAuditQuery) -> StoreResult<Vec<CollaborationAuditRecord>> {
         self.storage.audit(query)
+    }
+
+    fn settle(&self, document: &CollaborationDocumentId) -> StoreResult<()> {
+        self.storage.settle(document)
     }
 
     fn discard_audit_before(&self, unix_ms: u128) -> StoreResult<usize> {

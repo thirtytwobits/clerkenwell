@@ -49,6 +49,10 @@ pub use merge::{
 };
 mod error;
 mod peers;
+mod portable;
+pub use portable::{
+    PortableAgreement, PortableStatus, PortableStorage, PortableStore, WorkingStorage,
+};
 mod proposals;
 pub use proposals::{
     DocumentPresence, Proposal, ProposalDraft, ProposalPolicy, ProposalStatus, ProposalWatch,
@@ -783,6 +787,9 @@ pub trait CollaborationStoragePort: std::fmt::Debug + Send + Sync {
     /// Where each stored envelope of `entity` is kept, in a stable order.
     fn sources(&self, entity: &str) -> StoreResult<Vec<String>>;
 
+    /// Each entity the port keeps an envelope of, once, in a stable order.
+    fn entities(&self) -> StoreResult<Vec<String>>;
+
     /// The envelope kept at `source`, or `None` when none is.
     fn read(&self, source: &str) -> StoreResult<Option<StoredEnvelope>>;
 
@@ -892,6 +899,15 @@ pub trait CollaborationStoragePort: std::fmt::Debug + Send + Sync {
     /// Discards every audit record from before `unix_ms`, and returns how
     /// many it discarded.
     fn discard_audit_before(&self, unix_ms: u128) -> StoreResult<usize>;
+
+    /// Makes durable what the port holds for `document`: once this returns,
+    /// what [`Self::read`] gives for the document, an envelope or none, is
+    /// what the port holds after a loss of power. A write that returned an
+    /// error may have changed what the port holds without making the change
+    /// durable, and a caller that finds the port already holding what it
+    /// would write settles the document in place of the write. A port whose
+    /// failed write changes nothing has nothing to do.
+    fn settle(&self, document: &CollaborationDocumentId) -> StoreResult<()>;
 }
 
 fn write_one<S: CollaborationStoragePort + ?Sized>(
@@ -1029,6 +1045,28 @@ impl CollaborationStores {
         name: &str,
         storage: impl CollaborationStoragePort + 'static,
     ) -> StoreResult<CollaborationService> {
+        self.register_shared(name, Arc::new(storage))
+    }
+
+    /// Registers `storage` as the store `name`, as [`Self::register`] does.
+    fn register_shared(
+        &self,
+        name: &str,
+        storage: Arc<dyn CollaborationStoragePort>,
+    ) -> StoreResult<CollaborationService> {
+        self.register_once(name, storage, || Ok(()))
+    }
+
+    /// Registers `storage` as the store `name` once `prepared` has succeeded,
+    /// and refuses a name the set already holds without running `prepared`.
+    /// The set gives the name to no other store, and the store to no caller,
+    /// until `prepared` has returned. `prepared` does not use the set.
+    fn register_once(
+        &self,
+        name: &str,
+        storage: Arc<dyn CollaborationStoragePort>,
+        prepared: impl FnOnce() -> StoreResult<()>,
+    ) -> StoreResult<CollaborationService> {
         let mut stores = self
             .stores
             .write()
@@ -1036,7 +1074,8 @@ impl CollaborationStores {
         if stores.contains_key(name) {
             return Err(registered(name));
         }
-        let service = self.service(name, Arc::new(storage));
+        prepared()?;
+        let service = self.service(name, storage);
         stores.insert(name.to_string(), service.clone());
         Ok(service)
     }

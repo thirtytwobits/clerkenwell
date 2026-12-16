@@ -264,6 +264,8 @@ struct Stopping {
     kept: MemoryStorage,
     allowed: Arc<Mutex<usize>>,
     before_next_write: BeforeNextWrite,
+    /// Each document the port was asked to settle, in order.
+    settled: Arc<Mutex<Vec<CollaborationDocumentId>>>,
 }
 
 impl std::fmt::Debug for Stopping {
@@ -307,6 +309,10 @@ impl CollaborationStoragePort for Stopping {
 
     fn sources(&self, entity: &str) -> StoreResult<Vec<String>> {
         self.kept.sources(entity)
+    }
+
+    fn entities(&self) -> StoreResult<Vec<String>> {
+        self.kept.entities()
     }
 
     fn read(&self, source: &str) -> StoreResult<Option<StoredEnvelope>> {
@@ -369,6 +375,11 @@ impl CollaborationStoragePort for Stopping {
         self.kept.audit(query)
     }
 
+    fn settle(&self, document: &CollaborationDocumentId) -> StoreResult<()> {
+        self.settled.lock().unwrap().push(document.clone());
+        self.kept.settle(document)
+    }
+
     fn discard_audit_before(&self, unix_ms: u128) -> StoreResult<usize> {
         self.kept.discard_audit_before(unix_ms)
     }
@@ -425,6 +436,43 @@ fn a_copy_stopped_at_any_write_and_run_again_reaches_what_an_unbroken_copy_reach
             }
         }
     }
+}
+
+/// A copy over a target that already holds what the store holds writes no
+/// envelope and settles each document the log names, a document both hold
+/// and a document neither holds, whose envelope a reset removed, alike, so that what an earlier write left
+/// in the target without making it durable is durable when the copy reports
+/// its cursor. The second copy follows the log from its start.
+#[test]
+fn a_copy_settles_each_document_the_target_already_holds_as_the_store_does() {
+    let origin = MemoryStorage::default();
+    let service = open(&origin);
+    first_round(&service);
+    rewrite(&origin, "d", |_| b"damaged".to_vec());
+    service.reset(&operator(), &note("d")).expect("reset");
+    let target = Stopping::after(usize::MAX);
+    let reached = service.copy_to(&target, None).expect("a copy");
+    for (storage, what) in [(&origin, "the store"), (&target.kept, "the target")] {
+        let source = storage.source(&note("d"));
+        assert!(storage.read(&source).unwrap().is_none(), "{what}");
+    }
+    let (held, writes) = (envelopes(&target.kept), target.kept.writes());
+    target.settled.lock().unwrap().clear();
+    let start = StoreCursor {
+        sequence: 0,
+        ..reached.clone()
+    };
+
+    let again = service
+        .copy_to(&target, Some(&start))
+        .expect("the copy, run again");
+
+    assert_eq!(again, reached);
+    assert_eq!(envelopes(&target.kept), held);
+    assert_eq!(target.kept.writes(), writes);
+    let mut settled = target.settled.lock().unwrap().clone();
+    settled.sort_by(|a, b| a.resource_id.cmp(&b.resource_id));
+    assert_eq!(settled, ["a", "b", "c", "d"].map(note));
 }
 
 /// A change the store accepts while a copy runs is in the copy when the copy

@@ -65,7 +65,7 @@ impl CollaborationService {
                 let reached = self.log_end()?;
                 none.insert(KeptDigests {
                     reached,
-                    envelopes: self.envelope_digests()?,
+                    envelopes: envelope_digests(self.storage.as_ref(), self.plans)?,
                 })
             }
         };
@@ -115,23 +115,35 @@ impl CollaborationService {
     /// proposals. Two stores report the same digest exactly when they hold
     /// the same envelopes, whatever storage keeps them.
     pub fn digest_of_storage(&self) -> StoreResult<String> {
-        Ok(combined(&self.envelope_digests()?))
+        of_storage(self.storage.as_ref(), self.plans)
     }
+}
 
-    /// The digest of each envelope the storage holds.
-    fn envelope_digests(&self) -> StoreResult<Envelopes> {
-        let mut envelopes = Envelopes::new();
-        for plan in self.plans {
-            for source in self.storage.sources(plan.name)? {
-                if let Some(stored) = self.storage.read(&source)? {
-                    let document = copy::named(self.storage.as_ref(), &source, &stored.bytes)?;
-                    envelopes.insert(
-                        (document.entity, document.resource_id),
-                        Sha256::digest(&stored.bytes).into(),
-                    );
-                }
+/// The digest of the state `storage` holds of documents of `plans`, as
+/// [`CollaborationService::digest_of_storage`] computes it.
+pub(super) fn of_storage(
+    storage: &dyn CollaborationStoragePort,
+    plans: &[GeneratedCollaborationEntitySpec],
+) -> StoreResult<String> {
+    Ok(combined(&envelope_digests(storage, plans)?))
+}
+
+/// The digest of each envelope `storage` holds of documents of `plans`.
+fn envelope_digests(
+    storage: &dyn CollaborationStoragePort,
+    plans: &[GeneratedCollaborationEntitySpec],
+) -> StoreResult<Envelopes> {
+    let mut envelopes = Envelopes::new();
+    for plan in plans {
+        for source in storage.sources(plan.name)? {
+            if let Some(stored) = storage.read(&source)? {
+                let document = copy::named(storage, &source, &stored.bytes)?;
+                envelopes.insert(
+                    (document.entity, document.resource_id),
+                    Sha256::digest(&stored.bytes).into(),
+                );
             }
         }
-        Ok(envelopes)
     }
+    Ok(envelopes)
 }

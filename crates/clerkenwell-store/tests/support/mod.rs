@@ -317,6 +317,10 @@ impl CollaborationStoragePort for Renamed {
             .collect())
     }
 
+    fn entities(&self) -> StoreResult<Vec<String>> {
+        self.0.entities()
+    }
+
     fn read(&self, source: &str) -> StoreResult<Option<StoredEnvelope>> {
         let inner = source.strip_prefix("renamed:").unwrap_or(source);
         Ok(self.0.read(inner)?.map(|stored| StoredEnvelope {
@@ -401,6 +405,10 @@ impl CollaborationStoragePort for Renamed {
 
     fn audit(&self, query: &CollaborationAuditQuery) -> StoreResult<Vec<CollaborationAuditRecord>> {
         self.0.audit(query)
+    }
+
+    fn settle(&self, document: &CollaborationDocumentId) -> StoreResult<()> {
+        self.0.settle(document)
     }
 
     fn discard_audit_before(&self, unix_ms: u128) -> StoreResult<usize> {

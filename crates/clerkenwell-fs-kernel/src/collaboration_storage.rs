@@ -17,6 +17,9 @@
 //! A store that one process must have to itself takes the hold of
 //! [`FileCollaborationStorage::held`].
 //!
+//! As a [`PortableStorage`], the storage keeps its seal in `store.seal` and its mark in
+//! `store.mark`, files of the root beside the entity directories.
+//!
 //! Each operation opens the collaboration root and the records directory as
 //! `cap-std` directories, and reaches every file under them through those
 //! handles: a path or a link that would leave a root fails. An entity directory and the
@@ -32,8 +35,8 @@ use cap_fs_ext::DirExt;
 use cap_std::fs::{Dir, Metadata};
 use clerkenwell_store::{
     CollaborationAuditQuery, CollaborationAuditRecord, CollaborationDocumentId,
-    CollaborationStoragePort, EnvelopeWrite, LoggedChange, PeerKey, StoreError, StoreResult,
-    StoredEnvelope, ENVELOPE_VERSION, PEER_KEY_MIN_BYTES,
+    CollaborationStoragePort, EnvelopeWrite, LoggedChange, PeerKey, PortableStorage, StoreError,
+    StoreResult, StoredEnvelope, ENVELOPE_VERSION, PEER_KEY_MIN_BYTES,
 };
 use fs2::FileExt;
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -51,6 +54,10 @@ const QUARANTINE_DIR: &str = "quarantine";
 const FORMAT_MARKER_FILE: &str = "envelope-format";
 const PEER_KEY_FILE: &str = "peer-key";
 const ENTITY_FILE: &str = "entity";
+/// The root's files for a portable store's seal and mark. Neither is the name of an entity's
+/// directory, which holds no `.`.
+const SEAL_FILE: &str = "store.seal";
+const MARK_FILE: &str = "store.mark";
 
 /// How long a file must have gone unchanged before its metadata alone shows
 /// any later change: a file timestamp can lag the clock by a timer tick, or by
@@ -343,6 +350,32 @@ impl FileCollaborationStorage {
         }
         self.records = Arc::new(Root::new(records));
         Ok(self)
+    }
+
+    /// The bytes of the root's file `name`, or `None` when the root or the file does not exist.
+    fn root_file(&self, name: &str) -> StoreResult<Option<Vec<u8>>> {
+        match self.root.open()? {
+            Some(root) => root.read_optional(name),
+            None => Ok(None),
+        }
+    }
+
+    /// Writes `bytes` to the root's file `name` when the file holds `expected`, under the
+    /// store's write lock, and returns whether it wrote them.
+    fn compare_and_write_root_file(
+        &self,
+        name: &str,
+        expected: Option<&[u8]>,
+        bytes: &[u8],
+    ) -> StoreResult<bool> {
+        self.writing(|_| {
+            let root = self.root.create(self.durability)?;
+            if root.read_optional(name)?.as_deref() != expected {
+                return Ok(false);
+            }
+            root.write(self.durability, name, bytes)?;
+            Ok(true)
+        })
     }
 
     /// The name of `entity`'s directory, refused when the store reserves it or Windows does.
@@ -679,6 +712,47 @@ impl CollaborationStoragePort for FileCollaborationStorage {
         Ok(sources)
     }
 
+    fn entities(&self) -> StoreResult<Vec<String>> {
+        let Some(root) = self.root.open()? else {
+            return Ok(Vec::new());
+        };
+        let listing = |error: std::io::Error| {
+            StoreError::internal(format!(
+                "Could not list collaboration state {}: {error}",
+                root.path.display()
+            ))
+        };
+        let mut entities = Vec::new();
+        for entry in root.dir.entries().map_err(listing)? {
+            let entry = entry.map_err(listing)?;
+            let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+                continue;
+            };
+            if !is_entity_directory(&name) || !entry.file_type().map_err(listing)?.is_dir() {
+                continue;
+            }
+            let Some(directory) = root.child(&name)? else {
+                continue;
+            };
+            let entity = match directory.read_optional(ENTITY_FILE)? {
+                Some(entity) => String::from_utf8(entity).map_err(|_| {
+                    StoreError::internal(format!(
+                        "The collaboration directory {} names an entity that is not UTF-8.",
+                        directory.path.display()
+                    ))
+                })?,
+                // A directory that names no entity is listed under its own name, which maps to
+                // the directory, so the envelopes it holds are counted.
+                None => name,
+            };
+            if !self.sources(&entity)?.is_empty() {
+                entities.push(entity);
+            }
+        }
+        entities.sort();
+        Ok(entities)
+    }
+
     fn read(&self, source: &str) -> StoreResult<Option<StoredEnvelope>> {
         let (Some(directory), file) = self.envelope_source(source)? else {
             return Ok(None);
@@ -878,6 +952,13 @@ impl CollaborationStoragePort for FileCollaborationStorage {
             .collect())
     }
 
+    fn settle(&self, document: &CollaborationDocumentId) -> StoreResult<()> {
+        match self.entity_dir(&document.entity)? {
+            Some(directory) => directory.sync(self.durability, "the envelope"),
+            None => Ok(()),
+        }
+    }
+
     fn discard_audit_before(&self, unix_ms: u128) -> StoreResult<usize> {
         let records = self.records.create(self.durability)?;
         self.with_audit_lock(&records, || {
@@ -912,6 +993,24 @@ fn bail_link(path: &Path) -> AnyhowResult<()> {
         "{} is not a regular file or directory; the scan does not follow or open it.",
         path.display()
     ))
+}
+
+impl PortableStorage for FileCollaborationStorage {
+    fn seal(&self) -> StoreResult<Option<Vec<u8>>> {
+        self.root_file(SEAL_FILE)
+    }
+
+    fn compare_and_seal(&self, expected: Option<&[u8]>, bytes: &[u8]) -> StoreResult<bool> {
+        self.compare_and_write_root_file(SEAL_FILE, expected, bytes)
+    }
+
+    fn mark(&self) -> StoreResult<Option<Vec<u8>>> {
+        self.root_file(MARK_FILE)
+    }
+
+    fn compare_and_mark(&self, expected: Option<&[u8]>, bytes: &[u8]) -> StoreResult<bool> {
+        self.compare_and_write_root_file(MARK_FILE, expected, bytes)
+    }
 }
 
 /// The format an envelope's bytes declare, when they declare one.
@@ -1230,6 +1329,24 @@ mod tests {
             }
         }
 
+        impl clerkenwell_store::conformance::portable::PortableHarness for FileHarness {
+            fn portable(&self) -> Box<dyn PortableStorage> {
+                let root = tempfile::tempdir().unwrap();
+                let storage = FileCollaborationStorage::new(
+                    root.path(),
+                    WriteDurability::System,
+                    clock_at(UNIX_EPOCH),
+                )
+                .unwrap();
+                self.0
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(root);
+                Box::new(storage)
+            }
+        }
+
+        clerkenwell_store::portable_storage_conformance!(harness = FileHarness::default());
         clerkenwell_store::collaboration_storage_conformance!(harness = FileHarness::default());
         clerkenwell_store::collaboration_merge_conformance!(harness = FileHarness::default());
     }

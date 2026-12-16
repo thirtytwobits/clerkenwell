@@ -160,6 +160,23 @@ impl CollaborationStoragePort for ChangeStorage {
         Ok(sources.into_iter().collect())
     }
 
+    fn entities(&self) -> StoreResult<Vec<String>> {
+        let mut entities: BTreeSet<String> = self.storage.entities()?.into_iter().collect();
+        entities.extend(
+            self.writes()
+                .written
+                .iter()
+                .map(|written| written.document.entity.clone()),
+        );
+        let mut held = Vec::new();
+        for entity in entities {
+            if !self.sources(&entity)?.is_empty() {
+                held.push(entity);
+            }
+        }
+        Ok(held)
+    }
+
     fn read(&self, source: &str) -> StoreResult<Option<StoredEnvelope>> {
         let writes = self.writes();
         match writes.places.get(source) {
@@ -288,6 +305,10 @@ impl CollaborationStoragePort for ChangeStorage {
 
     fn audit(&self, query: &CollaborationAuditQuery) -> StoreResult<Vec<CollaborationAuditRecord>> {
         self.storage.audit(query)
+    }
+
+    fn settle(&self, document: &CollaborationDocumentId) -> StoreResult<()> {
+        self.storage.settle(document)
     }
 
     fn discard_audit_before(&self, unix_ms: u128) -> StoreResult<usize> {

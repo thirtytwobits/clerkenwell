@@ -13,9 +13,15 @@
 //! of the copy into the store, each kept in a storage the harness builds. Its
 //! stores stamp each change with the time it is made, and no rule's outcome
 //! depends on the time.
+//!
+//! [`working_storage_conformance!`](crate::working_storage_conformance)`(harness = ...)` and
+//! [`portable_storage_conformance!`](crate::portable_storage_conformance)`(harness = ...)`
+//! run [`portable`]: the rules of the two storages a
+//! [`PortableStore`](crate::PortableStore) keeps a store in.
 
 pub mod merge;
 mod model;
+pub mod portable;
 pub mod property;
 pub mod rules;
 
@@ -78,6 +84,8 @@ macro_rules! collaboration_storage_conformance {
             the_change_log_is_read_after_a_sequence_up_to_a_limit,
             writers_at_once_log_an_entry_for_each_write_the_port_keeps,
             reads_change_nothing,
+            entities_names_each_entity_the_port_keeps_an_envelope_of,
+            settling_a_document_changes_nothing_the_port_holds,
         );
         #[test]
         fn the_port_agrees_with_the_reference_model() {
@@ -122,6 +130,52 @@ macro_rules! collaboration_merge_conformance {
             #[test]
             fn $rule() {
                 $crate::conformance::merge::$rule(&$harness);
+            }
+        )*
+    };
+}
+
+/// Runs the rules of [`WorkingStorage`](crate::WorkingStorage) as one test
+/// per rule, over the [`portable::WorkingHarness`] `expr`. Each test
+/// evaluates `expr` afresh.
+#[macro_export]
+macro_rules! working_storage_conformance {
+    (harness = $harness:expr) => {
+        $crate::working_storage_conformance!(@rules $harness;
+            a_working_storage_given_nothing_keeps_no_record,
+            each_working_storage_keeps_one_identity_of_its_own,
+            a_record_is_kept_only_over_the_record_the_writer_read,
+            the_record_is_kept_apart_from_the_envelopes,
+        );
+    };
+    (@rules $harness:expr; $($rule:ident),* $(,)?) => {
+        $(
+            #[test]
+            fn $rule() {
+                $crate::conformance::portable::$rule(&$harness);
+            }
+        )*
+    };
+}
+
+/// Runs the rules of [`PortableStorage`](crate::PortableStorage) as one test
+/// per rule, over the [`portable::PortableHarness`] `expr`. Each test
+/// evaluates `expr` afresh.
+#[macro_export]
+macro_rules! portable_storage_conformance {
+    (harness = $harness:expr) => {
+        $crate::portable_storage_conformance!(@rules $harness;
+            a_portable_storage_given_nothing_keeps_no_seal_and_no_mark,
+            a_seal_is_kept_only_over_the_seal_the_writer_read,
+            a_mark_is_kept_only_over_the_mark_the_writer_read,
+            the_seal_and_the_mark_are_kept_apart_from_each_other_and_the_envelopes,
+        );
+    };
+    (@rules $harness:expr; $($rule:ident),* $(,)?) => {
+        $(
+            #[test]
+            fn $rule() {
+                $crate::conformance::portable::$rule(&$harness);
             }
         )*
     };

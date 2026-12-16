@@ -8,7 +8,7 @@ use clerkenwell_fs_kernel::hashing::sha256_hex;
 use clerkenwell_store::{
     CollaborationAuditEvent, CollaborationAuditQuery, CollaborationAuditRecord,
     CollaborationDocumentId, CollaborationStoragePort, EnvelopeWrite, JournalPosition,
-    LoggedChange, StoreError, StoreResult, StoredEnvelope,
+    LoggedChange, StoreError, StoreResult, StoredEnvelope, WorkingStorage,
 };
 use rusqlite::{params, OptionalExtension, TransactionBehavior};
 
@@ -23,6 +23,10 @@ const EVIDENCE: &str = "evidence/";
 /// row holds the version the writer read, and appends the write's entries to the change log. A
 /// source is the document's entity and resource with a `/` between them, each `%` and `/` of the
 /// entity percent-encoded.
+///
+/// As a [`WorkingStorage`], its identity is the identity the database was given when it was
+/// created, and its record is kept in the database, in a row no envelope or change-log entry
+/// shares.
 #[derive(Debug, Clone)]
 pub struct SqliteCollaborationStorage {
     database: Database,
@@ -181,6 +185,14 @@ impl CollaborationStoragePort for SqliteCollaborationStorage {
                     .collect()
             })
             .map_err(failed(format_args!("list the envelopes of {entity}")))
+    }
+
+    fn entities(&self) -> StoreResult<Vec<String>> {
+        let connection = self.database.connection();
+        connection
+            .prepare("SELECT DISTINCT entity FROM envelope ORDER BY entity")
+            .and_then(|mut statement| statement.query_map([], |row| row.get(0))?.collect())
+            .map_err(failed("list the entities of the envelopes"))
     }
 
     fn read(&self, source: &str) -> StoreResult<Option<StoredEnvelope>> {
@@ -431,6 +443,10 @@ impl CollaborationStoragePort for SqliteCollaborationStorage {
             .collect()
     }
 
+    fn settle(&self, _: &CollaborationDocumentId) -> StoreResult<()> {
+        Ok(())
+    }
+
     fn discard_audit_before(&self, unix_ms: u128) -> StoreResult<usize> {
         self.database
             .connection()
@@ -442,10 +458,38 @@ impl CollaborationStoragePort for SqliteCollaborationStorage {
     }
 }
 
+impl WorkingStorage for SqliteCollaborationStorage {
+    fn identity(&self) -> StoreResult<String> {
+        self.database
+            .connection()
+            .query_row("SELECT identity FROM working_storage", [], |row| row.get(0))
+            .map_err(failed("read the identity of the database"))
+    }
+
+    fn record(&self) -> StoreResult<Option<Vec<u8>>> {
+        self.database
+            .connection()
+            .query_row("SELECT record FROM working_storage", [], |row| row.get(0))
+            .map_err(failed("read the record of the portable files"))
+    }
+
+    fn compare_and_record(&self, expected: Option<&[u8]>, bytes: &[u8]) -> StoreResult<bool> {
+        self.database
+            .connection()
+            .execute(
+                "UPDATE working_storage SET record = ?2 WHERE record IS ?1",
+                params![expected, bytes],
+            )
+            .map(|kept| kept == 1)
+            .map_err(failed("keep the record of the portable files"))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use clerkenwell_fs_kernel::durability::WriteDurability;
+    use clerkenwell_store::conformance::portable::WorkingHarness;
     use clerkenwell_store::conformance::Harness;
     use std::sync::{Mutex, PoisonError};
 
@@ -481,6 +525,39 @@ mod tests {
             let built = self.built.lock().unwrap_or_else(PoisonError::into_inner);
             built.last().unwrap().evidence(place).unwrap()
         }
+    }
+
+    impl WorkingHarness for SqliteHarness {
+        fn working(&self) -> Box<dyn WorkingStorage> {
+            let mut built = self.built.lock().unwrap_or_else(PoisonError::into_inner);
+            let path = self.scratch.path().join(format!("{}.sqlite", built.len()));
+            let storage = SqliteCollaborationStorage::new(
+                Database::open(&path, WriteDurability::System).unwrap(),
+            );
+            built.push(storage.clone());
+            Box::new(storage)
+        }
+    }
+
+    clerkenwell_store::working_storage_conformance!(harness = SqliteHarness::new());
+
+    /// A database opened again reports the identity it was given and the record it kept. The
+    /// first storage is dropped before the database is opened again.
+    #[test]
+    fn a_database_opened_again_keeps_its_identity_and_its_record() {
+        let scratch = tempfile::tempdir().unwrap();
+        let path = scratch.path().join("store.sqlite");
+        let open = || {
+            SqliteCollaborationStorage::new(Database::open(&path, WriteDurability::System).unwrap())
+        };
+        let first = open();
+        let identity = first.identity().unwrap();
+        assert!(first.compare_and_record(None, b"record").unwrap());
+        drop(first);
+
+        let again = open();
+        assert_eq!(again.identity().unwrap(), identity);
+        assert_eq!(again.record().unwrap(), Some(b"record".to_vec()));
     }
 
     clerkenwell_store::collaboration_storage_conformance!(harness = SqliteHarness::new());
