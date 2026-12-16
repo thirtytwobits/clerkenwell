@@ -137,7 +137,7 @@ same operations from those two crates, which do not depend on Clapham.
 | Document | Covers |
 |---|---|
 | [`docs/getting-started.md`](docs/getting-started.md) | one application from its definition to a TypeScript client |
-| [`docs/concepts.md`](docs/concepts.md) | the terms Clerkenwell uses |
+| [`docs/concepts.md`](docs/concepts.md) | the life of an edit, and the terms Clerkenwell uses |
 | [`examples/notes/README.md`](examples/notes/README.md) | the walk-through step by step, and the notes server |
 | [`docs/architecture.md`](docs/architecture.md) | crates, packages and directories |
 | [`docs/schema-types.md`](docs/schema-types.md) | the schema types a definition declares and imports, and their bindings |
