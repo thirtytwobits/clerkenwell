@@ -1,5 +1,5 @@
 # The public API of clerkenwell_fs_ops. Written by `cargo run -p clerkenwell-public-api`.
-# Types named from: anyhow, clapham, clerkenwell_fs_kernel, clerkenwell_fs_upgrades, clerkenwell_fs_workspace
+# Types named from: anyhow, clerkenwell_fs_kernel, clerkenwell_fs_upgrades, clerkenwell_fs_workspace, clerkenwell_operations
 
 trait clerkenwell_fs_ops::DocumentFormat: Send + Sync
 fn clerkenwell_fs_ops::DocumentFormat::status(&self, path: &str, bytes: &[u8]) -> FormatStatus
@@ -52,10 +52,10 @@ fn clerkenwell_fs_ops::Workspace::recover(&self) -> anyhow::Result<Recovery>
 fn clerkenwell_fs_ops::Workspace::root(&self) -> String
 struct clerkenwell_fs_ops::WorkspaceOps { .. }
 impl fmt::Debug for clerkenwell_fs_ops::WorkspaceOps
-fn clerkenwell_fs_ops::WorkspaceOps::contribution(self) -> Contribution
 fn clerkenwell_fs_ops::WorkspaceOps::entity(mut self, entity: Entity) -> Self
 fn clerkenwell_fs_ops::WorkspaceOps::journal(mut self, journal: Journal) -> Self
 fn clerkenwell_fs_ops::WorkspaceOps::new(lease: Lease, workspace: Arc<dyn Workspace>, store: Arc<dyn LocalStore>) -> Self
+fn clerkenwell_fs_ops::WorkspaceOps::operations(self, visit: &mut impl Visit) -> Result<(), CatalogueError>
 fn clerkenwell_fs_ops::WorkspaceOps::upgrade(mut self, id: impl Into<String>, upgrade: impl Upgrade + 'static) -> KernelResult<Self>
 const clerkenwell_fs_ops::codes::ALL: &[&str]
 const clerkenwell_fs_ops::codes::DOCUMENT_NEWER: &str

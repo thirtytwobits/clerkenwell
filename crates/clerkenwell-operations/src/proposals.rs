@@ -7,6 +7,7 @@ use crate::host::OperationsHost;
 use crate::operation::{Call, Effect, Refusal, TypedOperation, Visit};
 use crate::refusals::{self, VALIDATION_FAILED};
 use crate::scope::{DocumentInput, DocumentScope, VisitInputs};
+use crate::CatalogueError;
 use crate::{DOCUMENTS_READ, DOCUMENTS_WRITE};
 use clerkenwell_events::Principal;
 use clerkenwell_session::proposals::{
@@ -118,10 +119,10 @@ impl Authority<'_> {
             move |call: Call, input: I| {
                 let (states, host) = (states.clone(), host.clone());
                 async move {
-                    let actor = call.caller.principal().clone();
+                    let actor = call.caller()?.principal().clone();
                     let t = input.target();
                     let (_, service, doc) =
-                        located(&states, &*host, &call.caller, &t.entity, &t.id, &t.store)?;
+                        located(&states, &*host, call.caller()?, &t.entity, &t.id, &t.store)?;
                     tokio::task::spawn_blocking(move || run(input, service, doc, actor, &*host))
                         .await
                         .map_err(|e| {
@@ -138,7 +139,7 @@ pub(crate) fn visit(
     visit: &mut impl Visit,
     states: &AuthoringStates,
     host: &Arc<dyn OperationsHost>,
-) {
+) -> Result<(), CatalogueError> {
     let authority = Authority { states, host };
     visit.operation(authority.operation::<ProposalTarget, Vec<Proposal>>(
         LIST,
@@ -146,14 +147,14 @@ pub(crate) fn visit(
         Effect::Query,
         DOCUMENTS_READ,
         |_, service, doc, _, _| Ok(service.proposals(&doc)?),
-    ));
+    ))?;
     visit.operation(authority.operation::<ProposalRequest, Proposal>(
         GET,
         "Reads a proposal and its decision.",
         Effect::Query,
         DOCUMENTS_READ,
         |req, service, doc, _, _| Ok(service.proposal(&doc, &req.proposal_id)?),
-    ));
+    ))?;
     visit.operation(
         authority
             .operation::<ProposeRequest, Proposal>(
@@ -169,9 +170,9 @@ pub(crate) fn visit(
                     })
                 },
             )
-            .refusal(VALIDATION_FAILED)
+            .refusal(VALIDATION_FAILED.0, VALIDATION_FAILED.1)
             .idempotent(false),
-    );
+    )?;
     visit.operation(
         authority
             .operation::<ProposalRequest, Proposal>(
@@ -187,8 +188,8 @@ pub(crate) fn visit(
                     })
                 },
             )
-            .refusal(VALIDATION_FAILED),
-    );
+            .refusal(VALIDATION_FAILED.0, VALIDATION_FAILED.1),
+    )?;
     visit.operation(authority.operation::<RejectRequest, Proposal>(
         REJECT,
         "Rejects an open proposal with a reason.",
@@ -197,7 +198,7 @@ pub(crate) fn visit(
         |req, service, doc, actor, _| {
             Ok(service.reject_proposal(&doc, &req.proposal_id, &actor, req.reason)?)
         },
-    ));
+    ))?;
     visit.operation(authority.operation::<ProposalRequest, Proposal>(
         WITHDRAW,
         "Withdraws the caller's open proposal.",
@@ -206,5 +207,6 @@ pub(crate) fn visit(
         |req, service, doc, actor, _| {
             Ok(service.withdraw_proposal(&doc, &req.proposal_id, &actor)?)
         },
-    ));
+    ))?;
+    Ok(())
 }

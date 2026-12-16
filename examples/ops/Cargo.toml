@@ -23,13 +23,13 @@ clapham-conformance.workspace = true
 clapham-mcp-server.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, features = ["io-std", "io-util", "process"] }
+clerkenwell-clapham = { path = "../../crates/clerkenwell-clapham" }
 clerkenwell-fs-kernel = { path = "../../crates/clerkenwell-fs-kernel" }
 clerkenwell-fs-ops = { path = "../../crates/clerkenwell-fs-ops" }
 
 [dev-dependencies]
 clerkenwell-events = { path = "../../crates/clerkenwell-events" }
 clerkenwell-operations = { path = "../../crates/clerkenwell-operations" }
-clerkenwell-clapham = { path = "../../crates/clerkenwell-clapham" }
 clerkenwell-session = { path = "../../crates/clerkenwell-session" }
 clerkenwell-store = { path = "../../crates/clerkenwell-store" }
 tempfile.workspace = true

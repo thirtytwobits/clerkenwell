@@ -955,10 +955,10 @@ version = "0.28.0"
 dependencies = [
  "anyhow",
  "cap-std",
- "clapham",
  "clerkenwell-fs-kernel",
  "clerkenwell-fs-upgrades",
  "clerkenwell-fs-workspace",
+ "clerkenwell-operations",
  "schemars 1.2.3",
  "serde",
  "serde_json",

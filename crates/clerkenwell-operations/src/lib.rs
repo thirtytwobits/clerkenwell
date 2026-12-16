@@ -14,11 +14,13 @@
 //! JSON, and [`catalogue`] makes the one of a running server. A front end
 //! that converts typed input itself implements [`Visit`] and takes each
 //! [`TypedOperation`] from [`document_operations`] and [`recovery_operations`].
+//! Another crate offers its own operations to the same front ends by giving
+//! a [`Visit`] each [`TypedOperation`] it makes.
 //!
 //! The front end authenticates each call and gives the operation its
-//! [`Caller`](clerkenwell_session::Caller); no operation takes a principal
-//! as a parameter. A call no principal makes is refused with
-//! [`Refusal::unauthenticated`]. Before a call of a [`Kind::Document`]
+//! [`Caller`](clerkenwell_session::Caller) in a [`Call`]; no operation takes
+//! a principal as a parameter. Every operation of this crate refuses a call
+//! no principal makes with [`Refusal::unauthenticated`], before it runs. Before a call of a [`Kind::Document`]
 //! operation, the front end asks the application whether the caller may
 //! reach each [`DocumentScope`] the input names, and refuses one it may not
 //! with [`Refusal::forbidden`]. An operation that reaches a store first has
@@ -108,8 +110,8 @@ pub fn document_operations(
     authoring: AuthoringStates,
     host: Arc<dyn OperationsHost>,
     visit: &mut impl Visit,
-) {
-    documents::visit(visit, authoring, host);
+) -> Result<(), CatalogueError> {
+    documents::visit(visit, authoring, host)
 }
 
 /// Gives `visit` the name and the input type of each operation
@@ -125,8 +127,8 @@ pub fn recovery_operations(
     stores: CollaborationStores,
     host: Arc<dyn OperationsHost>,
     visit: &mut impl Visit,
-) {
-    recovery::visit(visit, stores, host);
+) -> Result<(), CatalogueError> {
+    recovery::visit(visit, stores, host)
 }
 
 /// One operation per projection, mutation and command of `server`'s
@@ -149,8 +151,8 @@ pub fn catalogue<A: GeneratedHost>(
 ) -> Result<Catalogue, CatalogueError> {
     let mut catalogue = Catalogue::new();
     if let Some(authoring) = server.application().authoring_states() {
-        document_operations(authoring.clone(), host.clone(), &mut catalogue);
-        recovery_operations(authoring.stores().clone(), host, &mut catalogue);
+        document_operations(authoring.clone(), host.clone(), &mut catalogue)?;
+        recovery_operations(authoring.stores().clone(), host, &mut catalogue)?;
     }
     for entry in generated_operations(server)? {
         catalogue.add(entry)?;

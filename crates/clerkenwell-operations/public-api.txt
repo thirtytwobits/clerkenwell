@@ -1,14 +1,17 @@
 # The public API of clerkenwell_operations. Written by `cargo run -p clerkenwell-public-api`.
 # Types named from: clerkenwell_axum, clerkenwell_events, clerkenwell_schema, clerkenwell_session, clerkenwell_store, schemars, serde, serde_json
 
-struct clerkenwell_operations::Call
+struct clerkenwell_operations::Call { .. }
 impl fmt::Debug for clerkenwell_operations::Call
-field clerkenwell_operations::Call::caller: Caller
+fn clerkenwell_operations::Call::caller(&self) -> Result<&Caller, Refusal>
 field clerkenwell_operations::Call::cancelled: Pin<Box<dyn Future<Output = ()> + Send>>
 fn clerkenwell_operations::Call::cancelled(mut self, cancelled: impl Future<Output = ()> + Send + 'static) -> Self
 fn clerkenwell_operations::Call::new(caller: Caller) -> Self
+field clerkenwell_operations::Call::preview: bool
+fn clerkenwell_operations::Call::preview(mut self, preview: bool) -> Self
 field clerkenwell_operations::Call::records: Records
 fn clerkenwell_operations::Call::records(mut self, records: Records) -> Self
+fn clerkenwell_operations::Call::unattributed() -> Self
 type clerkenwell_operations::CallFuture<O> = Pin<Box<dyn Future<Output = Result<O, Refusal>> + Send>>
 struct clerkenwell_operations::Catalogue { .. }
 derive clerkenwell_operations::Catalogue: Clone, Debug, Default
@@ -70,6 +73,7 @@ derive clerkenwell_operations::Kind: Clone, Copy, Debug, Deserialize, Eq, Hash, 
 variant clerkenwell_operations::Kind::Document
 variant clerkenwell_operations::Kind::Generated
 variant clerkenwell_operations::Kind::Recovery
+variant clerkenwell_operations::Kind::Workspace
 const clerkenwell_operations::NAMESPACE: &str
 struct clerkenwell_operations::Operation
 derive clerkenwell_operations::Operation: Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize
@@ -80,6 +84,8 @@ field clerkenwell_operations::Operation::input: Map<String, Value>
 field clerkenwell_operations::Operation::kind: Kind
 field clerkenwell_operations::Operation::name: String
 field clerkenwell_operations::Operation::output: Map<String, Value>
+field clerkenwell_operations::Operation::positional: Vec<String>
+field clerkenwell_operations::Operation::preview: bool
 field clerkenwell_operations::Operation::refusals: BTreeMap<String, Category>
 field clerkenwell_operations::Operation::scope: String
 field clerkenwell_operations::Operation::streams: bool
@@ -117,19 +123,25 @@ struct clerkenwell_operations::TypedOperation<I, O> { .. }
 impl<I, O> impl Clone for clerkenwell_operations::TypedOperation<I, O>
 impl<I, O> fn clerkenwell_operations::TypedOperation::call(&self, call: Call, input: I) -> CallFuture<O>
 impl<I, O> fn clerkenwell_operations::TypedOperation::documents(&self, input: &I) -> Vec<DocumentScope>
+impl<I, O> fn clerkenwell_operations::TypedOperation::idempotent(mut self, idempotent: bool) -> Self
+impl<I: JsonSchema, O: JsonSchema> fn clerkenwell_operations::TypedOperation::new<F, Fut>(name: &str, description: &str, kind: Kind, effect: Effect, scope: &str, run: F) -> Self where F: Fn(Call, I) -> Fut + Send + Sync + 'static, Fut: Future<Output = Result<O, Refusal>> + Send + 'static,
 impl<I, O> fn clerkenwell_operations::TypedOperation::operation(&self) -> &Operation
+impl<I, O> fn clerkenwell_operations::TypedOperation::positional(mut self, properties: impl IntoIterator<Item = impl Into<String>>) -> Self
+impl<I, O> fn clerkenwell_operations::TypedOperation::previews(mut self) -> Self
+impl<I, O> fn clerkenwell_operations::TypedOperation::refusal(mut self, code: &str, category: Category) -> Self
+impl<I, O> fn clerkenwell_operations::TypedOperation::streams(mut self) -> Self
 struct clerkenwell_operations::Unavailable
 derive clerkenwell_operations::Unavailable: Clone, Debug, PartialEq
 field clerkenwell_operations::Unavailable::details: Option<Value>
 field clerkenwell_operations::Unavailable::message: String
 fn clerkenwell_operations::Unavailable::new(message: impl Into<String>) -> Self
 trait clerkenwell_operations::Visit
-fn clerkenwell_operations::Visit::operation<I, O>(&mut self, operation: TypedOperation<I, O>) where I: JsonSchema + DeserializeOwned + Send + 'static, O: JsonSchema + Serialize + Send + 'static
+fn clerkenwell_operations::Visit::operation<I, O>(&mut self, operation: TypedOperation<I, O>) -> Result<(), CatalogueError> where I: JsonSchema + DeserializeOwned + Send + 'static, O: JsonSchema + Serialize + Send + 'static
 trait clerkenwell_operations::VisitInputs
 fn clerkenwell_operations::VisitInputs::input<I>(&mut self, operation: &'static str) where I: DocumentInput + schemars::JsonSchema + serde::de::DeserializeOwned + Send + 'static
 fn clerkenwell_operations::catalogue<A: GeneratedHost>(server: &Arc<ProjectionServer<A>>, host: Arc<dyn OperationsHost>) -> Result<Catalogue, CatalogueError>
 fn clerkenwell_operations::document_inputs(visit: &mut impl VisitInputs)
-fn clerkenwell_operations::document_operations(authoring: AuthoringStates, host: Arc<dyn OperationsHost>, visit: &mut impl Visit)
+fn clerkenwell_operations::document_operations(authoring: AuthoringStates, host: Arc<dyn OperationsHost>, visit: &mut impl Visit) -> Result<(), CatalogueError>
 struct clerkenwell_operations::documents::CreateInput
 derive clerkenwell_operations::documents::CreateInput: Clone, Debug, Deserialize, JsonSchema, Serialize
 impl DocumentInput for clerkenwell_operations::documents::CreateInput
@@ -313,4 +325,4 @@ field clerkenwell_operations::recovery::StoredDocument::store: String
 struct clerkenwell_operations::recovery::Stores
 derive clerkenwell_operations::recovery::Stores: Clone, Debug, Deserialize, JsonSchema, Serialize
 field clerkenwell_operations::recovery::Stores::stores: Vec<String>
-fn clerkenwell_operations::recovery_operations(stores: CollaborationStores, host: Arc<dyn OperationsHost>, visit: &mut impl Visit)
+fn clerkenwell_operations::recovery_operations(stores: CollaborationStores, host: Arc<dyn OperationsHost>, visit: &mut impl Visit) -> Result<(), CatalogueError>

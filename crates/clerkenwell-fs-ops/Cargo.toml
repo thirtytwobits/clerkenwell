@@ -1,6 +1,6 @@
 [package]
 name = "clerkenwell-fs-ops"
-description = "Clerkenwell's workspace, upgrade, recovery and journal operations, contributed to Clapham"
+description = "Clerkenwell's workspace, upgrade, recovery and journal operations"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,7 +11,6 @@ publish = false
 [dependencies]
 anyhow.workspace = true
 cap-std.workspace = true
-clapham.workspace = true
 schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -19,6 +18,7 @@ tokio.workspace = true
 clerkenwell-fs-kernel = { path = "../clerkenwell-fs-kernel" }
 clerkenwell-fs-upgrades = { path = "../clerkenwell-fs-upgrades" }
 clerkenwell-fs-workspace = { path = "../clerkenwell-fs-workspace" }
+clerkenwell-operations = { path = "../clerkenwell-operations" }
 
 [dev-dependencies]
 tempfile.workspace = true

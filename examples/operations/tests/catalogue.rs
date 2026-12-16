@@ -382,6 +382,32 @@ fn the_document_inputs_are_the_inputs_of_the_document_operations() {
     assert_eq!(inputs.0, operations);
 }
 
+#[tokio::test]
+async fn a_call_no_principal_makes_is_refused_before_the_operation_runs() {
+    let catalogue = tasks();
+    let inputs = [
+        (
+            "clerkenwell.document.get",
+            json!({ "entity": "Task", "id": "task-1" }),
+        ),
+        ("clerkenwell.recovery.stores", json!({})),
+        ("tasks.tasks.list", json!({})),
+    ];
+
+    for (name, input) in inputs {
+        let refused = catalogue
+            .entry(name)
+            .expect("the operation")
+            .call(Call::unattributed(), input)
+            .await
+            .expect_err("the call is refused");
+
+        assert_eq!(refused.code, "unauthenticated", "{name}");
+        assert_eq!(refused.category, Category::Refused, "{name}");
+        assert_eq!(refused.dispatch, Dispatch::NotDispatched, "{name}");
+    }
+}
+
 #[test]
 fn clapham_is_contributed_each_operation_as_the_catalogue_describes_it() {
     let catalogue = tasks();

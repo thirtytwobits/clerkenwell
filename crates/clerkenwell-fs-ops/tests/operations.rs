@@ -1,9 +1,8 @@
 //! Copyright (c) Scott A Dixon
 //!
-//! Clerkenwell's filesystem operations, called through Clapham's shared runner over the memory adapters
-//! and over a workspace's files. Every behaviour runs against both.
+//! Clerkenwell's filesystem operations, called through a catalogue over the memory adapters and
+//! over a workspace's files. Every behaviour runs against both.
 
-use clapham::{Bounds, Cancellation, Category, ComposedSet, OAuthContext, RecordSink, Refusal};
 use clerkenwell_fs_kernel::durability::{write_synced, WriteDurability};
 use clerkenwell_fs_kernel::journals::Journal;
 use clerkenwell_fs_kernel::leases::FileLeases;
@@ -15,6 +14,7 @@ use clerkenwell_fs_ops::{
     codes, Entity, FileWorkspace, FormatStatus, Lease, MemoryLock, MemoryWorkspace, Workspace,
     WorkspaceOps,
 };
+use clerkenwell_operations::{Call, Catalogue, Category, Dispatch, Kind, Refusal};
 use serde_json::{json, Value};
 use std::any::Any;
 use std::collections::BTreeMap;
@@ -61,9 +61,9 @@ type Write = Box<dyn Fn(&str, &[u8])>;
 /// Reads a document as it is in the workspace.
 type Read = Box<dyn Fn(&str) -> Option<Vec<u8>>>;
 
-/// A workspace, its operations composed, and the means to change it behind their back.
+/// A workspace, its operations, and the means to change it behind their back.
 struct Rig {
-    set: ComposedSet,
+    set: Catalogue,
     root: String,
     store: Arc<dyn LocalStore>,
     write: Write,
@@ -73,13 +73,30 @@ struct Rig {
     _directories: Vec<tempfile::TempDir>,
 }
 
-fn compose(lease: Lease, workspace: Arc<dyn Workspace>, store: Arc<dyn LocalStore>) -> ComposedSet {
-    let ops = WorkspaceOps::new(lease, workspace, store)
+fn catalogue(lease: Lease, workspace: Arc<dyn Workspace>, store: Arc<dyn LocalStore>) -> Catalogue {
+    let mut catalogue = Catalogue::new();
+    WorkspaceOps::new(lease, workspace, store)
         .entity(Entity::new("note", "notes", note_format))
         .upgrade(UPGRADE, to_format_2)
         .unwrap()
-        .journal(PRODUCT_JOURNAL);
-    clapham::compose([ops.contribution()], Bounds::default()).unwrap()
+        .journal(PRODUCT_JOURNAL)
+        .operations(&mut catalogue)
+        .unwrap();
+    catalogue
+}
+
+/// Calls `name` of `catalogue` as a front end does, by no principal.
+async fn call(
+    catalogue: &Catalogue,
+    name: &str,
+    input: Value,
+    preview: bool,
+) -> Result<Value, Refusal> {
+    catalogue
+        .entry(name)
+        .expect("the operation")
+        .call(Call::unattributed().preview(preview), input)
+        .await
 }
 
 fn memory() -> Rig {
@@ -88,7 +105,7 @@ fn memory() -> Rig {
     let lock = MemoryLock::new();
     let (written, read) = (workspace.clone(), workspace.clone());
     Rig {
-        set: compose(
+        set: catalogue(
             Lease::in_process_memory(lock.clone()),
             workspace,
             store.clone(),
@@ -120,7 +137,7 @@ fn files() -> Rig {
     let path = root.path().to_path_buf();
     let (written, read, held) = (path.clone(), path.clone(), path.clone());
     Rig {
-        set: compose(Lease::in_process(&path), workspace, store.clone()),
+        set: catalogue(Lease::in_process(&path), workspace, store.clone()),
         root: path.display().to_string(),
         store,
         write: Box::new(move |relative, bytes| {
@@ -136,48 +153,13 @@ fn rigs() -> [Rig; 2] {
     [memory(), files()]
 }
 
-fn grant(scopes: &[&str]) -> OAuthContext {
-    OAuthContext::from_verified(
-        "https://issuer.test",
-        "filesystem",
-        "operator",
-        scopes.iter().copied(),
-    )
-}
-
-fn operator() -> OAuthContext {
-    grant(&[WORKSPACE_READ, WORKSPACE_ADMIN, JOURNALS_READ])
-}
-
 impl Rig {
-    async fn call_as(
-        &self,
-        auth: OAuthContext,
-        name: &str,
-        input: Value,
-        preview: bool,
-    ) -> Result<Value, Refusal> {
-        let outcome = self
-            .set
-            .call(
-                &self.set.all(),
-                auth,
-                name,
-                input,
-                RecordSink::default(),
-                Cancellation::new(),
-                preview,
-            )
-            .await?;
-        Ok(outcome.result.expect("a structured result"))
-    }
-
     async fn call(&self, name: &str, input: Value) -> Result<Value, Refusal> {
-        self.call_as(operator(), name, input, false).await
+        call(&self.set, name, input, false).await
     }
 
     async fn preview(&self, name: &str, input: Value) -> Result<Value, Refusal> {
-        self.call_as(operator(), name, input, true).await
+        call(&self.set, name, input, true).await
     }
 
     fn seed(&self) {
@@ -330,15 +312,14 @@ async fn a_document_newer_than_the_engine_knows_refuses_every_upgrade() {
         rig.seed();
         (rig.write)("notes/newer.json", &note(3, "newer"));
         for preview in [true, false] {
-            let refused = rig
-                .call_as(
-                    operator(),
-                    "filesystem.workspace.upgrade",
-                    json!({ "upgrade": UPGRADE }),
-                    preview,
-                )
-                .await
-                .unwrap_err();
+            let refused = call(
+                &rig.set,
+                "filesystem.workspace.upgrade",
+                json!({ "upgrade": UPGRADE }),
+                preview,
+            )
+            .await
+            .unwrap_err();
             assert_eq!(refused.code, codes::DOCUMENT_NEWER);
             assert_eq!(refused.category, Category::Conflict);
             assert_eq!(
@@ -384,7 +365,7 @@ async fn every_operation_is_refused_while_another_engine_holds_the_workspace() {
             let refused = rig.call(name, input.clone()).await.unwrap_err();
             assert_eq!(refused.code, codes::WORKSPACE_HELD, "{name}");
             assert_eq!(refused.category, Category::Unavailable, "{name}");
-            assert_eq!(refused.category.exit_code(), 69, "{name}");
+            assert_eq!(refused.dispatch, Dispatch::NotDispatched, "{name}");
             assert!(refused.retryable, "{name}");
         }
         drop(held);
@@ -399,62 +380,55 @@ async fn a_daemon_runs_operations_under_the_lease_it_holds() {
     let lock = MemoryLock::new();
     let workspace = Arc::new(MemoryWorkspace::new("memory").directory("note", "notes"));
     let store: Arc<dyn LocalStore> = Arc::new(MemoryLocalStore::new());
-    let daemon = compose(
+    let daemon = catalogue(
         Lease::daemon(lock.acquire().unwrap()),
         workspace.clone(),
         store.clone(),
     );
-    let outcome = daemon
-        .call(
-            &daemon.all(),
-            operator(),
-            "filesystem.workspace.status",
-            json!({}),
-            RecordSink::default(),
-            Cancellation::new(),
-            false,
-        )
+    let status = call(&daemon, "filesystem.workspace.status", json!({}), false)
         .await
         .unwrap();
-    assert_eq!(outcome.result.unwrap()["holder"], "daemon");
-    let in_process = compose(Lease::in_process_memory(lock), workspace, store);
-    let refused = in_process
-        .call(
-            &in_process.all(),
-            operator(),
-            "filesystem.workspace.status",
-            json!({}),
-            RecordSink::default(),
-            Cancellation::new(),
-            false,
-        )
+    assert_eq!(status["holder"], "daemon");
+    let in_process = catalogue(Lease::in_process_memory(lock), workspace, store);
+    let refused = call(&in_process, "filesystem.workspace.status", json!({}), false)
         .await
         .unwrap_err();
     assert_eq!(refused.code, codes::WORKSPACE_HELD);
 }
 
-#[tokio::test]
-async fn upgrades_and_recovery_need_the_admin_scope() {
-    for rig in rigs() {
-        rig.seed();
-        let reader = grant(&[WORKSPACE_READ, JOURNALS_READ]);
-        for (name, input) in [
-            (
-                "filesystem.workspace.upgrade",
-                json!({ "upgrade": UPGRADE }),
-            ),
-            ("filesystem.workspace.recover", json!({})),
-        ] {
-            let refused = rig
-                .call_as(reader.clone(), name, input, false)
-                .await
-                .unwrap_err();
-            assert_eq!(refused.code, "insufficient_scope", "{name}");
-        }
-        rig.call_as(reader, "filesystem.workspace.status", json!({}), false)
-            .await
-            .unwrap();
-        assert_eq!((rig.read)("notes/old.json").unwrap(), note(1, "old"));
+#[test]
+fn each_operation_requires_the_scope_of_what_it_does() {
+    let rig = memory();
+    let scopes = rig
+        .set
+        .entries()
+        .iter()
+        .map(|entry| {
+            let operation = entry.operation();
+            (operation.name.as_str(), operation.scope.as_str())
+        })
+        .collect::<BTreeMap<_, _>>();
+    assert_eq!(
+        scopes,
+        BTreeMap::from([
+            ("filesystem.workspace.status", WORKSPACE_READ),
+            ("filesystem.workspace.documents", WORKSPACE_READ),
+            ("filesystem.workspace.upgrade", WORKSPACE_ADMIN),
+            ("filesystem.workspace.recover", WORKSPACE_ADMIN),
+            ("filesystem.journals.list", JOURNALS_READ),
+        ])
+    );
+}
+
+#[test]
+fn only_the_upgrade_previews_and_it_takes_its_upgrade_by_position() {
+    let rig = memory();
+    for entry in rig.set.entries() {
+        let operation = entry.operation();
+        let upgrade = operation.name == "filesystem.workspace.upgrade";
+        assert_eq!(operation.preview, upgrade, "{}", operation.name);
+        let positional: &[&str] = if upgrade { &["upgrade"] } else { &[] };
+        assert_eq!(operation.positional, positional, "{}", operation.name);
     }
 }
 
@@ -483,19 +457,17 @@ async fn journals_list_names_each_record_of_each_listed_journal() {
 #[tokio::test]
 async fn every_operation_declares_filesystem_refusals_and_runs_against_the_workspace() {
     let rig = memory();
-    let ours = rig
-        .set
-        .operations()
-        .filter(|operation| operation.name.as_str().starts_with("filesystem."))
-        .collect::<Vec<_>>();
+    let ours = rig.set.entries();
     assert_eq!(ours.len(), 5);
     let declared = codes::ALL
         .iter()
         .map(|code| (code.to_string(), codes::category(code).unwrap()))
         .collect::<BTreeMap<_, _>>();
-    for operation in ours {
-        assert_eq!(operation.refusals, declared, "{}", operation.name.as_str());
-        assert_eq!(operation.locality, clapham::Locality::Workspace);
+    for entry in ours {
+        let operation = entry.operation();
+        assert!(operation.name.starts_with("filesystem."));
+        assert_eq!(operation.refusals, declared, "{}", operation.name);
+        assert_eq!(operation.kind, Kind::Workspace);
     }
 }
 
@@ -539,32 +511,17 @@ async fn recovery_finishes_an_upgrade_a_stop_interrupted() {
             .directory("note", notes),
     );
     let store: Arc<dyn LocalStore> = FileLocalStore::open(data.path(), DURABILITY).unwrap();
-    let set = compose(Lease::in_process(root.path()), workspace, store);
-    let all = set.all();
-    let call = |name: &'static str| {
-        set.call(
-            &all,
-            operator(),
-            name,
-            json!({}),
-            RecordSink::default(),
-            Cancellation::new(),
-            false,
-        )
-    };
+    let set = catalogue(Lease::in_process(root.path()), workspace, store);
+    let recover = || call(&set, "filesystem.workspace.recover", json!({}), false);
     for preview in [true, false] {
-        let refused = set
-            .call(
-                &all,
-                operator(),
-                "filesystem.workspace.upgrade",
-                json!({ "upgrade": UPGRADE }),
-                RecordSink::default(),
-                Cancellation::new(),
-                preview,
-            )
-            .await
-            .unwrap_err();
+        let refused = call(
+            &set,
+            "filesystem.workspace.upgrade",
+            json!({ "upgrade": UPGRADE }),
+            preview,
+        )
+        .await
+        .unwrap_err();
         assert_eq!(refused.code, codes::UPGRADE_PENDING);
         assert_eq!(refused.category, Category::Conflict);
         assert_eq!(
@@ -572,18 +529,16 @@ async fn recovery_finishes_an_upgrade_a_stop_interrupted() {
             json!(["interrupted"])
         );
     }
-    let recovered = call("filesystem.workspace.recover").await.unwrap();
     assert_eq!(
-        recovered.result.unwrap(),
+        recover().await.unwrap(),
         json!({ "finished": ["interrupted"], "discarded": [] })
     );
     assert_eq!(
         std::fs::read(root.path().join("notes/old.json")).unwrap(),
         upgraded
     );
-    let again = call("filesystem.workspace.recover").await.unwrap();
     assert_eq!(
-        again.result.unwrap(),
+        recover().await.unwrap(),
         json!({ "finished": [], "discarded": [] })
     );
 }
