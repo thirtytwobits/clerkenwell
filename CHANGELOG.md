@@ -29,7 +29,8 @@
   files (#232). `create` takes unused storage, registers the working storage in a
   `CollaborationStores` and seals the files at the store's first state. `write_files` copies the
   working storage's changes into the files from the position the files reached, after checking
-  that the files hold the seal last agreed and no mark of another writer. `status` reports the
+  that the files hold the seal last agreed and no mark of another writer, and that sealed files
+  hold the state their seal names. `status` reports the
   files as `Sealed`, `Current` or `Behind`, and why the last write failed. `WorkingStorage` and
   `PortableStorage` are the ports of the two storages: `SqliteCollaborationStorage` is a
   `WorkingStorage`, and `FileCollaborationStorage` is a `PortableStorage` that keeps the seal

@@ -148,7 +148,10 @@ pub enum PortableAgreement {
 /// What [`PortableStore::status`] reports.
 #[derive(Debug, Clone)]
 pub struct PortableStatus {
-    /// How far the files agree with the working storage.
+    /// How far the files agree with the working storage, by the working
+    /// storage's record of them. The record is of the last write that
+    /// succeeded: while `failure` holds a refusal as
+    /// `portable_files_changed`, the files are not what the record says.
     pub agreement: PortableAgreement,
     /// Why the last [`PortableStore::write_files`] failed. A write that
     /// succeeds clears it.
@@ -179,11 +182,12 @@ impl PortableStore {
     /// state.
     ///
     /// Both storages must be unused: `local` holds no envelope, no entry in
-    /// its change log and no record, and `files` holds no envelope, no seal
-    /// and no mark. A storage in use is refused with
-    /// `portable_storage_in_use`, and so is a name `stores` holds with
+    /// its change log and no record, and `files` holds no envelope, no entry
+    /// in its change log, no seal and no mark. A storage in use is refused
+    /// with `portable_storage_in_use`, and so is a name `stores` holds with
     /// `collaboration_store_registered`. A refusal writes to neither
-    /// storage.
+    /// storage. `stores` holds the store only once the seal and the record
+    /// are written, and creations in one set run one at a time.
     pub fn create(
         stores: &CollaborationStores,
         name: &str,
@@ -192,41 +196,39 @@ impl PortableStore {
     ) -> StoreResult<Self> {
         let local: Arc<dyn WorkingStorage> = Arc::new(local);
         let files: Arc<dyn PortableStorage> = Arc::new(files);
-        if holds_envelopes(local.as_ref(), stores.plans)? {
-            return Err(in_use("the working storage holds documents"));
-        }
-        if !local.change_log(0, 1)?.is_empty() {
-            return Err(in_use("the working storage holds a change log"));
-        }
-        if local.record()?.is_some() {
-            return Err(in_use("the working storage holds a record of other files"));
-        }
-        if holds_envelopes(files.as_ref(), stores.plans)? {
-            return Err(in_use("the files hold documents"));
-        }
-        if files.seal()?.is_some() || files.mark()?.is_some() {
-            return Err(in_use("the files hold another store"));
-        }
-        let digest = digest::of_storage(files.as_ref(), stores.plans)?;
-        if digest != digest::of_storage(local.as_ref(), stores.plans)? {
-            return Err(in_use("the two storages hold different states"));
-        }
-        let seal = encoded(&Seal {
-            format: FORMAT,
-            store: name.to_string(),
-            identity: uuid::Uuid::new_v4().to_string(),
-            digest,
-            predecessor: None,
-        })?;
-        let record = encoded(&Record {
-            format: FORMAT,
-            seal: sha256_hex(&seal),
-            cursor: 0,
-            marked: false,
-        })?;
-
-        let service = stores.register_shared(name, local.clone())?;
-        let written = (|| {
+        let plans = stores.plans;
+        let service = stores.register_once(name, local.clone(), || {
+            if holds_envelopes(local.as_ref(), plans)? {
+                return Err(in_use("the working storage holds documents"));
+            }
+            if !local.change_log(0, 1)?.is_empty() {
+                return Err(in_use("the working storage holds a change log"));
+            }
+            if local.record()?.is_some() {
+                return Err(in_use("the working storage holds a record of other files"));
+            }
+            if holds_envelopes(files.as_ref(), plans)? {
+                return Err(in_use("the files hold documents"));
+            }
+            if !files.change_log(0, 1)?.is_empty() {
+                return Err(in_use("the files hold a change log"));
+            }
+            if files.seal()?.is_some() || files.mark()?.is_some() {
+                return Err(in_use("the files hold another store"));
+            }
+            let seal = encoded(&Seal {
+                format: FORMAT,
+                store: name.to_string(),
+                identity: uuid::Uuid::new_v4().to_string(),
+                digest: digest::of_storage(files.as_ref(), plans)?,
+                predecessor: None,
+            })?;
+            let record = encoded(&Record {
+                format: FORMAT,
+                seal: sha256_hex(&seal),
+                cursor: 0,
+                marked: false,
+            })?;
             if !files.compare_and_seal(None, &seal)? {
                 return Err(changed("the files gained a seal as the store was created"));
             }
@@ -234,11 +236,7 @@ impl PortableStore {
                 return Err(in_use("the working storage gained a record"));
             }
             Ok(())
-        })();
-        if let Err(error) = written {
-            stores.forget(name);
-            return Err(error);
-        }
+        })?;
         Ok(Self {
             service,
             local,
@@ -258,7 +256,9 @@ impl PortableStore {
     /// Before it writes, checks that the files hold the seal the working
     /// storage last agreed and no mark of another working storage, and
     /// refuses with `portable_files_changed` when they do not. Sealed files
-    /// take the working storage's mark before their first change. The copy
+    /// must hold the state their seal names, by its digest, and take the
+    /// working storage's mark before their first change. Files this working
+    /// storage has marked must still hold its mark. The copy
     /// then follows the working storage's change log from the position the
     /// files reached, which is recorded only once the copy has succeeded: a
     /// write that fails is run again and skips no change.
@@ -284,20 +284,33 @@ impl PortableStore {
             database: self.local.identity()?,
             seal: record.seal.clone(),
         })?;
-        let marked = match self.files.mark()? {
-            None => false,
-            Some(held) if held == mark => true,
-            Some(_) => return Err(changed("they hold the mark of another writer")),
-        };
-        if !marked && self.service.log_end()? == record.cursor {
-            return Ok(());
-        }
-        if !marked && !self.files.compare_and_mark(None, &mark)? {
-            return Err(changed("they gained a mark as this writer marked them"));
+        let held = self.files.mark()?;
+        if held.as_ref().is_some_and(|held| *held != mark) {
+            return Err(changed("they hold the mark of another writer"));
         }
         let kept = if record.marked {
+            if held.is_none() {
+                return Err(changed("they lost the mark of this writer"));
+            }
             kept
         } else {
+            if held.is_none() && self.service.log_end()? == record.cursor {
+                return Ok(());
+            }
+            let sealed: Seal = sealed
+                .as_deref()
+                .and_then(|sealed| serde_json::from_slice(sealed).ok())
+                .filter(|seal: &Seal| seal.format == FORMAT)
+                .ok_or_else(|| changed("their seal cannot be read"))?;
+            if digest::of_storage(self.files.as_ref(), self.service.plans)? != sealed.digest {
+                return Err(changed("they do not hold the state their seal names"));
+            }
+            // A mark the files already hold is of a write that stopped before
+            // the record said so, and is written again: the write that made
+            // it may not have made it durable.
+            if !self.files.compare_and_mark(held.as_deref(), &mark)? {
+                return Err(changed("their mark changed as this writer marked them"));
+            }
             record.marked = true;
             self.keep(&kept, &record)?
         };

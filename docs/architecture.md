@@ -169,10 +169,12 @@ state of the store by its digest and names the seal before it, and, while a work
 writes changes after that state, a mark, which names the working storage and the seal it started
 from. The working storage holds its own identity and a record of the seal it last agreed and the
 position in its change log the files have reached. `PortableStore::create` takes unused storage
-and a name its `CollaborationStores` does not hold, and seals the files at the store's first state.
+and a name its `CollaborationStores` does not hold, seals the files at the store's first state, and
+registers the store once the seal and the record are written.
 `write_files` refuses with `portable_files_changed` unless the files hold the agreed seal and no
-mark of another writer, marks sealed files before it changes them, and then keeps the copy as
-`copy_to` does. The position is recorded once the copy succeeds, so a write that failed is run
+mark of another writer. Sealed files must hold the state their seal names, and take the mark
+before they change; files the working storage has marked must still hold its mark. The write
+then keeps the copy as `copy_to` does. The position is recorded once the copy succeeds, so a write that failed is run
 again from the position before it. One write of a store's files runs at a time, and edits through
 `PortableStore::service` do not wait for a write. `status` reports `Behind` while the working
 storage holds changes the files lack, `Current` once the files hold every change under the mark,

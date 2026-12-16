@@ -104,7 +104,7 @@ fn a_store_created_in_unused_storage_is_registered_and_sealed() {
 #[test]
 fn creation_in_used_storage_is_refused_and_changes_nothing() {
     type Use = fn(&MemoryStorage, &MemoryStorage);
-    let cases: [(&str, Use); 6] = [
+    let cases: [(&str, Use); 7] = [
         ("a document in the working storage", |local, _| {
             let document = note("a");
             local
@@ -128,6 +128,14 @@ fn creation_in_used_storage_is_refused_and_changes_nothing() {
                 .compare_and_swap(&note("a"), None, b"kept", &[])
                 .unwrap()
                 .expect("a swap over no envelope is kept");
+        }),
+        ("a change log in the files", |_, files| {
+            let document = note("a");
+            let version = files
+                .compare_and_swap(&document, None, b"kept", &[])
+                .unwrap()
+                .expect("a swap over no envelope is kept");
+            assert!(files.compare_and_remove(&document, &version).unwrap());
         }),
         ("a seal in the files", |_, files| {
             assert!(files.compare_and_seal(None, b"seal").unwrap());
@@ -240,10 +248,18 @@ struct Gate {
     /// How many writes are inside the port, and the most there have been.
     inside: usize,
     most_inside: usize,
+    /// Whether every write of the seal fails.
+    fail_seals: bool,
+    /// Whether the port reports no mark, whatever it keeps.
+    lose_mark: bool,
+    /// How many marks the port has kept.
+    marks_kept: usize,
+    /// Whether the next write of the record fails.
+    fail_next_record: bool,
 }
 
-/// Portable files over a [`MemoryStorage`] whose writes of envelopes a test
-/// stalls, fails and counts.
+/// A working storage or portable files over a [`MemoryStorage`], whose writes
+/// a test stalls, fails and counts.
 #[derive(Debug, Clone, Default)]
 struct Gated {
     kept: MemoryStorage,
@@ -280,6 +296,10 @@ impl Gated {
 
     fn most_inside(&self) -> usize {
         self.gate.0.lock().unwrap().most_inside
+    }
+
+    fn gate(&self) -> std::sync::MutexGuard<'_, Gate> {
+        self.gate.0.lock().unwrap()
     }
 }
 
@@ -380,15 +400,40 @@ impl PortableStorage for Gated {
     }
 
     fn compare_and_seal(&self, expected: Option<&[u8]>, bytes: &[u8]) -> StoreResult<bool> {
+        if self.gate().fail_seals {
+            return Err(StoreError::internal("The files kept no seal."));
+        }
         self.kept.compare_and_seal(expected, bytes)
     }
 
     fn mark(&self) -> StoreResult<Option<Vec<u8>>> {
+        if self.gate().lose_mark {
+            return Ok(None);
+        }
         self.kept.mark()
     }
 
     fn compare_and_mark(&self, expected: Option<&[u8]>, bytes: &[u8]) -> StoreResult<bool> {
-        self.kept.compare_and_mark(expected, bytes)
+        let kept = self.kept.compare_and_mark(expected, bytes)?;
+        self.gate().marks_kept += usize::from(kept);
+        Ok(kept)
+    }
+}
+
+impl WorkingStorage for Gated {
+    fn identity(&self) -> StoreResult<String> {
+        self.kept.identity()
+    }
+
+    fn record(&self) -> StoreResult<Option<Vec<u8>>> {
+        self.kept.record()
+    }
+
+    fn compare_and_record(&self, expected: Option<&[u8]>, bytes: &[u8]) -> StoreResult<bool> {
+        if std::mem::take(&mut self.gate().fail_next_record) {
+            return Err(StoreError::internal("The working storage kept no record."));
+        }
+        self.kept.compare_and_record(expected, bytes)
     }
 }
 
@@ -504,12 +549,13 @@ fn a_failed_write_is_reported_until_a_write_run_again_copies_every_change() {
 }
 
 /// A write stops with `portable_files_changed`, and writes no envelope, when
-/// another writer has replaced the files' seal or mark, or marked files this
-/// store holds sealed. The status reports the conflict.
+/// another writer has replaced the files' seal or mark, marked files this
+/// store holds sealed, or put a document in sealed files. The status reports
+/// the conflict.
 #[test]
 fn a_write_stops_when_another_writer_changed_the_seal_or_the_mark() {
     type Change = fn(&MemoryStorage);
-    let cases: [(&str, bool, Change); 3] = [
+    let cases: [(&str, bool, Change); 4] = [
         ("a replaced seal", true, |files| {
             let seal = files.seal().unwrap();
             assert!(files
@@ -524,6 +570,20 @@ fn a_write_stops_when_another_writer_changed_the_seal_or_the_mark() {
         }),
         ("a mark on sealed files", false, |files| {
             assert!(files.compare_and_mark(None, b"another mark").unwrap());
+        }),
+        ("a document delivered to sealed files", false, |files| {
+            // The envelope of a note another store of the same name holds.
+            let elsewhere = MemoryStorage::default();
+            create(&support::open(&elsewhere), "delivered");
+            let document = note("delivered");
+            let delivered = elsewhere
+                .read(&elsewhere.source(&document))
+                .unwrap()
+                .expect("the note's envelope");
+            files
+                .compare_and_swap(&document, None, &delivered.bytes, &[])
+                .unwrap()
+                .expect("a swap over no envelope is kept");
         }),
     ];
     for (what, written_before, change) in cases {
@@ -546,4 +606,69 @@ fn a_write_stops_when_another_writer_changed_the_seal_or_the_mark() {
         let failure = status.failure.expect(what);
         assert_eq!(code(&failure), Some("portable_files_changed"), "{what}");
     }
+}
+
+/// A creation whose files keep no seal fails, registers no store and leaves
+/// the working storage holding what it held.
+#[test]
+fn a_creation_that_fails_registers_no_store() {
+    let stores = stores();
+    let (local, files) = (MemoryStorage::default(), Gated::default());
+    files.gate().fail_seals = true;
+    let held = contents(&local);
+
+    PortableStore::create(&stores, "notes", local.clone(), files.clone())
+        .expect_err("the files keep no seal");
+
+    assert!(stores.store("notes").is_none());
+    assert_eq!(contents(&local), held);
+    assert_eq!(files.kept.seal().unwrap(), None);
+}
+
+/// Files this store has marked that no longer hold a mark stop the write
+/// with `portable_files_changed`, whether or not the working storage holds a
+/// change to copy, and no envelope is written.
+#[test]
+fn a_write_stops_when_marked_files_lost_their_mark() {
+    for pending in [false, true] {
+        let stores = stores();
+        let (store, _, files) = gated(&stores, "notes");
+        create(store.service(), "a");
+        store.write_files().expect("a write that marks the files");
+        files.gate().lose_mark = true;
+        if pending {
+            create(store.service(), "b");
+        }
+        let held = envelopes(&files.kept);
+
+        let stopped = store.write_files().expect_err("the files lost their mark");
+
+        assert_eq!(code(&stopped), Some("portable_files_changed"));
+        assert_eq!(envelopes(&files.kept), held);
+    }
+}
+
+/// A write that stops after it marked the files and before the working
+/// storage recorded the mark is run again, and writes the mark again before
+/// it copies: the files keep the mark twice. The working storage fails one
+/// write of its record.
+#[test]
+fn a_mark_the_record_does_not_hold_is_written_again_before_the_copy() {
+    let stores = stores();
+    let (local, files) = (Gated::default(), Gated::default());
+    let store = PortableStore::create(&stores, "notes", local.clone(), files.clone())
+        .expect("a store in unused storage");
+    create(store.service(), "a");
+    local.gate().fail_next_record = true;
+
+    store
+        .write_files()
+        .expect_err("the working storage keeps no record");
+    assert_eq!(files.gate().marks_kept, 1);
+    assert!(envelopes(&files.kept).is_empty());
+
+    store.write_files().expect("the write run again");
+    assert_eq!(files.gate().marks_kept, 2);
+    assert_eq!(envelopes(&files.kept), envelopes(&local.kept));
+    assert_eq!(agreement(&store), PortableAgreement::Current);
 }

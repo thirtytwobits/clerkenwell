@@ -1042,6 +1042,19 @@ impl CollaborationStores {
         name: &str,
         storage: Arc<dyn CollaborationStoragePort>,
     ) -> StoreResult<CollaborationService> {
+        self.register_once(name, storage, || Ok(()))
+    }
+
+    /// Registers `storage` as the store `name` once `prepared` has succeeded,
+    /// and refuses a name the set already holds without running `prepared`.
+    /// The set gives the name to no other store, and the store to no caller,
+    /// until `prepared` has returned. `prepared` does not use the set.
+    fn register_once(
+        &self,
+        name: &str,
+        storage: Arc<dyn CollaborationStoragePort>,
+        prepared: impl FnOnce() -> StoreResult<()>,
+    ) -> StoreResult<CollaborationService> {
         let mut stores = self
             .stores
             .write()
@@ -1049,6 +1062,7 @@ impl CollaborationStores {
         if stores.contains_key(name) {
             return Err(registered(name));
         }
+        prepared()?;
         let service = self.service(name, storage);
         stores.insert(name.to_string(), service.clone());
         Ok(service)
