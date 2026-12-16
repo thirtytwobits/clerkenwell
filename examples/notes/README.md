@@ -29,6 +29,9 @@ Every writer is a principal and writes under a block of peers the store allocate
 
 Each step is a function in `src/lib.rs`; `tests/walkthrough.rs` checks each outcome.
 
+[Getting started](../../docs/getting-started.md) builds this application step by step, and
+`tests/guide.rs` checks that each code sample of that guide is a passage of the file it names.
+
 ## Server
 
 ```bash
