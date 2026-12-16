@@ -50,6 +50,8 @@
   and a test of the example refuses a code sample that is not a passage of the file it names.
 - The README states the project's status, shows how the crates and packages layer, and names
   the crates each kind of application depends on. Its table of terms is in `docs/concepts.md`.
+- `docs/concepts.md` follows an edit from a writer's replica through the store's checks, the
+  commit and the delivery to subscribers, and names the code of each refusal.
 
 ## 0.28.0
 
