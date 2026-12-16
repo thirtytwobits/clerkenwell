@@ -37,6 +37,12 @@ root against a second engine for as long as it is open. Within one engine, proce
 and each record of a data directory's local store. Two engines sharing a workspace or a data
 directory are outside this contract.
 
+The workspace lock is an advisory lock on the root directory of the workspace. When a process
+releases the workspace lock while the same process is starting a child process, the workspace lock
+remains held until the child process has started. An engine that fails to obtain the workspace
+lock immediately after another engine released the workspace lock receives `workspace_held`. The
+engine retries the request.
+
 The data directory and the workspace belong to whoever runs the engine. Clerkenwell checks a path
 when it opens, resolves or names it. After that, a change the owner makes is the owner's: for
 example, a directory replaced by a link while the engine runs. Clerkenwell does not defend
@@ -396,11 +402,13 @@ removes each envelope the stopped write removes, before it writes. Until then, a
 some of the stopped write's envelopes changed and others not. A read of the log takes the same
 lock and changes nothing.
 
-`FileCollaborationStorage::held` takes the root for one process. The hold is an exclusive
-advisory lock on the root directory itself: the root gains no file, and the operating system
-releases the hold when the process exits. While a storage holds a root, a second hold on the root
-is refused with `workspace_held`. The lock is of the machine the process runs on, and a file
-system that another machine also mounts may not carry it to that machine.
+`FileCollaborationStorage::held` obtains the workspace lock on the root for one process. The
+workspace lock is an exclusive advisory lock on the root directory itself: the root gains no file,
+and the operating system releases the workspace lock when the process exits. While a storage holds
+the workspace lock on a root, a second storage that requests the workspace lock on the same root
+fails to obtain the workspace lock and receives `workspace_held`. The workspace lock belongs to
+the machine the process runs on, and a file system that another machine also mounts may not carry
+the workspace lock to that machine.
 
 `FileCollaborationStorage` passes `clerkenwell_store::conformance`, behind the `conformance`
 feature, as every adapter of the storage port does.
