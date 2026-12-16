@@ -78,14 +78,15 @@ fails. Each refusal carries a `code` in its data.
 6. **Base frontier.** The accepted document holds the base frontier. Otherwise the refusal is
    the one of step 3.
 7. **Field policies.** The store compares the document at the base frontier, the document the
-   import makes of it and the accepted document. Each field the import changes is judged by its
-   conflict policy for the principal's kind:
+   import makes of it and the accepted document. An import whose operations depend on operations
+   the accepted document does not hold is refused as `collaboration_dependency_blocked`. Each
+   field the import changes is judged by its conflict policy for the principal's kind:
 
    | Policy | Judgement |
    |---|---|
    | `merge` | accepted; both changes are kept |
    | `lastWriterWins` | accepted; the later change is kept |
-   | `explicit` | refused when the accepted document changed the field to another value after the base frontier |
+   | `explicit` | refused when the accepted document changed the field after the base frontier to a value other than the import's |
    | `immutable` | refused when the import changes the value the field was created with |
 
    A refusal has the code `conflict` and the `conflict_kind` `collaboration_policy`. Its data
@@ -138,7 +139,8 @@ under a new `operation_id`.
 
 A writer whose direct import is refused with `proposal_required` opens a proposal. The store
 records the proposed operations under a peer allocated to the proposer, apart from the accepted
-document. A different principal accepts or rejects the proposal. Accepting it merges the
+document. A principal other than the proposer accepts the proposal. A principal rejects the
+proposal with a reason, and the proposer withdraws it. Accepting the proposal merges the
 operations into the accepted document through steps 7 and 8 and commits the result and the
 decision in one write, and the journal event names the proposer as the actor and the reviewer
 in `data.accepted_by`. [Document proposals](architecture.md#document-proposals) describes the
