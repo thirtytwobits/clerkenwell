@@ -787,6 +787,9 @@ pub trait CollaborationStoragePort: std::fmt::Debug + Send + Sync {
     /// Where each stored envelope of `entity` is kept, in a stable order.
     fn sources(&self, entity: &str) -> StoreResult<Vec<String>>;
 
+    /// Each entity the port keeps an envelope of, once, in a stable order.
+    fn entities(&self) -> StoreResult<Vec<String>>;
+
     /// The envelope kept at `source`, or `None` when none is.
     fn read(&self, source: &str) -> StoreResult<Option<StoredEnvelope>>;
 

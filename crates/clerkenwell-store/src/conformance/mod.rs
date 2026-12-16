@@ -84,6 +84,7 @@ macro_rules! collaboration_storage_conformance {
             the_change_log_is_read_after_a_sequence_up_to_a_limit,
             writers_at_once_log_an_entry_for_each_write_the_port_keeps,
             reads_change_nothing,
+            entities_names_each_entity_the_port_keeps_an_envelope_of,
             settling_a_document_changes_nothing_the_port_holds,
         );
         #[test]

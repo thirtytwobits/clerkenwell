@@ -130,6 +130,18 @@ impl CollaborationStoragePort for MemoryStorage {
             .collect())
     }
 
+    fn entities(&self) -> StoreResult<Vec<String>> {
+        let mut entities: Vec<String> = self
+            .state()
+            .envelopes
+            .keys()
+            .filter_map(|source| source.split_once('/'))
+            .map(|(entity, _)| entity.to_owned())
+            .collect();
+        entities.dedup();
+        Ok(entities)
+    }
+
     fn read(&self, source: &str) -> StoreResult<Option<StoredEnvelope>> {
         let mut state = self.state();
         state.reads += 1;

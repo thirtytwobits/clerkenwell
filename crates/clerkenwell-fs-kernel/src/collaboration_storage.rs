@@ -712,6 +712,47 @@ impl CollaborationStoragePort for FileCollaborationStorage {
         Ok(sources)
     }
 
+    fn entities(&self) -> StoreResult<Vec<String>> {
+        let Some(root) = self.root.open()? else {
+            return Ok(Vec::new());
+        };
+        let listing = |error: std::io::Error| {
+            StoreError::internal(format!(
+                "Could not list collaboration state {}: {error}",
+                root.path.display()
+            ))
+        };
+        let mut entities = Vec::new();
+        for entry in root.dir.entries().map_err(listing)? {
+            let entry = entry.map_err(listing)?;
+            let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+                continue;
+            };
+            if !is_entity_directory(&name) || !entry.file_type().map_err(listing)?.is_dir() {
+                continue;
+            }
+            let Some(directory) = root.child(&name)? else {
+                continue;
+            };
+            let entity = match directory.read_optional(ENTITY_FILE)? {
+                Some(entity) => String::from_utf8(entity).map_err(|_| {
+                    StoreError::internal(format!(
+                        "The collaboration directory {} names an entity that is not UTF-8.",
+                        directory.path.display()
+                    ))
+                })?,
+                // A directory that names no entity is listed under its own name, which maps to
+                // the directory, so the envelopes it holds are counted.
+                None => name,
+            };
+            if !self.sources(&entity)?.is_empty() {
+                entities.push(entity);
+            }
+        }
+        entities.sort();
+        Ok(entities)
+    }
+
     fn read(&self, source: &str) -> StoreResult<Option<StoredEnvelope>> {
         let (Some(directory), file) = self.envelope_source(source)? else {
             return Ok(None);

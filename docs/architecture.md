@@ -170,8 +170,8 @@ which hold a copy that alone recovers the store. The files hold a seal, which na
 state of the store by its digest and names the seal before it, and, while a working storage
 writes changes after that state, a mark, which names the working storage and the seal it started
 from. The working storage holds its own identity and a record of the seal it last agreed and the
-position in its change log the files have reached. `PortableStore::create` takes unused storage
-and a name its `CollaborationStores` does not hold, seals the files at the store's first state, and
+position in its change log the files have reached. `PortableStore::create` takes storage that
+holds no envelope of any entity, and a name its `CollaborationStores` does not hold, seals the files at the store's first state, and
 registers the store once the seal and the record are written.
 `write_files` refuses with `portable_files_changed` unless the files hold the agreed seal and no
 mark of another writer. Sealed files must hold the state their seal names, and take the mark
@@ -181,7 +181,8 @@ again from the position before it. One write of a store's files runs at a time, 
 `PortableStore::service` do not wait for a write. `status` reports `Behind` while the working
 storage holds changes the files lack, `Current` once the files hold every change under the mark,
 and `Sealed` while they hold the sealed state, with the failure of the last write until a write
-succeeds. The caller chooses the name and both storages, and chooses when `write_files` runs.
+succeeds. From a write refused as `portable_files_changed` until a write succeeds, it reports
+`Changed`. The caller chooses the name and both storages, and chooses when `write_files` runs.
 `SqliteCollaborationStorage` is a working storage. `FileCollaborationStorage` is a portable
 storage: it keeps the seal and the mark as files of its root, and its hold excludes a second
 process that asks for the hold on the directory.

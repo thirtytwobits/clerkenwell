@@ -567,6 +567,10 @@ impl CollaborationStoragePort for Overlapping {
         self.storage.sources(entity)
     }
 
+    fn entities(&self) -> StoreResult<Vec<String>> {
+        self.storage.entities()
+    }
+
     fn read(&self, source: &str) -> StoreResult<Option<StoredEnvelope>> {
         self.storage.read(source)
     }

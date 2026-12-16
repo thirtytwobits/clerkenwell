@@ -240,6 +240,7 @@ fn clerkenwell_store::CollaborationStoragePort::compare_and_remove(&self, docume
 fn clerkenwell_store::CollaborationStoragePort::compare_and_swap(&self, document: &CollaborationDocumentId, expected: Option<&str>, bytes: &[u8], changes: &[JournalPosition]) -> StoreResult<Option<String>> { .. }
 fn clerkenwell_store::CollaborationStoragePort::compare_and_write(&self, writes: &[EnvelopeWrite<'_>]) -> StoreResult<Option<Vec<Option<String>>>>
 fn clerkenwell_store::CollaborationStoragePort::discard_audit_before(&self, unix_ms: u128) -> StoreResult<usize>
+fn clerkenwell_store::CollaborationStoragePort::entities(&self) -> StoreResult<Vec<String>>
 fn clerkenwell_store::CollaborationStoragePort::history_block(&self, document: &CollaborationDocumentId, digest: [u8; 32]) -> StoreResult<Vec<u8>>
 fn clerkenwell_store::CollaborationStoragePort::history_blocks(&self, requests: &[(&CollaborationDocumentId, [u8; 32])]) -> StoreResult<Vec<Vec<u8>>> { .. }
 fn clerkenwell_store::CollaborationStoragePort::preserve(&self, document: &CollaborationDocumentId, label: &str, bytes: &[u8]) -> StoreResult<String>
@@ -360,6 +361,7 @@ fn clerkenwell_store::PeerKey::new(secret: impl AsRef<[u8]>) -> StoreResult<Self
 enum clerkenwell_store::PortableAgreement
 derive clerkenwell_store::PortableAgreement: Clone, Copy, Debug, Eq, PartialEq
 variant clerkenwell_store::PortableAgreement::Behind
+variant clerkenwell_store::PortableAgreement::Changed
 variant clerkenwell_store::PortableAgreement::Current
 variant clerkenwell_store::PortableAgreement::Sealed
 struct clerkenwell_store::PortableStatus
@@ -525,6 +527,7 @@ fn clerkenwell_store::clock::utc_rfc3339::serialize<S: Serializer>(timestamp: &T
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::rules::bytes_are_kept_as_given(harness: &dyn Harness)
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::rules::discarding_audit_records_keeps_those_from_the_cutoff_on(harness: &dyn Harness)
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::rules::documents_are_kept_apart_whatever_their_resource_ids_hold(harness: &dyn Harness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::rules::entities_names_each_entity_the_port_keeps_an_envelope_of(harness: &dyn Harness)
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::rules::evidence_preserved_twice_is_kept_twice(harness: &dyn Harness)
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::rules::of_swaps_racing_over_one_version_one_is_kept(harness: &dyn Harness)
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::rules::preserved_evidence_is_kept_apart_from_the_envelopes(harness: &dyn Harness)

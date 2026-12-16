@@ -47,6 +47,11 @@ fn body(service: &CollaborationService, resource_id: &str) -> Option<String> {
     Some(read.document["body"].as_str().expect("a body").to_owned())
 }
 
+/// A document of an entity the tests' stores have no plan for.
+fn task(resource_id: &str) -> CollaborationDocumentId {
+    CollaborationDocumentId::new("Task", resource_id)
+}
+
 fn agreement(store: &PortableStore) -> PortableAgreement {
     store.status().expect("status").agreement
 }
@@ -104,11 +109,26 @@ fn a_store_created_in_unused_storage_is_registered_and_sealed() {
 #[test]
 fn creation_in_used_storage_is_refused_and_changes_nothing() {
     type Use = fn(&MemoryStorage, &MemoryStorage);
-    let cases: [(&str, Use); 7] = [
+    let cases: [(&str, Use); 9] = [
         ("a document in the working storage", |local, _| {
             let document = note("a");
             local
                 .compare_and_swap(&document, None, b"kept", &[])
+                .unwrap()
+                .expect("a swap over no envelope is kept");
+        }),
+        (
+            "a document of another entity in the working storage",
+            |local, _| {
+                local
+                    .compare_and_swap(&task("a"), None, b"kept", &[])
+                    .unwrap()
+                    .expect("a swap over no envelope is kept");
+            },
+        ),
+        ("a document of another entity in the files", |_, files| {
+            files
+                .compare_and_swap(&task("a"), None, b"kept", &[])
                 .unwrap()
                 .expect("a swap over no envelope is kept");
         }),
@@ -310,6 +330,10 @@ impl CollaborationStoragePort for Gated {
 
     fn sources(&self, entity: &str) -> StoreResult<Vec<String>> {
         self.kept.sources(entity)
+    }
+
+    fn entities(&self) -> StoreResult<Vec<String>> {
+        self.kept.entities()
     }
 
     fn read(&self, source: &str) -> StoreResult<Option<StoredEnvelope>> {
@@ -555,7 +579,7 @@ fn a_failed_write_is_reported_until_a_write_run_again_copies_every_change() {
 /// A write stops with `portable_files_changed`, and writes no envelope, when
 /// another writer has replaced the files' seal or mark, marked files this
 /// store holds sealed, or put a document in sealed files. The status reports
-/// the conflict.
+/// the files as changed, with the refusal.
 #[test]
 fn a_write_stops_when_another_writer_changed_the_seal_or_the_mark() {
     type Change = fn(&MemoryStorage);
@@ -606,7 +630,7 @@ fn a_write_stops_when_another_writer_changed_the_seal_or_the_mark() {
         assert_eq!(code(&stopped), Some("portable_files_changed"), "{what}");
         assert_eq!(contents(&files), held, "{what}");
         let status = store.status().expect("status");
-        assert_eq!(status.agreement, PortableAgreement::Behind, "{what}");
+        assert_eq!(status.agreement, PortableAgreement::Changed, "{what}");
         let failure = status.failure.expect(what);
         assert_eq!(code(&failure), Some("portable_files_changed"), "{what}");
     }
@@ -649,7 +673,37 @@ fn a_write_stops_when_marked_files_lost_their_mark() {
 
         assert_eq!(code(&stopped), Some("portable_files_changed"));
         assert_eq!(envelopes(&files.kept), held);
+        assert_eq!(agreement(&store), PortableAgreement::Changed);
     }
+}
+
+/// Files reported as changed are reported so until a write succeeds, and a
+/// failure that is no refusal of changed files leaves the agreement the
+/// working storage records. The files lose their mark, hold it again, and
+/// then fail a write of envelopes.
+#[test]
+fn files_are_reported_as_changed_until_a_write_succeeds() {
+    let stores = stores();
+    let (store, _, files) = gated(&stores, "notes");
+    create(store.service(), "a");
+    store.write_files().expect("a write that marks the files");
+
+    files.gate().lose_mark = true;
+    store.write_files().expect_err("the files lost their mark");
+    assert_eq!(agreement(&store), PortableAgreement::Changed);
+
+    files.gate().lose_mark = false;
+    store
+        .write_files()
+        .expect("a write of files that hold the mark");
+    assert_eq!(agreement(&store), PortableAgreement::Current);
+
+    create(store.service(), "b");
+    files.allow(Some(0));
+    store.write_files().expect_err("the files stop");
+    let status = store.status().expect("status");
+    assert_eq!(status.agreement, PortableAgreement::Behind);
+    assert!(status.failure.is_some());
 }
 
 /// A write that stops after it marked the files and before the working

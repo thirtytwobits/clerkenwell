@@ -160,6 +160,23 @@ impl CollaborationStoragePort for ChangeStorage {
         Ok(sources.into_iter().collect())
     }
 
+    fn entities(&self) -> StoreResult<Vec<String>> {
+        let mut entities: BTreeSet<String> = self.storage.entities()?.into_iter().collect();
+        entities.extend(
+            self.writes()
+                .written
+                .iter()
+                .map(|written| written.document.entity.clone()),
+        );
+        let mut held = Vec::new();
+        for entity in entities {
+            if !self.sources(&entity)?.is_empty() {
+                held.push(entity);
+            }
+        }
+        Ok(held)
+    }
+
     fn read(&self, source: &str) -> StoreResult<Option<StoredEnvelope>> {
         let writes = self.writes();
         match writes.places.get(source) {

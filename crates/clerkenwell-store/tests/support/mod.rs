@@ -317,6 +317,10 @@ impl CollaborationStoragePort for Renamed {
             .collect())
     }
 
+    fn entities(&self) -> StoreResult<Vec<String>> {
+        self.0.entities()
+    }
+
     fn read(&self, source: &str) -> StoreResult<Option<StoredEnvelope>> {
         let inner = source.strip_prefix("renamed:").unwrap_or(source);
         Ok(self.0.read(inner)?.map(|stored| StoredEnvelope {

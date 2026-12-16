@@ -311,6 +311,10 @@ impl CollaborationStoragePort for Stopping {
         self.kept.sources(entity)
     }
 
+    fn entities(&self) -> StoreResult<Vec<String>> {
+        self.kept.entities()
+    }
+
     fn read(&self, source: &str) -> StoreResult<Option<StoredEnvelope>> {
         self.kept.read(source)
     }

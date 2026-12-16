@@ -112,24 +112,14 @@ fn in_use(what: &str) -> StoreError {
     )
 }
 
+/// The code of a refusal of files another writer changed.
+const FILES_CHANGED: &str = "portable_files_changed";
+
 fn changed(what: &str) -> StoreError {
     refused(
-        "portable_files_changed",
+        FILES_CHANGED,
         format!("Another writer changed the portable files: {what}."),
     )
-}
-
-/// Whether `storage` holds an envelope of any of `plans`.
-fn holds_envelopes(
-    storage: &dyn CollaborationStoragePort,
-    plans: &[GeneratedCollaborationEntitySpec],
-) -> StoreResult<bool> {
-    for plan in plans {
-        if !storage.sources(plan.name)?.is_empty() {
-            return Ok(true);
-        }
-    }
-    Ok(false)
 }
 
 /// How far a store's portable files agree with its working storage.
@@ -143,15 +133,16 @@ pub enum PortableAgreement {
     Current,
     /// The working storage holds changes the files lack.
     Behind,
+    /// Another writer changed the files: the last write of the files was
+    /// refused as `portable_files_changed`, and the files are not what the
+    /// working storage records of them.
+    Changed,
 }
 
 /// What [`PortableStore::status`] reports.
 #[derive(Debug, Clone)]
 pub struct PortableStatus {
-    /// How far the files agree with the working storage, by the working
-    /// storage's record of them. The record is of the last write that
-    /// succeeded: while `failure` holds a refusal as
-    /// `portable_files_changed`, the files are not what the record says.
+    /// How far the files agree with the working storage.
     pub agreement: PortableAgreement,
     /// Why the last [`PortableStore::write_files`] failed. A write that
     /// succeeds clears it.
@@ -181,9 +172,10 @@ impl PortableStore {
     /// in `stores` under `name`, and seals the files at the store's first
     /// state.
     ///
-    /// Both storages must be unused: `local` holds no envelope, no entry in
-    /// its change log and no record, and `files` holds no envelope, no entry
-    /// in its change log, no seal and no mark. A storage in use is refused
+    /// Both storages must be unused: `local` holds no envelope of any entity,
+    /// no entry in its change log and no record, and `files` holds no
+    /// envelope of any entity, no entry in its change log, no seal and no
+    /// mark. A storage in use is refused
     /// with `portable_storage_in_use`, and so is a name `stores` holds with
     /// `collaboration_store_registered`. A refusal writes to neither
     /// storage. `stores` holds the store only once the seal and the record
@@ -198,7 +190,7 @@ impl PortableStore {
         let files: Arc<dyn PortableStorage> = Arc::new(files);
         let plans = stores.plans;
         let service = stores.register_once(name, local.clone(), || {
-            if holds_envelopes(local.as_ref(), plans)? {
+            if !local.entities()?.is_empty() {
                 return Err(in_use("the working storage holds documents"));
             }
             if !local.change_log(0, 1)?.is_empty() {
@@ -207,7 +199,7 @@ impl PortableStore {
             if local.record()?.is_some() {
                 return Err(in_use("the working storage holds a record of other files"));
             }
-            if holds_envelopes(files.as_ref(), plans)? {
+            if !files.entities()?.is_empty() {
                 return Err(in_use("the files hold documents"));
             }
             if !files.change_log(0, 1)?.is_empty() {
@@ -324,20 +316,26 @@ impl PortableStore {
     }
 
     /// How far the files agree with the working storage, and why the last
-    /// write of the files failed when it did.
+    /// write of the files failed when it did. Files another writer changed
+    /// are reported as [`PortableAgreement::Changed`] whatever the working
+    /// storage holds, until a write of the files succeeds.
     pub fn status(&self) -> StoreResult<PortableStatus> {
         let (_, record) = self.record()?;
-        let agreement = if self.service.log_end()? > record.cursor {
+        let failure = locked(&self.failure).clone();
+        let files_changed = failure
+            .as_ref()
+            .and_then(|failure| failure.data.as_ref())
+            .is_some_and(|data| data["code"] == FILES_CHANGED);
+        let agreement = if files_changed {
+            PortableAgreement::Changed
+        } else if self.service.log_end()? > record.cursor {
             PortableAgreement::Behind
         } else if record.marked {
             PortableAgreement::Current
         } else {
             PortableAgreement::Sealed
         };
-        Ok(PortableStatus {
-            agreement,
-            failure: locked(&self.failure).clone(),
-        })
+        Ok(PortableStatus { agreement, failure })
     }
 
     /// The working storage's record, as bytes and as what they say.

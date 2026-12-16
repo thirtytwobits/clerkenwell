@@ -187,6 +187,14 @@ impl CollaborationStoragePort for SqliteCollaborationStorage {
             .map_err(failed(format_args!("list the envelopes of {entity}")))
     }
 
+    fn entities(&self) -> StoreResult<Vec<String>> {
+        let connection = self.database.connection();
+        connection
+            .prepare("SELECT DISTINCT entity FROM envelope ORDER BY entity")
+            .and_then(|mut statement| statement.query_map([], |row| row.get(0))?.collect())
+            .map_err(failed("list the entities of the envelopes"))
+    }
+
     fn read(&self, source: &str) -> StoreResult<Option<StoredEnvelope>> {
         read(&self.database.connection(), source)
     }

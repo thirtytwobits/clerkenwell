@@ -19,9 +19,10 @@
   `WorkspaceOps::contribution`; an application contributes the operations to Clapham through
   `clerkenwell_clapham::Contributor::unattributed`. `codes::category` returns
   `clerkenwell-operations`' `Category`.
-- `CollaborationStoragePort` gains `settle`, which makes durable what the port holds for a
-  document. An application's adapter implements it: a port whose failed write changes nothing
-  returns at once. `copy_to` settles each document its target already holds as the store does, so
+- `CollaborationStoragePort` gains `entities`, which names each entity the port keeps an
+  envelope of, and `settle`, which makes durable what the port holds for a document. An
+  application's adapter implements both: a port whose failed write changes nothing has nothing
+  to settle. `copy_to` settles each document its target already holds as the store does, so
   an envelope that a failed write left in a file target without syncing its directory is durable
   when the copy reports its cursor.
 - A `clerkenwell-sqlite` database is in format 2, which holds the identity the database is given
@@ -30,17 +31,17 @@
 
 ### Added
 
-- `PortableStore` of `clerkenwell-store` keeps one store in a working storage and in portable
-  files (#232). `create` takes unused storage, registers the working storage in a
-  `CollaborationStores` and seals the files at the store's first state. `write_files` copies the
-  working storage's changes into the files from the position the files reached, after checking
-  that the files hold the seal last agreed and no mark of another writer, and that sealed files
-  hold the state their seal names. `status` reports the
-  files as `Sealed`, `Current` or `Behind`, and why the last write failed. `WorkingStorage` and
-  `PortableStorage` are the ports of the two storages: `SqliteCollaborationStorage` is a
-  `WorkingStorage`, and `FileCollaborationStorage` is a `PortableStorage` that keeps the seal
-  and the mark as `store.seal` and `store.mark` in its root. `working_storage_conformance!` and
-  `portable_storage_conformance!` run the rules an adapter of each port passes.
+- `PortableStore` of `clerkenwell-store` keeps one store in a working storage and in portable files
+  (#232). `create` takes storage that holds no envelope of any entity, registers the working storage
+  in a `CollaborationStores` and seals the files at the store's first state. `write_files` copies
+  the working storage's changes into the files from the position the files reached, after checking
+  that the files hold the seal last agreed and no mark of another writer, and that sealed files hold
+  the state their seal names. `status` reports the files as `Sealed`, `Current`, `Behind` or
+  `Changed`, and why the last write failed. `WorkingStorage` and `PortableStorage` are the ports of
+  the two storages: `SqliteCollaborationStorage` is a `WorkingStorage`, and
+  `FileCollaborationStorage` is a `PortableStorage` that keeps the seal and the mark as `store.seal`
+  and `store.mark` in its root. `working_storage_conformance!` and `portable_storage_conformance!`
+  run the rules an adapter of each port passes.
 - `clerkenwell-operations` holds Clerkenwell's document, history, proposal, reversal, recovery and
   generated operations without a dependency on Clapham, for a front end to offer. An `Operation`
   gives an operation's name, description, input and result schemas, scope and refusal codes.
