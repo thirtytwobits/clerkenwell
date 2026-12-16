@@ -44,6 +44,13 @@
   Clapham under one namespace, each called as the caller a `GrantHost` maps the grant to, or by no
   principal.
 
+### Documentation
+
+- `docs/getting-started.md` builds the notes example from its definition to a TypeScript client,
+  and a test of the example refuses a code sample that is not a passage of the file it names.
+- The README states the project's status, shows how the crates and packages layer, and names
+  the crates each kind of application depends on. Its table of terms is in `docs/concepts.md`.
+
 ## 0.28.0
 
 ### Breaking

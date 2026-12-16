@@ -9,6 +9,7 @@ A server holds the authoritative copy of each document. Human and agent clients 
 of it and send their edits to the server. [Loro](https://github.com/loro-dev/loro) merges the
 edits. Clerkenwell is the rest: the schema that declares each document, the store that keeps
 it, the rules for what the server accepts, and the protocol clients sync over.
+[Concepts](docs/concepts.md) defines each term.
 
 | The agent | Clerkenwell |
 |---|---|
@@ -44,28 +45,76 @@ The notes definition declares each document field in its JSON Schema. For exampl
 The generator derives the field table and the replica import mutation from the
 [notes definition](examples/notes/notes.projections.json).
 
-## Terms
+## Status
 
-| Term | Meaning |
+Clerkenwell has not reached 1.0. Every crate and package is released together at one version.
+A minor release may change a contract, and [`CHANGELOG.md`](CHANGELOG.md) lists each such
+change under **Breaking**. [Using a Clerkenwell release](docs/using-a-release.md) covers
+depending on a release.
+
+## Quickstart
+
+The walk-through needs Rust 1.95 or later:
+
+```bash
+cargo run -p clerkenwell-example-notes
+```
+
+It runs eight steps against a store in memory, including the refusal above.
+[Getting started](docs/getting-started.md) builds the same application step by step: its
+definition, its generated bindings, its store, its server and a TypeScript client.
+
+## Components
+
+```text
+  people                                   agents
+  @clerkenwell/client                      a CLI or an MCP server
+  with react, prosemirror or tauri         clerkenwell-operations
+        |                                        |
+        | session protocol                       | operations
+        v                                        v
+  +--------------------------------------------------------+
+  | the application's server                               |
+  | clerkenwell-axum or clerkenwell-tauri                  |
+  | clerkenwell-session                                    |
+  +--------------------------------------------------------+
+                             |
+                             v
+  +--------------------------------------------------------+
+  | clerkenwell-store   fenced commits, validation, audit  |
+  | clerkenwell-doc     replicas and conflict policy       |
+  | clerkenwell-schema  the plans generated bindings hold  |
+  +--------------------------------------------------------+
+                             |
+                             | storage port
+                             v
+  clerkenwell-sqlite, clerkenwell-fs-kernel or the application's own
+```
+
+### Rust crates
+
+| An application that | Depends on |
 |---|---|
-| definition | the JSON file declaring an application's entities, projections, mutations, commands and, for each collaborative field, its storage and conflict policy |
-| plan | what the generator emits from a definition for each collaborative entity; replicas execute it to read and write fields |
-| replica | one writer's copy of a document, which records its edits as operations |
-| projection | a named view of application state that clients subscribe to |
-| modification number | the place of a modification behind a projection among all those the server saves; a subscription is sent each modification numbered after its snapshot, once |
-| authoring state | the projection each collaborative entity declares: the accepted document as operations a replica takes |
-| frontier | the version of a document a replica has seen, named by its latest operations |
-| incarnation | one history of a document, named when the document is given it: on creation, and when a migration rewrites it |
-| version | what a store has accepted of a document: its incarnation, and for each peer the counter after its last accepted operation; one version covers another of the same incarnation when it holds every operation the other holds |
-| etag | a digest of a document's accepted state |
-| fence | the etag or frontier a write was made from; the server refuses a write whose fence the accepted document has moved past |
-| conflict policy | how concurrent changes to one field are judged: `merge` keeps both, `lastWriterWins` keeps the later, `explicit` refuses the second and names the field, `immutable` refuses any change to the value its document or keyed item is created with; a field may judge one kind of writer by another policy |
-| principal | who makes a change: an identity the application authenticated, and its kind (`human`, `agent`, `service` or `system`) |
-| peer block | the peers a principal's replicas write operations under, allocated by the server; an import names the blocks its operations are written under |
-| envelope | the stored record of one document: a checkpoint, the operations kept since it with the principal that made each, the principal each peer is bound to, the document's incarnation and its generation |
-| audit | every recovery request and refused import a store received, with the principal that made it |
-| residency | the documents a store holds in memory, served while the storage confirms the stored bytes are unchanged |
-| exchange mode | whether a write creates a document (`bootstrap`) or edits one (`incremental`) |
+| generates bindings from its definition | `clerkenwell-codegen`, as a tool, and `clerkenwell-schema` |
+| keeps documents in a store | `clerkenwell-store`, with `clerkenwell-events` for principals and change events |
+| holds a replica in Rust | `clerkenwell-doc` |
+| serves clients over WebSocket | `clerkenwell-session` and `clerkenwell-axum` |
+| serves the webviews of a Tauri application | `clerkenwell-session`, `clerkenwell-axum` and `clerkenwell-tauri` |
+| keeps its stores in SQLite | `clerkenwell-sqlite` |
+| keeps its stores in files, as a workspace of typed documents | `clerkenwell-fs-kernel`, `clerkenwell-fs-workspace`, `clerkenwell-fs-logs` and `clerkenwell-fs-upgrades`, which implement the [filesystem contract](docs/filesystem-contract.md) |
+| offers its documents to agents through a CLI or an MCP server | `clerkenwell-operations`, and `clerkenwell-fs-ops` for a workspace |
+| checks that its Rust and TypeScript replicas converge | `clerkenwell-conformance` |
+
+### npm packages
+
+| Package | Provides |
+|---|---|
+| `@clerkenwell/client` | projections, subscriptions, live documents and replicas, without React |
+| `@clerkenwell/react` | React stores and hooks over `@clerkenwell/client` |
+| `@clerkenwell/prosemirror` | a ProseMirror plugin that edits text fields |
+| `@clerkenwell/tauri` | a transport over the `clerkenwell-tauri` plugin |
+
+[Architecture](docs/architecture.md) describes each crate, package and directory.
 
 ## Scope
 
@@ -73,22 +122,26 @@ Clerkenwell has no accounts, logins or per-person permissions. The application a
 each connection as a principal; Clerkenwell attributes every change to that principal and
 judges it by the principal's kind.
 
-## Trying it
+## The London Project
 
-```bash
-cargo run -p clerkenwell-example-notes
-cargo run -p clerkenwell-example-notes --bin notes-server
-```
-
-The first runs the walk-through above; the second serves notes to WebSocket clients.
+Clerkenwell is one piece of the [London Project](https://github.com/thirtytwobits/london), a
+set of modular technologies for assembling agentic and agent-enabled applications.
+[Clapham](https://github.com/thirtytwobits/clapham), another piece, is the operations contract
+each piece contributes to, and the CLI and MCP server an application assembles from it.
+`clerkenwell-clapham` contributes the operations of `clerkenwell-operations` and
+`clerkenwell-fs-ops` to Clapham. An application with another CLI or MCP framework offers the
+same operations from those two crates, which do not depend on Clapham.
 
 ## Documentation
 
 | Document | Covers |
 |---|---|
+| [`docs/getting-started.md`](docs/getting-started.md) | one application from its definition to a TypeScript client |
+| [`docs/concepts.md`](docs/concepts.md) | the terms Clerkenwell uses |
 | [`examples/notes/README.md`](examples/notes/README.md) | the walk-through step by step, and the notes server |
 | [`docs/architecture.md`](docs/architecture.md) | crates, packages and directories |
 | [`docs/schema-types.md`](docs/schema-types.md) | the schema types a definition declares and imports, and their bindings |
+| [`docs/filesystem-contract.md`](docs/filesystem-contract.md) | what the file-backed storage and workspace crates guarantee |
 | [`docs/using-a-release.md`](docs/using-a-release.md) | depending on a released crate, package or generator |
 | [`CHANGELOG.md`](CHANGELOG.md) | what each release changed |
 
