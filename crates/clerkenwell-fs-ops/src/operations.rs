@@ -1,6 +1,6 @@
 //! Copyright (c) Scott A Dixon
 //!
-//! The `filesystem` contribution: `workspace.status`, `workspace.documents`,
+//! The `filesystem` operations: `workspace.status`, `workspace.documents`,
 //! `workspace.upgrade`, `workspace.recover` and `journals.list`. Each runs against the workspace
 //! under the lease, so in-process it is refused with `workspace_held` while a daemon holds the
 //! workspace.
@@ -9,18 +9,20 @@ use crate::codes;
 use crate::formats::{DocumentFormat, FormatStatus, Upgrade};
 use crate::lease::{Holder, Lease};
 use crate::workspace::Workspace;
-use clapham::{Call, Contribution, Effect, Evidence, Locality, Refusal, TypedOperation};
 use clerkenwell_fs_kernel::hashing::sha256_hex;
 use clerkenwell_fs_kernel::journals::Journal;
 use clerkenwell_fs_kernel::local_store::{JournalKey, LocalStore};
 use clerkenwell_fs_kernel::{KernelError, KernelResult};
+use clerkenwell_operations::{
+    Call, CallFuture, CatalogueError, Dispatch, Effect, Kind, Refusal, TypedOperation, Visit,
+};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::Arc;
 
-/// The namespace Clerkenwell's filesystem operations are contributed under.
+/// The namespace of Clerkenwell's filesystem operations.
 pub const NAMESPACE: &str = "filesystem";
 
 /// The scope that reads the workspace.
@@ -240,73 +242,66 @@ impl WorkspaceOps {
         self
     }
 
-    /// The `filesystem` contribution.
-    pub fn contribution(self) -> Contribution {
+    /// Gives `visit` each operation of the `filesystem` namespace.
+    pub fn operations(self, visit: &mut impl Visit) -> Result<(), CatalogueError> {
         let ops = Arc::new(self);
-        Contribution::new(NAMESPACE)
-            .typed_operation(
-                descriptor::<Nothing, Status>(
-                    "workspace.status",
-                    "Report the workspace's root, which engine holds it, and each entity's \
-                     directory and document count.",
-                    Effect::Query,
-                    WORKSPACE_READ,
-                ),
-                over(&ops, Evidence::Completed, |ops, _: Nothing, _| ops.status()),
+        visit.operation(operation::<Nothing, Status, _>(
+            &ops,
+            "workspace.status",
+            "Report the workspace's root, which engine holds it, and each entity's directory \
+             and document count.",
+            Effect::Query,
+            WORKSPACE_READ,
+            Dispatch::Completed,
+            |ops, _, _| ops.status(),
+        ))?;
+        visit.operation(operation::<Nothing, Documents, _>(
+            &ops,
+            "workspace.documents",
+            "List each typed document in the workspace and the format it is in.",
+            Effect::Query,
+            WORKSPACE_READ,
+            Dispatch::Completed,
+            |ops, _, _| ops.documents(),
+        ))?;
+        visit.operation(
+            operation::<UpgradeRequest, UpgradeResult, _>(
+                &ops,
+                "workspace.upgrade",
+                "Run a registered upgrade over every document it applies to. The upgrade is \
+                 journalled, and each document is replaced only while it holds what the \
+                 upgrade read. A preview reports the revision to expect.",
+                Effect::Administrative,
+                WORKSPACE_ADMIN,
+                Dispatch::Uncertain,
+                |ops, input, preview| ops.run_upgrade(input, preview),
             )
-            .typed_operation(
-                descriptor::<Nothing, Documents>(
-                    "workspace.documents",
-                    "List each typed document in the workspace and the format it is in.",
-                    Effect::Query,
-                    WORKSPACE_READ,
-                ),
-                over(&ops, Evidence::Completed, |ops, _: Nothing, _| {
-                    ops.documents()
-                }),
+            .positional(["upgrade"])
+            .previews()
+            .idempotent(true),
+        )?;
+        visit.operation(
+            operation::<Nothing, RecoveryResult, _>(
+                &ops,
+                "workspace.recover",
+                "Finish every upgrade a journal authorised, and discard staging no journal \
+                 authorises.",
+                Effect::Administrative,
+                WORKSPACE_ADMIN,
+                Dispatch::Uncertain,
+                |ops, _, _| ops.recover(),
             )
-            .typed_operation(
-                descriptor::<UpgradeRequest, UpgradeResult>(
-                    "workspace.upgrade",
-                    "Run a registered upgrade over every document it applies to. The upgrade \
-                     is journalled, and each document is replaced only while it holds what \
-                     the upgrade read. A preview reports the revision to expect.",
-                    Effect::Administrative,
-                    WORKSPACE_ADMIN,
-                )
-                .positional(["upgrade"])
-                .preview(true)
-                .idempotent(true),
-                over(
-                    &ops,
-                    Evidence::Uncertain,
-                    |ops, input: UpgradeRequest, preview| ops.run_upgrade(input, preview),
-                ),
-            )
-            .typed_operation(
-                descriptor::<Nothing, RecoveryResult>(
-                    "workspace.recover",
-                    "Finish every upgrade a journal authorised, and discard staging no journal \
-                     authorises.",
-                    Effect::Administrative,
-                    WORKSPACE_ADMIN,
-                )
-                .idempotent(true),
-                over(&ops, Evidence::Uncertain, |ops, _: Nothing, _| {
-                    ops.recover()
-                }),
-            )
-            .typed_operation(
-                descriptor::<Nothing, Journals>(
-                    "journals.list",
-                    "List the engine's local journals and the names of their records.",
-                    Effect::Query,
-                    JOURNALS_READ,
-                ),
-                over(&ops, Evidence::Completed, |ops, _: Nothing, _| {
-                    ops.list_journals()
-                }),
-            )
+            .idempotent(true),
+        )?;
+        visit.operation(operation::<Nothing, Journals, _>(
+            &ops,
+            "journals.list",
+            "List the engine's local journals and the names of their records.",
+            Effect::Query,
+            JOURNALS_READ,
+            Dispatch::Completed,
+            |ops, _, _| ops.list_journals(),
+        ))
     }
 
     fn status(&self) -> Result<Status, Refusal> {
@@ -317,7 +312,7 @@ impl WorkspaceOps {
                 Ok(EntityStatus {
                     name: entity.name.clone(),
                     directory: entity.directory.clone(),
-                    documents: self.read(entity, Evidence::Completed)?.len(),
+                    documents: self.read(entity, Dispatch::Completed)?.len(),
                 })
             })
             .collect::<Result<_, Refusal>>()?;
@@ -331,7 +326,7 @@ impl WorkspaceOps {
     fn documents(&self) -> Result<Documents, Refusal> {
         let mut documents = Vec::new();
         for entity in &self.entities {
-            for (path, bytes) in self.read(entity, Evidence::Completed)? {
+            for (path, bytes) in self.read(entity, Dispatch::Completed)? {
                 documents.push(Document {
                     entity: entity.name.clone(),
                     format: entity.format.status(&path, &bytes),
@@ -342,10 +337,10 @@ impl WorkspaceOps {
         Ok(Documents { documents })
     }
 
-    fn read(&self, entity: &Entity, evidence: Evidence) -> Result<Vec<(String, Vec<u8>)>, Refusal> {
+    fn read(&self, entity: &Entity, dispatch: Dispatch) -> Result<Vec<(String, Vec<u8>)>, Refusal> {
         self.workspace
             .documents(&entity.name)
-            .map_err(|error| codes::from_error(error, evidence))
+            .map_err(|error| codes::from_error(error, dispatch))
     }
 
     /// What the upgrade `id` reads and makes of it. A document in a newer format than the
@@ -361,7 +356,7 @@ impl WorkspaceOps {
         let mut sources = BTreeMap::new();
         let mut changes = BTreeMap::new();
         for entity in &self.entities {
-            for (path, bytes) in self.read(entity, Evidence::Completed)? {
+            for (path, bytes) in self.read(entity, Dispatch::Completed)? {
                 match entity.format.status(&path, &bytes) {
                     FormatStatus::Newer { format } => {
                         newer.push(serde_json::json!({ "path": path, "format": format }));
@@ -417,7 +412,7 @@ impl WorkspaceOps {
         let pending = self
             .workspace
             .pending()
-            .map_err(|error| codes::from_error(error, Evidence::Completed))?;
+            .map_err(|error| codes::from_error(error, Dispatch::Completed))?;
         if !pending.is_empty() {
             let mut refusal = codes::refusal(
                 codes::UPGRADE_PENDING,
@@ -452,7 +447,7 @@ impl WorkspaceOps {
         let operation_id = format!("{}-{}", result.upgrade, &result.revision[..16]);
         self.workspace
             .publish(&operation_id, &plan.sources, &plan.changes)
-            .map_err(|error| codes::from_error(error, Evidence::Uncertain))?;
+            .map_err(|error| codes::from_error(error, Dispatch::Uncertain))?;
         result.operation_id = Some(operation_id);
         Ok(result)
     }
@@ -461,7 +456,7 @@ impl WorkspaceOps {
         let recovery = self
             .workspace
             .recover()
-            .map_err(|error| codes::from_error(error, Evidence::Uncertain))?;
+            .map_err(|error| codes::from_error(error, Dispatch::Uncertain))?;
         Ok(RecoveryResult {
             finished: recovery.finished,
             discarded: recovery.discarded,
@@ -476,7 +471,7 @@ impl WorkspaceOps {
                 let records = self
                     .store
                     .list(&JournalKey::journal(*journal))
-                    .map_err(|error| codes::from_error(error.into(), Evidence::Completed))?
+                    .map_err(|error| codes::from_error(error.into(), Dispatch::Completed))?
                     .into_iter()
                     .map(|key| key.names().to_vec())
                     .collect();
@@ -490,58 +485,53 @@ impl WorkspaceOps {
     }
 }
 
-/// The descriptor of the operation `local` in the `filesystem` namespace, requiring `scope`,
-/// declaring the filesystem refusal codes.
-fn descriptor<I: JsonSchema, O: JsonSchema>(
+/// The operation `local` of the `filesystem` namespace, requiring `scope` and declaring the
+/// filesystem refusal codes. It runs `work` under the lease, off the runtime's threads, with
+/// the call's input and whether the call is a preview. Work that panics is reported with
+/// `dispatch`.
+fn operation<I, O, F>(
+    ops: &Arc<WorkspaceOps>,
     local: &str,
     description: &str,
     effect: Effect,
     scope: &str,
-) -> TypedOperation<I, O> {
-    let mut operation = TypedOperation::new(format!("{NAMESPACE}.{local}"), description, effect)
-        .expect("Clerkenwell's operation names are valid")
-        .locality(Locality::Workspace)
-        .require_scope(scope);
-    for code in codes::ALL {
-        operation = operation.refusal(*code, codes::category(code).expect("a declared code"));
-    }
-    operation
-}
-
-type Handled<O> = std::pin::Pin<Box<dyn std::future::Future<Output = Result<O, Refusal>> + Send>>;
-
-/// A typed handler that runs `work` under the lease, off the runtime's threads, with the
-/// call's input and whether it is a preview. A handler that panics is reported with
-/// `evidence`.
-fn over<I, O, F>(
-    ops: &Arc<WorkspaceOps>,
-    evidence: Evidence,
+    dispatch: Dispatch,
     work: F,
-) -> impl Fn(Call, I) -> Handled<O> + Send + Sync + 'static
+) -> TypedOperation<I, O>
 where
-    I: Send + 'static,
-    O: Send + 'static,
+    I: JsonSchema + Send + 'static,
+    O: JsonSchema + Send + 'static,
     F: Fn(&WorkspaceOps, I, bool) -> Result<O, Refusal> + Send + Sync + 'static,
 {
-    let ops = ops.clone();
-    let work = Arc::new(work);
-    move |call, input| {
-        let ops = ops.clone();
-        let work = work.clone();
+    let (ops, work) = (ops.clone(), Arc::new(work));
+    let run = move |call: Call, input: I| -> CallFuture<O> {
+        let (ops, work) = (ops.clone(), work.clone());
         Box::pin(async move {
             let hold = ops
                 .lease
                 .hold()
                 .await
-                .map_err(|error| codes::from_error(error, Evidence::NotDispatched))?;
+                .map_err(|error| codes::from_error(error, Dispatch::NotDispatched))?;
             tokio::task::spawn_blocking(move || {
                 let _hold = hold;
                 work(&ops, input, call.preview)
             })
             .await
             .map_err(|error| {
-                codes::refusal(codes::WORKSPACE_FAILURE, error.to_string()).with_evidence(evidence)
+                codes::refusal(codes::WORKSPACE_FAILURE, error.to_string()).with_dispatch(dispatch)
             })?
         })
+    };
+    let mut operation = TypedOperation::new(
+        &format!("{NAMESPACE}.{local}"),
+        description,
+        Kind::Workspace,
+        effect,
+        scope,
+        run,
+    );
+    for code in codes::ALL {
+        operation = operation.refusal(code, codes::category(code).expect("a declared code"));
     }
+    operation
 }

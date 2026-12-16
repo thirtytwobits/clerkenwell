@@ -1,6 +1,5 @@
 //! The codes Clerkenwell's operations refuse with, and their categories.
 
-use clapham::{Category, Evidence, Refusal};
 use clerkenwell_axum::RpcFailure;
 use clerkenwell_session::transport::ProjectionErrorCode;
 use clerkenwell_session::ProjectionFailure;
@@ -8,6 +7,7 @@ use clerkenwell_store::{StoreError, StoreErrorKind};
 use serde_json::Value;
 
 use crate::host::{Invalid, Unavailable};
+use crate::operation::{Category, Dispatch, Refusal};
 
 /// The codes a document or recovery operation's store refuses with.
 pub(crate) const STORE_REFUSALS: &[(&str, Category)] = &[
@@ -159,14 +159,27 @@ pub(crate) fn unavailable(unavailable: Unavailable) -> Refusal {
     refusal
 }
 
-/// The refusal of a grant the application's identity binding maps to no
-/// principal.
-pub(crate) fn unauthenticated() -> Refusal {
-    Refusal::not_dispatched(
-        "unauthenticated",
-        Category::Refused,
-        "The grant acts as no principal of the application.",
-    )
+impl Refusal {
+    /// The refusal of a call whose front end authenticated no principal of
+    /// the application, as `unauthenticated`.
+    pub fn unauthenticated() -> Self {
+        Self::not_dispatched(
+            "unauthenticated",
+            Category::Refused,
+            "The call is made by no principal of the application.",
+        )
+    }
+
+    /// The refusal of a caller the application does not grant a document
+    /// its call reaches, as `forbidden`.
+    pub fn forbidden(message: impl Into<String>) -> Self {
+        Self::not_dispatched("forbidden", Category::Refused, message)
+    }
+}
+
+/// The refusal of input that is not what an operation takes.
+pub(crate) fn invalid_input(error: serde_json::Error) -> Refusal {
+    Refusal::not_dispatched("invalid_params", Category::InvalidInput, error.to_string())
 }
 
 /// A generated operation's host refusal, carrying its protocol code. A
@@ -180,11 +193,11 @@ pub(crate) fn host(failure: RpcFailure) -> Refusal {
     match refused.code {
         ProjectionErrorCode::RateLimit => {
             refusal.retryable = true;
-            refusal.evidence = Evidence::NotDispatched;
+            refusal.dispatch = Dispatch::NotDispatched;
         }
         ProjectionErrorCode::Interrupted => {
             refusal.retryable = true;
-            refusal.evidence = Evidence::Uncertain;
+            refusal.dispatch = Dispatch::Uncertain;
         }
         _ => {}
     }
@@ -199,7 +212,7 @@ pub(crate) fn cancelled_while_running(command: &str) -> Refusal {
         Category::Interrupted,
         format!("The call was cancelled while \"{command}\" ran; the command runs to its end."),
     )
-    .with_evidence(Evidence::Uncertain)
+    .with_dispatch(Dispatch::Uncertain)
 }
 
 /// The refusal of a result its operation's schema cannot describe.

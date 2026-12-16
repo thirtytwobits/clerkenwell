@@ -27,11 +27,11 @@ pub const SEED_VARIABLE: &str = "TASKS_SEED";
 
 /// Every scope the fixture's operations require.
 pub const EVERY_SCOPE: &[&str] = &[
-    clerkenwell_ops::DOCUMENTS_READ,
-    clerkenwell_ops::DOCUMENTS_WRITE,
-    clerkenwell_ops::RECOVERY_READ,
-    clerkenwell_ops::RECOVERY_ADMIN,
-    clerkenwell_ops::RECOVERY_RESET,
+    clerkenwell_operations::DOCUMENTS_READ,
+    clerkenwell_operations::DOCUMENTS_WRITE,
+    clerkenwell_operations::RECOVERY_READ,
+    clerkenwell_operations::RECOVERY_ADMIN,
+    clerkenwell_operations::RECOVERY_RESET,
     "tasks:read",
     "tasks:write",
 ];

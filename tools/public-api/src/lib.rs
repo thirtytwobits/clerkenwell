@@ -17,6 +17,7 @@ use syn::{Attribute, Fields, ImplItem, Item, Signature, TraitItem, UseTree, Visi
 /// The crates under `crates/` whose public API is recorded.
 pub const RECORDED: &[&str] = &[
     "clerkenwell-axum",
+    "clerkenwell-clapham",
     "clerkenwell-codegen",
     "clerkenwell-conformance",
     "clerkenwell-doc",
@@ -26,7 +27,7 @@ pub const RECORDED: &[&str] = &[
     "clerkenwell-fs-ops",
     "clerkenwell-fs-upgrades",
     "clerkenwell-fs-workspace",
-    "clerkenwell-ops",
+    "clerkenwell-operations",
     "clerkenwell-schema",
     "clerkenwell-session",
     "clerkenwell-sqlite",

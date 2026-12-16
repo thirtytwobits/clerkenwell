@@ -14,12 +14,13 @@
 | `clerkenwell-codegen` | the definition language, the authoring-state projection it declares for each collaborative entity, its validation, and the Rust, TypeScript and fixture generator |
 | `clerkenwell-notebook` | the example definition the tests share, and its generated bindings |
 | `clerkenwell-conformance` | cross-language conformance: Rust and TypeScript replicas of one definition's entities exchange the generated fixture operations, concurrent edits and text consumption, and must converge on the wire document a replica holds of what was written; the TypeScript compiler checks each document TypeScript materialises against its entity's generated `CollaborationDocument`; TypeScript clients sync a note through the Rust notes server. An application runs it in its npm project, against the `@clerkenwell/client` installed there |
-| `clerkenwell-ops` | Clerkenwell's operations for Clapham: history, watch, blame, creating, reading, editing and deleting an application's collaborative documents, each deletion judged by the application, reversing their journalled changes and recovering its stores' documents, and one operation per projection, mutation and command of its definition, run by its server; each runs under the caller's verified OAuth grant, as the caller the application maps it to, each operation that reaches a store has the application ready the store for that caller first, and each document operation names the resource policy the application registers for it |
+| `clerkenwell-operations` | Clerkenwell's operations, for a front end to offer: history, watch, blame, creating, reading, editing and deleting an application's collaborative documents, each deletion judged by the application, their proposals, reversing their journalled changes and recovering its stores' documents, and one operation per projection, mutation and command of its definition, run by its server; each operation's name, description, input and result schemas, scope and refusal codes, as typed operations and as a catalogue that takes and gives JSON, which another crate's operations join; each runs as the caller the front end authenticated, each operation that reaches a store has the application ready the store for that caller first, and each document operation names the documents its input reaches |
+| `clerkenwell-clapham` | the operations of `clerkenwell-operations` contributed to Clapham: each runs under the caller's verified OAuth grant, as the caller the application maps it to, and each document operation names the resource policy the application registers for it; a `Contributor` contributes the operations another crate makes with `clerkenwell-operations`' types |
 | `clerkenwell-fs-kernel` | file-backed collaboration storage, fenced file publication, local records, leases and daemon lifecycle |
 | `clerkenwell-fs-workspace` | typed workspace documents, mounts, schema guidance and pending publications |
 | `clerkenwell-fs-logs` | ordered log documents, blobs, their storage ports and adapter conformance suites |
 | `clerkenwell-fs-upgrades` | journalled workspace upgrades and recovery |
-| `clerkenwell-fs-ops` | workspace, upgrade, journal and recovery operations contributed to Clapham |
+| `clerkenwell-fs-ops` | workspace, upgrade, journal and recovery operations, as `clerkenwell-operations` describes an operation, for a front end to offer |
 | `clerkenwell-sqlite` | a store held in one SQLite database: collaboration storage and log documents as rows |
 
 The filesystem crates implement the [filesystem contract](filesystem-contract.md).
@@ -31,8 +32,8 @@ The filesystem crates implement the [filesystem contract](filesystem-contract.md
 | `clients/typescript/` | the TypeScript packages below |
 | `conformance/` | the Node scripts Clerkenwell's own conformance tests run |
 | `examples/notes` | a runnable walk-through of the framework over one note, and a server of notes |
-| `examples/ops` | a workspace daemon and CLI with Clapham conformance and composition tests |
-| `examples/operations` | Clerkenwell's operations over a store of tasks, assembled into Clapham's CLI and MCP server, and the fixture Clapham's conformance harness drives through every front end |
+| `examples/ops` | a workspace daemon and CLI that contribute `clerkenwell-fs-ops`' operations to Clapham through `clerkenwell-clapham`, with Clapham conformance and composition tests |
+| `examples/operations` | Clerkenwell's operations over a store of tasks, called through their catalogue and assembled into Clapham's CLI and MCP server, and the fixture Clapham's conformance harness drives through every front end |
 | `tools/public-api` | each crate's public API record |
 | `tools/release` | the one version every crate and package is released at, and the contracts a patch release keeps |
 | `docs/` | this page, and [how to depend on a release](using-a-release.md) |

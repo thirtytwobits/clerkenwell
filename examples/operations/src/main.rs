@@ -15,7 +15,7 @@ use clapham_cli::{Cli, McpBackend};
 use clapham_conformance::scripted_access;
 use clapham_mcp_server::{Authenticator, Credential, HttpServer, OAuthIntrospector, Server};
 use clerkenwell_example_operations::conformance::{fixture, Seed};
-use clerkenwell_ops::{DOCUMENT_RESOURCE, PROPOSALS_RESOURCE};
+use clerkenwell_operations::{DOCUMENT_RESOURCE, PROPOSALS_RESOURCE};
 use clerkenwell_store::WallClock;
 use serde_json::{json, Value};
 use tokio::io::AsyncReadExt;

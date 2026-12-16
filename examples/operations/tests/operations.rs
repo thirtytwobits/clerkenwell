@@ -10,12 +10,13 @@ use clapham::{
     Evidence, ExecutionMode, Exposure, OAuthContext, Outcome, RecordSink, Refusal,
 };
 use clerkenwell_axum::ProjectionServer;
+use clerkenwell_clapham::GrantHost;
 use clerkenwell_events::{ActorKind, Principal};
 use clerkenwell_example_operations::operations::{
     self, configured, configured_as, TasksOperations, ACTOR_KIND, AUDIENCE, ISSUER, PRIVATE_TASK,
 };
 use clerkenwell_example_operations::Tasks;
-use clerkenwell_ops::{DocumentScope, Invalid, OperationsHost, Unavailable};
+use clerkenwell_operations::{DocumentScope, Invalid, OperationsHost, Unavailable};
 use clerkenwell_session::{Caller, ConnectionId};
 use clerkenwell_store::{CollaborationCandidate, WallClock};
 use futures_util::{SinkExt, StreamExt};
@@ -24,11 +25,11 @@ use tokio_tungstenite::tungstenite::Message;
 
 /// Every scope Clerkenwell's operations and the tasks' require.
 const EVERY_SCOPE: &[&str] = &[
-    clerkenwell_ops::DOCUMENTS_READ,
-    clerkenwell_ops::DOCUMENTS_WRITE,
-    clerkenwell_ops::RECOVERY_READ,
-    clerkenwell_ops::RECOVERY_ADMIN,
-    clerkenwell_ops::RECOVERY_RESET,
+    clerkenwell_operations::DOCUMENTS_READ,
+    clerkenwell_operations::DOCUMENTS_WRITE,
+    clerkenwell_operations::RECOVERY_READ,
+    clerkenwell_operations::RECOVERY_ADMIN,
+    clerkenwell_operations::RECOVERY_RESET,
     "tasks:read",
     "tasks:write",
 ];
@@ -108,7 +109,7 @@ fn task(id: &str) -> Value {
 
 #[tokio::test]
 async fn every_document_operation_names_a_policy_a_composition_must_register() {
-    let contributions = clerkenwell_ops::contribute(server(), Arc::new(TasksOperations))
+    let contributions = clerkenwell_clapham::contribute(server(), Arc::new(TasksOperations))
         .expect("the tasks' operations");
     let mut configuration = Configuration::new(ISSUER, AUDIENCE);
     for contribution in contributions {
@@ -317,7 +318,7 @@ async fn a_creation_is_refused_to_a_grant_without_the_write_scope() {
 
     let refused = refusal(
         &set,
-        grant("person", &[clerkenwell_ops::DOCUMENTS_READ]),
+        grant("person", &[clerkenwell_operations::DOCUMENTS_READ]),
         "clerkenwell.document.create",
         creation("task-trip", "plan", "Plan the trip"),
     )
@@ -443,11 +444,13 @@ async fn the_application_s_policy_judges_a_deletion_by_the_id_it_names() {
 #[derive(Default)]
 struct Keeping(Mutex<Vec<DocumentScope>>);
 
-impl OperationsHost for Keeping {
+impl GrantHost for Keeping {
     fn caller(&self, auth: &OAuthContext) -> Option<Caller> {
         TasksOperations.caller(auth)
     }
+}
 
+impl OperationsHost for Keeping {
     fn validate(
         &self,
         scope: &DocumentScope,
@@ -521,11 +524,13 @@ async fn the_reversal_of_a_creation_is_judged_as_a_deletion() {
 #[derive(Default)]
 struct Recording(Mutex<Vec<(DocumentScope, Option<String>, String)>>);
 
-impl OperationsHost for Recording {
+impl GrantHost for Recording {
     fn caller(&self, auth: &OAuthContext) -> Option<Caller> {
         TasksOperations.caller(auth)
     }
+}
 
+impl OperationsHost for Recording {
     fn validate(
         &self,
         scope: &DocumentScope,
@@ -607,12 +612,14 @@ impl Readying {
     }
 }
 
-impl OperationsHost for Readying {
+impl GrantHost for Readying {
     fn caller(&self, auth: &OAuthContext) -> Option<Caller> {
         let principal = TasksOperations.caller(auth)?.principal().clone();
         Some(Caller::new(principal, Some(self.connection)))
     }
+}
 
+impl OperationsHost for Readying {
     fn ready_store(&self, caller: &Caller, store: &str) -> Result<(), Unavailable> {
         let principal = caller.principal().id.clone();
         let readied = (principal, caller.connection(), store.to_owned());
@@ -972,8 +979,8 @@ async fn a_recovery_operation_is_refused_to_a_grant_without_its_scope() {
     let operator = grant(
         "operator",
         &[
-            clerkenwell_ops::RECOVERY_READ,
-            clerkenwell_ops::RECOVERY_ADMIN,
+            clerkenwell_operations::RECOVERY_READ,
+            clerkenwell_operations::RECOVERY_ADMIN,
         ],
     );
     let reset = json!({ "store": "tasks", "entity": "Task", "id": "task-1" });
@@ -1007,10 +1014,10 @@ async fn a_held_workspace_is_recovered_without_a_server() {
         .expect("the tasks' authoring states")
         .clone();
     let set = clapham::compose_with_options(
-        vec![clerkenwell_ops::contribute_held(
-            authoring,
-            Arc::new(TasksOperations),
-        )],
+        vec![
+            clerkenwell_clapham::contribute_held(authoring, Arc::new(TasksOperations))
+                .expect("the recovery operations"),
+        ],
         Bounds::default(),
         ComposeOptions::default(),
     )

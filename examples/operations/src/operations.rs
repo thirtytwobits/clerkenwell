@@ -10,8 +10,9 @@ use std::sync::Arc;
 
 use clapham::{Configuration, Exposure, OAuthContext};
 use clerkenwell_axum::ProjectionServer;
+use clerkenwell_clapham::{document_policies, Forbidden, GrantHost};
 use clerkenwell_events::{ActorKind, Principal};
-use clerkenwell_ops::{document_policies, DocumentScope, Forbidden, Invalid, OperationsHost};
+use clerkenwell_operations::{DocumentScope, Invalid, OperationsHost};
 use clerkenwell_session::Caller;
 use clerkenwell_store::{CollaborationCandidate, WallClock};
 
@@ -39,7 +40,7 @@ pub const SEEDED: &[(&str, &str)] = &[
 /// The tasks' identity binding and validation.
 pub struct TasksOperations;
 
-impl OperationsHost for TasksOperations {
+impl GrantHost for TasksOperations {
     fn caller(&self, auth: &OAuthContext) -> Option<Caller> {
         let kind = match auth.claim(ACTOR_KIND)?.as_str()? {
             "human" => ActorKind::Human,
@@ -49,7 +50,9 @@ impl OperationsHost for TasksOperations {
         };
         Some(Caller::new(Principal::new(auth.subject(), kind), None))
     }
+}
 
+impl OperationsHost for TasksOperations {
     fn validate(
         &self,
         _scope: &DocumentScope,
@@ -92,9 +95,9 @@ pub fn configured(server: Arc<ProjectionServer<Tasks>>) -> Configuration {
 /// The configuration [`configured`] makes, with `host` as the application.
 pub fn configured_as(
     server: Arc<ProjectionServer<Tasks>>,
-    host: Arc<dyn OperationsHost>,
+    host: Arc<dyn GrantHost>,
 ) -> Configuration {
-    let contributions = clerkenwell_ops::contribute(server, host)
+    let contributions = clerkenwell_clapham::contribute(server, host)
         .expect("every entry of the tasks definition is an operation");
     let mut configuration = Configuration::new(ISSUER, AUDIENCE);
     for contribution in contributions {

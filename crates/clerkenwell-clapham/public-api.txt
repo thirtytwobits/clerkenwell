@@ -1,0 +1,26 @@
+# The public API of clerkenwell_clapham. Written by `cargo run -p clerkenwell-public-api`.
+# Types named from: clapham, clerkenwell_axum, clerkenwell_operations, clerkenwell_session, serde_json
+
+struct clerkenwell_clapham::ContributionError
+derive clerkenwell_clapham::ContributionError: Clone, Debug, Eq, PartialEq
+impl From<CatalogueError> for clerkenwell_clapham::ContributionError
+impl std::error::Error for clerkenwell_clapham::ContributionError
+impl std::fmt::Display for clerkenwell_clapham::ContributionError
+field clerkenwell_clapham::ContributionError::operation: String
+field clerkenwell_clapham::ContributionError::reason: String
+struct clerkenwell_clapham::Contributor { .. }
+impl Visit for clerkenwell_clapham::Contributor
+impl std::fmt::Debug for clerkenwell_clapham::Contributor
+fn clerkenwell_clapham::Contributor::contribution(self) -> Contribution
+fn clerkenwell_clapham::Contributor::new(namespace: &str, host: Arc<dyn GrantHost>) -> Self
+fn clerkenwell_clapham::Contributor::unattributed(namespace: &str) -> Self
+struct clerkenwell_clapham::Forbidden
+derive clerkenwell_clapham::Forbidden: Clone, Debug, PartialEq
+field clerkenwell_clapham::Forbidden::details: Option<Value>
+field clerkenwell_clapham::Forbidden::message: String
+fn clerkenwell_clapham::Forbidden::new(message: impl Into<String>) -> Self
+trait clerkenwell_clapham::GrantHost: OperationsHost
+fn clerkenwell_clapham::GrantHost::caller(&self, auth: &OAuthContext) -> Option<Caller>
+fn clerkenwell_clapham::contribute<A: GeneratedHost>(server: Arc<ProjectionServer<A>>, host: Arc<dyn GrantHost>) -> Result<Vec<Contribution>, ContributionError>
+fn clerkenwell_clapham::contribute_held(authoring: AuthoringStates, host: Arc<dyn GrantHost>) -> Result<Contribution, ContributionError>
+fn clerkenwell_clapham::document_policies<F, Fut>(check: F) -> Vec<(String, ResourcePolicy)> where F: Fn(OAuthContext, DocumentScope) -> Fut + Send + Sync + 'static, Fut: Future<Output = Result<(), Forbidden>> + Send + 'static,

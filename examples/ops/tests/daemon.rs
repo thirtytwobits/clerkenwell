@@ -67,7 +67,9 @@ async fn a_cli_attaches_to_the_running_daemon_through_its_endpoint_file() {
 async fn a_cli_running_in_process_is_refused_while_a_daemon_holds_the_workspace() {
     let lock = MemoryLock::new();
     let set = clapham::compose(
-        [ops_example::operations(Lease::in_process_memory(lock.clone())).contribution()],
+        [ops_example::contribution(ops_example::operations(
+            Lease::in_process_memory(lock.clone()),
+        ))],
         Bounds::default(),
     )
     .unwrap();

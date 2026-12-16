@@ -8,6 +8,41 @@
   the time from, and an audit record carries the time on that clock.
 - `WallClock` and `clock::utc_rfc3339` are defined in `clerkenwell-store`. `clerkenwell-fs-kernel`
   exports them under the names it did.
+- `clerkenwell-ops` is renamed `clerkenwell-clapham`, and is the Clapham adapter of the new
+  `clerkenwell-operations`. `OperationsHost`, `GeneratedHost`, `Invalid`, `Unavailable`,
+  `DocumentScope`, `NAMESPACE`, the scope constants, `DOCUMENT_RESOURCE` and `PROPOSALS_RESOURCE`
+  are `clerkenwell-operations`'. `OperationsHost` no longer maps a grant to a caller: an
+  application implements `clerkenwell_clapham::GrantHost` for that, and `contribute` and
+  `contribute_held` take the `GrantHost`. `contribute_held` returns a `Result`.
+- `clerkenwell-fs-ops` does not depend on Clapham. `WorkspaceOps::operations` gives a
+  `clerkenwell_operations::Visit` each `filesystem` operation and replaces
+  `WorkspaceOps::contribution`; an application contributes the operations to Clapham through
+  `clerkenwell_clapham::Contributor::unattributed`. `codes::category` returns
+  `clerkenwell-operations`' `Category`.
+
+### Added
+
+- `clerkenwell-operations` holds Clerkenwell's document, history, proposal, reversal, recovery and
+  generated operations without a dependency on Clapham, for a front end to offer. An `Operation`
+  gives an operation's name, description, input and result schemas, scope and refusal codes.
+  `catalogue` gives the operations of a running server as entries that take and give JSON, and
+  `document_operations` and `recovery_operations` give a `Visit` each operation with its input and
+  result types, which are public, and a `Visit` refuses an operation it cannot offer. A front end
+  authenticates each call and passes its `Caller` in a `Call`, with the records a streaming
+  operation sends, the call's cancellation and whether the call is a preview. Each of the crate's
+  operations refuses a call no principal makes as `unauthenticated` before it runs.
+  `Entry::documents` and `DocumentInput::documents` name the documents an input reaches, and
+  `document_inputs` gives each document operation's name and input type. A `Refusal` carries the
+  code, category, details, whether a retry may succeed and whether the operation ran. An entry
+  refuses input that fails its input schema as `invalid_params` before the operation runs, and
+  `catalogue` refuses a generated operation whose complete name another operation has.
+- Another crate makes an operation of its own with `TypedOperation::new` and gives it to the same
+  `Visit`. `Kind::Workspace` is an operation over a workspace of files, which `Call::unattributed`
+  calls by no principal. An `Operation` says whether it previews and which input properties a
+  command line takes by position.
+- `clerkenwell_clapham::Contributor` is a `Visit` that contributes the operations it is given to
+  Clapham under one namespace, each called as the caller a `GrantHost` maps the grant to, or by no
+  principal.
 
 ## 0.28.0
 
