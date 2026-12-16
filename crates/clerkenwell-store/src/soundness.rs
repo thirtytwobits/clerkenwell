@@ -75,7 +75,7 @@ impl Journals<'_> {
 
     /// The fault in `doc`'s journal under `head`, which
     /// [`Self::validate_node`] accepts.
-    fn journal_fault(
+    pub(super) fn journal_fault(
         self,
         doc: &CollaborationDocumentId,
         head: &HistoryNode,

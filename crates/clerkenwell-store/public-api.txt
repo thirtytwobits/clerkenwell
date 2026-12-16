@@ -560,6 +560,8 @@ fn clerkenwell_store::clock::utc_rfc3339::serialize<S: Serializer>(timestamp: &T
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::soundness::a_check_changes_nothing_the_storage_holds(harness: &dyn Harness)
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::soundness::a_copy_is_whole_and_a_store_made_from_it_holds_every_change(harness: &dyn Harness)
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::soundness::a_deleted_document_that_lacks_a_block_of_its_journal_is_not_whole(harness: &dyn Harness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::soundness::a_skip_link_that_names_another_block_is_reported_by_the_digest_it_names(harness: &dyn Harness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::soundness::an_inspection_reports_a_deleted_document_that_lacks_a_block_as_invalid(harness: &dyn Harness)
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::soundness::an_inspection_reports_a_document_that_lacks_a_block_as_invalid(harness: &dyn Harness)
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::soundness::bytes_that_are_no_envelope_of_their_document_are_reported(harness: &dyn Harness)
 fn clerkenwell_store::missing_block(document: &CollaborationDocumentId) -> StoreError

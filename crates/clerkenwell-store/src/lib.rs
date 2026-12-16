@@ -3134,10 +3134,7 @@ impl CollaborationService {
                     .storage
                     .source(&CollaborationDocumentId::new(&entity_name, resource_id));
                 if let Some(stored) = self.storage.read(&source)? {
-                    if self.has_valid_tombstone(&source, &stored.bytes) {
-                        continue;
-                    }
-                    inspections.push(self.inspect_stored(
+                    inspections.extend(self.inspect_stored(
                         &entity_name,
                         Some(resource_id),
                         &source,
@@ -3161,47 +3158,48 @@ impl CollaborationService {
         let mut inspections = Vec::new();
         for (entity_name, source) in sources {
             if let Some(stored) = self.storage.read(&source)? {
-                if self.has_valid_tombstone(&source, &stored.bytes) {
+                let Some(inspection) =
+                    self.inspect_stored(&entity_name, None, &source, &stored.bytes)
+                else {
                     continue;
-                }
+                };
                 if inspections.len() == limit {
                     truncated = true;
                     break;
                 }
-                inspections.push(self.inspect_stored(&entity_name, None, &source, &stored.bytes));
+                inspections.push(inspection);
             }
         }
         sort(&mut inspections);
         Ok((inspections, truncated))
     }
 
+    /// The inspection of the bytes kept at `source`, or `None` when they
+    /// are the tombstone of a deleted document whose journal is whole.
     fn inspect_stored(
         &self,
         entity: &str,
         requested_resource_id: Option<&str>,
         source: &str,
         bytes: &[u8],
-    ) -> CollaborationDocumentInspection {
+    ) -> Option<CollaborationDocumentInspection> {
+        let unread = |resource_id: Option<&str>, failure_code: &str| {
+            let resource_id = resource_id
+                .map(str::to_string)
+                .unwrap_or_else(|| soundness::unnamed(source));
+            let mut inspection = uninspected(entity, resource_id, failure_code);
+            inspection.checkpoint_bytes = bytes.len();
+            Some(inspection)
+        };
+        if let Ok(Some(head)) = self.deleted_head(source, bytes) {
+            let data = &head.event.data;
+            let document = CollaborationDocumentId::new(&data.entity, &data.resource_id);
+            let fault = self.journals().journal_fault(&document, &head)?;
+            return unread(Some(&document.resource_id), fault.inspection_code());
+        }
         let envelope = match decode_envelope(bytes) {
             Ok(envelope) => envelope,
-            Err(fault) => {
-                return CollaborationDocumentInspection {
-                    entity: entity.to_string(),
-                    resource_id: requested_resource_id
-                        .map(str::to_string)
-                        .unwrap_or_else(|| soundness::unnamed(source)),
-                    schema_version: 0,
-                    generation: 0,
-                    checkpoint_sequence: 0,
-                    compacted_through_sequence: 0,
-                    retained_operation_count: 0,
-                    checkpoint_bytes: bytes.len(),
-                    retained_operation_bytes: 0,
-                    migration_required: false,
-                    valid: false,
-                    failure_code: Some(fault.inspection_code().to_string()),
-                }
-            }
+            Err(fault) => return unread(requested_resource_id, fault.inspection_code()),
         };
         let document =
             CollaborationDocumentId::new(envelope.entity.clone(), envelope.resource_id.clone());
@@ -3209,39 +3207,35 @@ impl CollaborationService {
             .journals()
             .envelope_fault(&document, &envelope)
             .map(|fault| fault.inspection_code());
-        inspection_from_envelope(
+        Some(inspection_from_envelope(
             self.plans,
             envelope,
             failure_code.is_none(),
             failure_code.map(str::to_string),
-        )
+        ))
     }
 
+    /// The inspection of `document`'s stored bytes. A document the storage
+    /// holds no envelope of, a deleted document included, is inspected as
+    /// unreadable.
     pub fn verify(&self, document: &CollaborationDocumentId) -> CollaborationDocumentInspection {
         let source = self.storage.source(document);
-        match self.storage.read(&source) {
-            Ok(Some(stored)) if !self.has_valid_tombstone(&source, &stored.bytes) => self
-                .inspect_stored(
-                    &document.entity,
-                    Some(&document.resource_id),
-                    &source,
-                    &stored.bytes,
-                ),
-            Ok(_) | Err(_) => CollaborationDocumentInspection {
-                entity: document.entity.clone(),
-                resource_id: document.resource_id.clone(),
-                schema_version: 0,
-                generation: 0,
-                checkpoint_sequence: 0,
-                compacted_through_sequence: 0,
-                retained_operation_count: 0,
-                checkpoint_bytes: 0,
-                retained_operation_bytes: 0,
-                migration_required: false,
-                valid: false,
-                failure_code: Some("collaboration_state_unreadable".to_string()),
-            },
-        }
+        let inspected = match self.storage.read(&source) {
+            Ok(Some(stored)) => self.inspect_stored(
+                &document.entity,
+                Some(&document.resource_id),
+                &source,
+                &stored.bytes,
+            ),
+            Ok(None) | Err(_) => None,
+        };
+        inspected.unwrap_or_else(|| {
+            uninspected(
+                &document.entity,
+                document.resource_id.clone(),
+                "collaboration_state_unreadable",
+            )
+        })
     }
 
     pub fn counters(&self) -> CollaborationRuntimeCountersSnapshot {
@@ -3977,6 +3971,29 @@ fn replica_error(
             "entity": document.entity,
             "resource_id": document.resource_id,
         })),
+    }
+}
+
+/// The inspection of a document whose stored bytes give no envelope to
+/// inspect, with why.
+fn uninspected(
+    entity: &str,
+    resource_id: String,
+    failure_code: &str,
+) -> CollaborationDocumentInspection {
+    CollaborationDocumentInspection {
+        entity: entity.to_string(),
+        resource_id,
+        schema_version: 0,
+        generation: 0,
+        checkpoint_sequence: 0,
+        compacted_through_sequence: 0,
+        retained_operation_count: 0,
+        checkpoint_bytes: 0,
+        retained_operation_bytes: 0,
+        migration_required: false,
+        valid: false,
+        failure_code: Some(failure_code.to_string()),
     }
 }
 

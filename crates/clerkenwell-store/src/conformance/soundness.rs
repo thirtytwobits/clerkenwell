@@ -361,6 +361,84 @@ pub fn an_inspection_reports_a_document_that_lacks_a_block_as_invalid(harness: &
     assert!(store.verify(&note("b")).valid);
 }
 
+/// A deleted document whose journal is whole is left out of a listing, and a
+/// deleted document that lacks a block of its journal is inspected as
+/// invalid, by name and in a listing.
+pub fn an_inspection_reports_a_deleted_document_that_lacks_a_block_as_invalid(
+    harness: &dyn Harness,
+) {
+    let origin = origin(harness);
+    let listed = |storage: &Port| -> Vec<_> {
+        let (listed, _) = service(storage)
+            .inspect(None, None, None)
+            .expect("an inspection");
+        listed
+            .into_iter()
+            .map(|inspection| (inspection.resource_id, inspection.failure_code))
+            .collect()
+    };
+    let missing = Some("collaboration_history_missing".to_owned());
+    assert_eq!(
+        listed(&origin),
+        [("a".to_owned(), None), ("b".to_owned(), None)]
+    );
+
+    let earlier = blocks(&origin, &note("c"));
+    let lacking = without(harness, &origin, &note("c"), &earlier[0]);
+    assert_eq!(listed(&lacking), [("c".to_owned(), missing.clone())]);
+    let verified = service(&lacking).verify(&note("c"));
+    assert!(!verified.valid);
+    assert_eq!(verified.failure_code, missing);
+}
+
+/// A skip link that names another block than the one at its sequence is
+/// reported by the digest it names, while other links to that sequence name
+/// the block there. The journal is long enough for several links to one
+/// sequence, and the head's link is the one that names another block.
+pub fn a_skip_link_that_names_another_block_is_reported_by_the_digest_it_names(
+    harness: &dyn Harness,
+) {
+    let storage = port(harness);
+    let store = service(&storage);
+    let document = note("a");
+    write_note(&store, "a", "Seeded.");
+    for edit in 1..=11 {
+        let body = format!("Edit {edit}.");
+        set(
+            &store,
+            &document,
+            &editor(),
+            &format!("edit-{edit}"),
+            ("body", &body),
+        );
+    }
+    assert_eq!(unsound(&storage), []);
+
+    let other = super::digest(b"another block");
+    let stored = storage
+        .read(&storage.source(&document))
+        .expect("a read")
+        .expect("an envelope");
+    let mut envelope: serde_json::Value =
+        serde_json::from_slice(&stored.bytes).expect("an envelope of JSON");
+    let skip = envelope
+        .pointer_mut("/history/skip")
+        .expect("a head of twelve events holds a skip link");
+    *skip = serde_json::json!(other);
+    let damaged = serde_json::to_vec(&envelope).expect("an envelope");
+    storage
+        .compare_and_swap(&document, Some(&stored.version), &damaged, &[])
+        .expect("a swap")
+        .expect("a swap over the version just read is kept");
+
+    // Clearing the lowest set bit of twelve gives eight.
+    let named = named(&(other, Vec::new()), 8);
+    assert_eq!(
+        unsound(&storage),
+        of_note("a", DocumentFault::BlockCorrupt(named))
+    );
+}
+
 /// The check writes nothing: the digest of a storage, its change log and the
 /// blocks of its journals are the same after the check as before it, over a
 /// storage of whole documents and over one that lacks a block.

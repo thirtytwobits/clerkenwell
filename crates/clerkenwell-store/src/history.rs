@@ -382,31 +382,36 @@ impl Journals<'_> {
     /// [`Self::validate_node`] accepts, and checks each against its digest,
     /// its document and its sequence, and each skip link against the block
     /// at the link's sequence. Returns the digest and the sequence of the
-    /// first block at fault, newest first, with the fault.
+    /// first block at fault, newest first, with the fault. For a skip link
+    /// that names another block than the one at its sequence, that is the
+    /// digest the link names.
     pub(super) fn whole(
         self,
         doc: &CollaborationDocumentId,
         head: &HistoryNode,
     ) -> Result<(), ([u8; 32], u64, BlockFault)> {
         let misplaced = || BlockFault::corrupt(doc, "skip link names another block");
-        // The digest each skip link read so far gives to an earlier sequence.
-        let mut skips = BTreeMap::<u64, [u8; 32]>::new();
+        // Each digest the skip links read so far give to an earlier sequence.
+        // Several nodes link to one sequence, and a link that names another
+        // block than the rest is known only at that sequence.
+        let mut skips = BTreeMap::<u64, BTreeSet<[u8; 32]>>::new();
         let mut loaded;
         let mut node = head;
         loop {
             let sequence = node.event.data.sequence;
             if let Some(skip) = node.skip {
                 let target = sequence & (sequence - 1);
-                let other = skips.insert(target, skip);
-                if target == 0 || other.is_some_and(|other| other != skip) {
+                if target == 0 {
                     return Err((skip, target, misplaced()));
                 }
+                skips.entry(target).or_default().insert(skip);
             }
             let Some(digest) = node.previous else {
                 return Ok(());
             };
             let before = sequence - 1;
-            if let Some(skip) = skips.remove(&before).filter(|skip| *skip != digest) {
+            let linked = skips.remove(&before).unwrap_or_default();
+            if let Some(skip) = linked.into_iter().find(|skip| *skip != digest) {
                 return Err((skip, before, misplaced()));
             }
             loaded = self

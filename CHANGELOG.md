@@ -31,7 +31,8 @@
   `a_history_block_never_staged_is_an_error` is `a_history_block_never_staged_reads_as_none`.
 - `CollaborationService::verify` and `inspect` read every block a document's journal reaches. A
   document whose journal names a block the storage does not hold is inspected as invalid, with
-  the failure code `collaboration_history_missing`.
+  the failure code `collaboration_history_missing`. So is a deleted document, which `inspect`
+  otherwise leaves out.
 - A `clerkenwell-sqlite` database is in format 2, which holds the identity the database is given
   when it is created and the record of a portable store. `Database::open` refuses a database in
   format 1.

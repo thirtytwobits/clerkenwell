@@ -156,6 +156,8 @@ macro_rules! collaboration_soundness_conformance {
             a_block_no_journal_names_leaves_a_storage_whole,
             bytes_that_are_no_envelope_of_their_document_are_reported,
             an_inspection_reports_a_document_that_lacks_a_block_as_invalid,
+            an_inspection_reports_a_deleted_document_that_lacks_a_block_as_invalid,
+            a_skip_link_that_names_another_block_is_reported_by_the_digest_it_names,
             a_check_changes_nothing_the_storage_holds,
         );
     };
