@@ -245,6 +245,7 @@ fn clerkenwell_store::CollaborationStoragePort::history_blocks(&self, requests: 
 fn clerkenwell_store::CollaborationStoragePort::preserve(&self, document: &CollaborationDocumentId, label: &str, bytes: &[u8]) -> StoreResult<String>
 fn clerkenwell_store::CollaborationStoragePort::read(&self, source: &str) -> StoreResult<Option<StoredEnvelope>>
 fn clerkenwell_store::CollaborationStoragePort::read_many(&self, sources: &[String]) -> StoreResult<Vec<Option<StoredEnvelope>>> { .. }
+fn clerkenwell_store::CollaborationStoragePort::settle(&self, document: &CollaborationDocumentId) -> StoreResult<()>
 fn clerkenwell_store::CollaborationStoragePort::source(&self, document: &CollaborationDocumentId) -> String
 fn clerkenwell_store::CollaborationStoragePort::sources(&self, entity: &str) -> StoreResult<Vec<String>>
 fn clerkenwell_store::CollaborationStoragePort::stage_history(&self, document: &CollaborationDocumentId, digest: [u8; 32], bytes: &[u8]) -> StoreResult<()>
@@ -528,6 +529,7 @@ fn clerkenwell_store::clock::utc_rfc3339::serialize<S: Serializer>(timestamp: &T
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::rules::of_swaps_racing_over_one_version_one_is_kept(harness: &dyn Harness)
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::rules::preserved_evidence_is_kept_apart_from_the_envelopes(harness: &dyn Harness)
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::rules::reads_change_nothing(harness: &dyn Harness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::rules::settling_a_document_changes_nothing_the_port_holds(harness: &dyn Harness)
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::rules::sources_keep_their_order_as_envelopes_come_and_go(harness: &dyn Harness)
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::rules::sources_names_each_stored_envelope_of_an_entity_once(harness: &dyn Harness)
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::rules::the_change_log_is_read_after_a_sequence_up_to_a_limit(harness: &dyn Harness)

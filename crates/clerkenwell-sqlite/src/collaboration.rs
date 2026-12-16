@@ -435,6 +435,10 @@ impl CollaborationStoragePort for SqliteCollaborationStorage {
             .collect()
     }
 
+    fn settle(&self, _: &CollaborationDocumentId) -> StoreResult<()> {
+        Ok(())
+    }
+
     fn discard_audit_before(&self, unix_ms: u128) -> StoreResult<usize> {
         self.database
             .connection()

@@ -896,6 +896,15 @@ pub trait CollaborationStoragePort: std::fmt::Debug + Send + Sync {
     /// Discards every audit record from before `unix_ms`, and returns how
     /// many it discarded.
     fn discard_audit_before(&self, unix_ms: u128) -> StoreResult<usize>;
+
+    /// Makes durable what the port holds for `document`: once this returns,
+    /// what [`Self::read`] gives for the document, an envelope or none, is
+    /// what the port holds after a loss of power. A write that returned an
+    /// error may have changed what the port holds without making the change
+    /// durable, and a caller that finds the port already holding what it
+    /// would write settles the document in place of the write. A port whose
+    /// failed write changes nothing has nothing to do.
+    fn settle(&self, document: &CollaborationDocumentId) -> StoreResult<()>;
 }
 
 fn write_one<S: CollaborationStoragePort + ?Sized>(

@@ -374,6 +374,8 @@ An envelope is kept at `<root>/<entity directory>/<sha-256 of the resource id>.j
   directory when one is given. The root of a store with a records directory holds the entity
   directories, and each entity directory its `entity` file, its envelopes and its history
   blocks.
+- The root of a portable store's files also holds `store.seal` and `store.mark`, each written
+  under `changes.lock` by a rename over the bytes its writer read.
 
 Each operation opens the root and the records directory as `cap-std` directories and reaches
 every file under them through those handles, so a path or a link that would leave either fails.
@@ -386,6 +388,7 @@ an envelope this layout generates, and resolve it to its entity directory and fi
 
 `compare_and_write` writes only when the stored version of each of its documents equals the one
 its write expects. On a mismatch it returns `None`, after syncing the entity directories.
+`settle` syncs the document's entity directory.
 
 `changes.ndjson` is the store's change log. Every write to envelopes or to an `entity` file holds
 the lock file `changes.lock`, so a store's writes run one at a time. A write appends one line to

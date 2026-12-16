@@ -134,7 +134,9 @@ has an entry, and no entry names a change the store did not accept.
 `CollaborationService::copy_to` copies a store into another storage port, and keeps the copy by
 following the change log from the cursor the copy last reported. For each document the log
 names, the copy supplies the journal blocks the target lacks with the envelope, so the
-target holds no envelope whose journal it lacks. A copy without a cursor copies every document. A
+target holds no envelope whose journal it lacks. For a document the target already holds as the
+store does, the copy calls the port's `settle`, which makes durable what a write that returned an
+error left. A copy without a cursor copies every document. A
 service opened on the target under the store's name serves what the store serves. A copy refuses
 an envelope of the store that does not name its document.
 

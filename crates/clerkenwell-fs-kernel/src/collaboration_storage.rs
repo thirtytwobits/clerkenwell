@@ -911,6 +911,13 @@ impl CollaborationStoragePort for FileCollaborationStorage {
             .collect())
     }
 
+    fn settle(&self, document: &CollaborationDocumentId) -> StoreResult<()> {
+        match self.entity_dir(&document.entity)? {
+            Some(directory) => directory.sync(self.durability, "the envelope"),
+            None => Ok(()),
+        }
+    }
+
     fn discard_audit_before(&self, unix_ms: u128) -> StoreResult<usize> {
         let records = self.records.create(self.durability)?;
         self.with_audit_lock(&records, || {

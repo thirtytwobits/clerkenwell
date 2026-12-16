@@ -281,6 +281,10 @@ impl CollaborationStoragePort for MemoryStorage {
             .collect())
     }
 
+    fn settle(&self, _: &CollaborationDocumentId) -> StoreResult<()> {
+        Ok(())
+    }
+
     fn discard_audit_before(&self, unix_ms: u128) -> StoreResult<usize> {
         let mut state = self.state();
         state.writes += 1;

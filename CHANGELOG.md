@@ -19,6 +19,11 @@
   `WorkspaceOps::contribution`; an application contributes the operations to Clapham through
   `clerkenwell_clapham::Contributor::unattributed`. `codes::category` returns
   `clerkenwell-operations`' `Category`.
+- `CollaborationStoragePort` gains `settle`, which makes durable what the port holds for a
+  document. An application's adapter implements it: a port whose failed write changes nothing
+  returns at once. `copy_to` settles each document its target already holds as the store does, so
+  an envelope that a failed write left in a file target without syncing its directory is durable
+  when the copy reports its cursor.
 - A `clerkenwell-sqlite` database is in format 2, which holds the identity the database is given
   when it is created and the record of a portable store. `Database::open` refuses a database in
   format 1.

@@ -1056,6 +1056,33 @@ pub fn writers_at_once_log_an_entry_for_each_write_the_port_keeps(harness: &dyn 
     assert_eq!(log.len() as u64, WRITERS as u64 * OWN + count);
 }
 
+/// Settling a document changes nothing the port holds, whether the port
+/// keeps an envelope for the document, has removed one or never kept one:
+/// every envelope and every change log entry reads afterwards as it did
+/// before.
+pub fn settling_a_document_changes_nothing_the_port_holds(harness: &dyn Harness) {
+    let fixture = Fixture::new(harness);
+    let (kept, removed, absent) = (note("kept"), note("removed"), note("absent"));
+    fixture.write_logging(&kept, b"kept", &[position("one", 1)]);
+    fixture.write(&removed, b"removed");
+    fixture.remove(&removed);
+    let documents = [kept, removed, absent];
+    let state = || {
+        (
+            fixture.sources(NOTE),
+            documents.clone().map(|document| fixture.kept(&document)),
+            fixture.log(),
+        )
+    };
+    let before = state();
+
+    for document in &documents {
+        fixture.port.settle(document).unwrap();
+    }
+
+    assert_eq!(state(), before);
+}
+
 /// `source`, `sources`, `read`, `stamp`, `history_block`, `audit` and
 /// `change_log` change nothing, whether what they are asked for is kept or
 /// not: every envelope, history block, piece of evidence, audit record and
