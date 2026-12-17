@@ -135,6 +135,7 @@ macro_rules! log_copy_conformance {
             a_copy_run_again_after_it_failed_leaves_nothing_the_store_does_not_hold,
             a_copy_restores_a_target_changed_since_the_copy_before,
             every_change_to_what_a_store_holds_changes_its_digest,
+            a_blob_a_record_names_and_a_blob_store_lacks_is_reported,
         );
     };
     (broken = $from:expr, to = $to:expr) => {

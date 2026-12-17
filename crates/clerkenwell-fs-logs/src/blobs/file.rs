@@ -147,7 +147,7 @@ impl FileBlobStore {
     /// Makes the contents of `file` in `dir` and the directory's entry for it durable, for a file
     /// the store finds holding a blob's bytes already. The file is opened for writing, which a
     /// flush needs on Windows, and nothing is written.
-    fn settle(&self, dir: &KindDir, file: &str) -> KernelResult<()> {
+    fn settle_file(&self, dir: &KindDir, file: &str) -> KernelResult<()> {
         let path = self.layout.root().join(&dir.relative).join(file);
         let mut options = OpenOptions::new();
         options.read(true).write(true);
@@ -212,7 +212,7 @@ impl FileBlobStore {
             dir.dir
                 .remove_file(staged)
                 .map_err(|error| internal(&path(staged), error))?;
-            return self.settle(dir, file);
+            return self.settle_file(dir, file);
         }
         dir.dir
             .rename(staged, &dir.dir, file)
@@ -413,6 +413,21 @@ impl BlobStore for FileBlobStore {
             .collect())
     }
 
+    fn settle(&self, document: &DocumentId, blob: &BlobRef) -> KernelResult<()> {
+        let kind = self.kinds.get(blob.kind())?;
+        let Some(directory) = self.layout.document_dir(document)? else {
+            return Ok(());
+        };
+        let Some(dir) = self.kind_dir(&directory, kind)? else {
+            return Ok(());
+        };
+        let file = file_name(kind, blob.sha256());
+        match self.regular(&dir, &file)? {
+            Some(_) => self.settle_file(&dir, &file),
+            None => Ok(()),
+        }
+    }
+
     fn remove(&self, lease: &Lease, blobs: &[BlobRef]) -> KernelResult<()> {
         for blob in blobs {
             self.kinds.get(blob.kind())?;
@@ -453,7 +468,7 @@ impl BlobStore for FileBlobStore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::conformance::blobs::{kinds, BlobBreaker, BlobHarness};
+    use crate::conformance::blobs::{kinds, BlobBreaker, BlobHarness, MemoryBlobHarness};
     use crate::layout::{entity_directory_name, resource_directory_name};
     use clerkenwell_fs_kernel::clock::Moment;
     use clerkenwell_fs_kernel::hashing::sha256_hex;
@@ -548,6 +563,40 @@ mod tests {
 
         crate::blob_store_conformance!(harness = FileHarness::collaborative());
         crate::blob_store_conformance!(broken = FileHarness::collaborative());
+    }
+
+    /// The copy rules from files to memory.
+    mod copied_to_memory {
+        use super::*;
+
+        crate::blob_copy_conformance!(
+            from = FileHarness::new(),
+            to = MemoryBlobHarness { entity: "Log" }
+        );
+        crate::blob_copy_conformance!(
+            broken = FileHarness::new(),
+            to = MemoryBlobHarness { entity: "Log" }
+        );
+    }
+
+    /// The copy rules from memory to files.
+    mod copied_from_memory {
+        use super::*;
+
+        crate::blob_copy_conformance!(
+            from = MemoryBlobHarness { entity: "Log" },
+            to = FileHarness::new()
+        );
+    }
+
+    /// The copy rules from files to files, over collaborative documents.
+    mod copied_to_files {
+        use super::*;
+
+        crate::blob_copy_conformance!(
+            from = FileHarness::collaborative(),
+            to = FileHarness::collaborative()
+        );
     }
 
     fn document(resource: &str) -> DocumentId {
