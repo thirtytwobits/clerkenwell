@@ -19,6 +19,9 @@ pub const LOG_INVALID: &str = "log_invalid";
 /// Storage refused a read of a log document.
 pub const LOG_INACCESSIBLE: &str = "log_inaccessible";
 
+/// Another holder holds a document whose blobs a copy would write.
+pub const BLOB_HELD: &str = "blob_held";
+
 /// A blob a read names is absent.
 pub const BLOB_MISSING: &str = "blob_missing";
 

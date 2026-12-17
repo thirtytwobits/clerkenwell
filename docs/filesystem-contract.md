@@ -270,6 +270,19 @@ is refused, on a read as on a write, so a product that retires a kind can no lon
   invalid request. `FileBlobStore` reads the documents from the directories of the entities its
   layout registers, and passes over an entry there that is not a directory the layout names for a
   resource, a link included.
+- `settle` makes durable what the store holds for a blob and changes nothing the store holds.
+- `digest` is one value for the blobs a store holds: the SHA-256 of each document the store holds
+  a blob for, with the names of its blobs. Two stores report the same digest exactly when they
+  hold the same blobs for the same documents and `broken` reports none of either. `broken` reads
+  every blob and reports each whose bytes do not match its name.
+- `copy_to` gives another blob store each blob the store holds and the other lacks, settles each
+  blob both hold, and removes nothing. `prune` removes from the other store each blob the store
+  does not hold. A copy that carries documents runs `copy_to` before it writes them and `prune`
+  after, so its target at no point holds a document that names a blob it lacks. Both write under
+  a lease the target's leases grant the copy's holder, and refuse a document another holder holds
+  with `blob_held`. `copy_to` refuses a blob that is absent or corrupt with its fault.
+- A log store's `blob_faults` reports each blob a record of its documents names that a blob store
+  lacks or holds corrupt.
 - A collaborative document names a blob in a field of the `blobRef` codec. The collaboration
   store's `named_blobs` reports each blob its documents name, and whether a document's accepted
   state names it or only the document's history does: an earlier state of the document's

@@ -7,10 +7,13 @@
 //! revision nor its incarnation, which a store chooses. Two stores report one digest exactly
 //! when they hold the same documents, whatever keeps them.
 
+use crate::blobs::{BlobStore, BrokenBlob};
 use crate::fault::LogFault;
 use crate::reason_codes;
 use crate::store::LogStore;
-use crate::types::{Listed, LogImage, Position, Revision, StoredHead, StoredRecord, WriteId};
+use crate::types::{
+    BlobRef, Listed, LogImage, Position, Revision, StoredHead, StoredRecord, WriteId,
+};
 use clerkenwell_fs_kernel::hashing::Sha256Stream;
 use clerkenwell_fs_kernel::leases::{LeaseHolder, Leases};
 use clerkenwell_fs_kernel::{DocumentId, KernelError, KernelResult};
@@ -229,6 +232,32 @@ impl dyn LogStore + '_ {
             });
         }
         Ok(unreadable)
+    }
+
+    /// Each blob a record of the store's documents names that `blobs` lacks or holds with other
+    /// bytes than its name promises, by document and then in the order the records name them.
+    /// A blob several records of a document name is checked once. A document the store cannot
+    /// read is refused with its fault.
+    pub fn blob_faults(&self, blobs: &dyn BlobStore) -> KernelResult<Vec<BrokenBlob>> {
+        let mut faults = Vec::new();
+        for document in revisions(self)?.into_keys() {
+            let Some(held) = whole(self, &document)? else {
+                continue;
+            };
+            let mut named: Vec<BlobRef> = Vec::new();
+            for blob in held.records.iter().flat_map(|record| &record.blobs) {
+                if !named.contains(blob) {
+                    named.push(blob.clone());
+                }
+            }
+            for fault in blobs.check(&document, &named)? {
+                faults.push(BrokenBlob {
+                    document: document.clone(),
+                    fault,
+                });
+            }
+        }
+        Ok(faults)
     }
 
     /// Brings `target` to the log documents this store holds, and returns what the copy left.

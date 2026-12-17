@@ -14,8 +14,11 @@
 //! [`MemoryBlobStore`] keeps blobs in memory. [`FileBlobStore`] keeps each as a file people can
 //! open, at `<document directory>/<kind>/<sha256>.<extension>`.
 
+mod copy;
 mod file;
 mod memory;
+
+pub use copy::BrokenBlob;
 
 pub use file::FileBlobStore;
 pub use memory::MemoryBlobStore;
@@ -109,6 +112,11 @@ pub trait BlobStore: Send + Sync + fmt::Debug {
 
     /// Removes `blobs` from the lease's document. A blob already absent is left so.
     fn remove(&self, lease: &Lease, blobs: &[BlobRef]) -> KernelResult<()>;
+
+    /// Makes durable what the store holds for `blob` of `document`, and changes nothing the
+    /// store holds. A store whose failed put leaves nothing has nothing to settle. Refused as
+    /// an invalid request when the blob's kind is not registered.
+    fn settle(&self, document: &DocumentId, blob: &BlobRef) -> KernelResult<()>;
 }
 
 /// The bytes of a blob, given as a store reads them and checked against the digest that names

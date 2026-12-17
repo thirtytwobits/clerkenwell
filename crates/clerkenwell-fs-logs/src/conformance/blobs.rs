@@ -10,14 +10,15 @@
 //! collaborative document's, whose entity the layout holds no log files of.
 
 use super::{is_invalid, locked, reason, TERM};
-use crate::blobs::{BlobKinds, BlobStore, CHUNK};
+use crate::blobs::{BlobKinds, BlobStore, BrokenBlob, CHUNK};
 use crate::fault::BlobFault;
+use crate::reason_codes::BLOB_HELD;
 use crate::types::{BlobKind, BlobRef};
 use clerkenwell_fs_kernel::clock::Moment;
 use clerkenwell_fs_kernel::hashing::sha256_hex;
 use clerkenwell_fs_kernel::leases::{Lease, LeaseHolder, Leases, MemoryLeases};
 use clerkenwell_fs_kernel::reason_codes::LEASE_LOST;
-use clerkenwell_fs_kernel::DocumentId;
+use clerkenwell_fs_kernel::{DocumentId, KernelResult};
 use std::io::{self, Read};
 use std::sync::{Arc, Mutex};
 
@@ -67,6 +68,7 @@ macro_rules! blob_store_conformance {
             size_gives_a_blobs_size_and_none_for_an_absent_blob,
             documents_lists_each_document_that_holds_a_blob,
             documents_pages_after_the_document_it_is_given,
+            settling_a_blob_changes_nothing,
         );
     };
     (broken = $harness:expr) => {
@@ -83,6 +85,55 @@ macro_rules! blob_store_conformance {
             }
         )*
     };
+}
+
+/// Runs the copy rules of the blob section as one test per rule.
+///
+/// `blob_copy_conformance!(from = expr, to = expr)` copies from the store of the first
+/// [`BlobHarness`] to the store of the second, which name the same entity.
+/// `blob_copy_conformance!(broken = expr, to = expr)` runs the broken-blob rule, whose first
+/// harness is a [`BlobBreaker`]. Each test evaluates each `expr` afresh.
+#[macro_export]
+macro_rules! blob_copy_conformance {
+    (from = $from:expr, to = $to:expr) => {
+        $crate::blob_copy_conformance!(@rules $from, $to;
+            a_copy_gives_the_target_each_blob_the_store_holds,
+            a_copy_removes_nothing_and_a_prune_removes_what_the_store_does_not_hold,
+            a_copy_refuses_a_document_another_holder_holds,
+            every_change_to_the_blobs_a_store_holds_changes_its_digest,
+        );
+    };
+    (broken = $from:expr, to = $to:expr) => {
+        $crate::blob_copy_conformance!(@rules $from, $to;
+            a_blob_that_does_not_match_its_name_is_reported_and_never_copied,
+        );
+    };
+    (@rules $from:expr, $to:expr; $($rule:ident),* $(,)?) => {
+        $(
+            #[test]
+            fn $rule() {
+                $crate::conformance::blobs::$rule(&$from, &$to);
+            }
+        )*
+    };
+}
+
+/// A [`BlobHarness`] over [`MemoryBlobStore`](crate::MemoryBlobStore), for an adapter's tests
+/// to copy to and from.
+#[derive(Debug)]
+pub struct MemoryBlobHarness {
+    /// The entity of every document the suite keeps blobs under.
+    pub entity: &'static str,
+}
+
+impl BlobHarness for MemoryBlobHarness {
+    fn store(&self, leases: Arc<dyn Leases>, kinds: BlobKinds) -> Box<dyn BlobStore> {
+        Box::new(crate::MemoryBlobStore::new(leases, kinds))
+    }
+
+    fn entity(&self) -> &str {
+        self.entity
+    }
 }
 
 /// The kinds the suite registers: `capture`, whose files are `.png`, and `text`, `.txt`.
@@ -277,6 +328,7 @@ pub fn an_unregistered_kind_is_refused_on_every_operation(harness: &dyn BlobHarn
     assert!(is_invalid(
         &fixture.store.check(&document, std::slice::from_ref(&other))
     ));
+    assert!(is_invalid(&fixture.store.settle(&document, &other)));
     assert!(is_invalid(&fixture.store.remove(&lease, &[other])));
     assert_eq!(fixture.all(&document), []);
 }
@@ -618,6 +670,231 @@ pub fn a_deleted_blob_is_reported_and_never_restored(breaker: &dyn BlobBreaker) 
     );
 }
 
+/// Settling a blob changes nothing the store holds, whether or not the store holds the blob.
+pub fn settling_a_blob_changes_nothing(harness: &dyn BlobHarness) {
+    let fixture = Fixture::new(harness);
+    let document = document(harness, "a");
+    let blob = fixture.put(&document, "capture", b"one");
+    let absent = named("text", b"absent");
+    for _ in 0..2 {
+        fixture.store.settle(&document, &blob).unwrap();
+        fixture.store.settle(&document, &absent).unwrap();
+        fixture
+            .store
+            .settle(&self::document(harness, "b"), &blob)
+            .unwrap();
+    }
+    assert_eq!(fixture.all(&document), std::slice::from_ref(&blob));
+    assert_eq!(
+        fixture.store.get(&document, &blob).unwrap().as_deref(),
+        Some(&b"one"[..])
+    );
+    assert_eq!(
+        fixture.store.documents(None, usize::MAX).unwrap(),
+        [document]
+    );
+}
+
+/// Copies the blobs of `from` to `to` as the suite's holder.
+fn copy(from: &Fixture, to: &Fixture) -> KernelResult<()> {
+    from.store.copy_to(
+        to.store.as_ref(),
+        to.leases.as_ref(),
+        &LeaseHolder::new("conformance"),
+    )
+}
+
+/// Removes from `to` the blobs `from` does not hold, as the suite's holder.
+fn prune(from: &Fixture, to: &Fixture) -> KernelResult<()> {
+    from.store.prune(
+        to.store.as_ref(),
+        to.leases.as_ref(),
+        &LeaseHolder::new("conformance"),
+    )
+}
+
+/// Every blob `fixture` holds with its bytes, by document.
+fn held(fixture: &Fixture) -> Vec<(DocumentId, BlobRef, Vec<u8>)> {
+    let mut held = Vec::new();
+    for document in fixture.store.documents(None, usize::MAX).unwrap() {
+        for blob in fixture.all(&document) {
+            let bytes = read_open(fixture.store.as_ref(), &document, &blob).expect("a blob");
+            held.push((document.clone(), blob, bytes));
+        }
+    }
+    held
+}
+
+/// A copy gives its target each blob the store holds, under the name and with the bytes the
+/// store holds it by, and both then report one digest. A copy over a target that holds every
+/// blob changes nothing.
+pub fn a_copy_gives_the_target_each_blob_the_store_holds(
+    from: &dyn BlobHarness,
+    to: &dyn BlobHarness,
+) {
+    let (origin, target) = (Fixture::new(from), Fixture::new(to));
+    let [a, b] = ["a", "b"].map(|resource| document(from, resource));
+    origin.put(&a, "capture", b"one");
+    origin.put(&a, "text", b"one");
+    origin.put(&a, "capture", &long_bytes());
+    origin.put(&b, "text", b"");
+    copy(&origin, &target).unwrap();
+    assert_eq!(held(&target), held(&origin));
+    assert_eq!(
+        target.store.digest().unwrap(),
+        origin.store.digest().unwrap()
+    );
+
+    origin.put(&b, "capture", b"two");
+    for _ in 0..2 {
+        copy(&origin, &target).unwrap();
+        assert_eq!(held(&target), held(&origin));
+    }
+    assert_eq!(target.store.broken().unwrap(), []);
+}
+
+/// A copy removes nothing from its target, and a prune removes each blob the store does not
+/// hold and nothing else.
+pub fn a_copy_removes_nothing_and_a_prune_removes_what_the_store_does_not_hold(
+    from: &dyn BlobHarness,
+    to: &dyn BlobHarness,
+) {
+    let (origin, target) = (Fixture::new(from), Fixture::new(to));
+    let [a, b, c] = ["a", "b", "c"].map(|resource| document(from, resource));
+    let kept = origin.put(&a, "capture", b"kept");
+    let removed = origin.put(&a, "capture", b"removed");
+    origin.put(&b, "text", b"whole");
+    copy(&origin, &target).unwrap();
+
+    origin
+        .store
+        .remove(&origin.lease(&a), std::slice::from_ref(&removed))
+        .unwrap();
+    origin
+        .store
+        .remove(&origin.lease(&b), &origin.all(&b))
+        .unwrap();
+    let extra = target.put(&c, "text", b"extra");
+    copy(&origin, &target).unwrap();
+    assert_eq!(target.all(&a), origin_and(&[&kept, &removed]));
+    assert_eq!(target.all(&c), std::slice::from_ref(&extra));
+    assert_eq!(target.all(&b).len(), 1);
+
+    prune(&origin, &target).unwrap();
+    assert_eq!(held(&target), held(&origin));
+    assert_eq!(target.all(&a), [kept]);
+    assert_eq!(
+        target.store.digest().unwrap(),
+        origin.store.digest().unwrap()
+    );
+}
+
+/// `blobs` in the order a store lists them.
+fn origin_and(blobs: &[&BlobRef]) -> Vec<BlobRef> {
+    let mut blobs: Vec<BlobRef> = blobs.iter().map(|blob| (*blob).clone()).collect();
+    blobs.sort();
+    blobs
+}
+
+/// A copy and a prune refuse a document another holder holds with `blob_held`, and leave the
+/// document's blobs in the target as they were.
+pub fn a_copy_refuses_a_document_another_holder_holds(
+    from: &dyn BlobHarness,
+    to: &dyn BlobHarness,
+) {
+    let (origin, target) = (Fixture::new(from), Fixture::new(to));
+    let a = document(from, "a");
+    let first = origin.put(&a, "capture", b"one");
+    copy(&origin, &target).unwrap();
+    origin.put(&a, "capture", b"two");
+
+    let other = LeaseHolder::new("other");
+    let lease = target.leases.acquire(&a, &other).unwrap().expect("a lease");
+    let refused = copy(&origin, &target);
+    assert_eq!(reason(&refused), Some(BLOB_HELD), "{refused:?}");
+    assert_eq!(target.all(&a), std::slice::from_ref(&first));
+
+    origin
+        .store
+        .remove(&origin.lease(&a), &origin.all(&a))
+        .unwrap();
+    let refused = prune(&origin, &target);
+    assert_eq!(reason(&refused), Some(BLOB_HELD), "{refused:?}");
+    assert_eq!(target.all(&a), std::slice::from_ref(&first));
+
+    target.leases.release(&lease).unwrap();
+    prune(&origin, &target).unwrap();
+    assert_eq!(target.all(&a), []);
+}
+
+/// Every change to the blobs a store holds changes its digest: a blob put, the same bytes put
+/// under another kind or for another document, and a blob removed. A store that holds the
+/// blobs it held before reports the digest it reported before.
+pub fn every_change_to_the_blobs_a_store_holds_changes_its_digest(
+    from: &dyn BlobHarness,
+    _to: &dyn BlobHarness,
+) {
+    let fixture = Fixture::new(from);
+    let [a, b] = ["a", "b"].map(|resource| document(from, resource));
+    let digest = || fixture.store.digest().unwrap();
+    let mut seen = vec![digest()];
+    let mut changed = |what: &str| {
+        let now = fixture.store.digest().unwrap();
+        assert!(!seen.contains(&now), "the digest after {what}");
+        seen.push(now);
+    };
+    let one = fixture.put(&a, "capture", b"one");
+    changed("a blob was put");
+    let held = digest();
+    let text = fixture.put(&a, "text", b"one");
+    changed("the bytes were put under another kind");
+    fixture.put(&b, "capture", b"one");
+    changed("the bytes were put for another document");
+    fixture
+        .store
+        .remove(&fixture.lease(&a), std::slice::from_ref(&one))
+        .unwrap();
+    changed("a blob was removed");
+
+    fixture.put(&a, "capture", b"one");
+    fixture
+        .store
+        .remove(&fixture.lease(&b), &fixture.all(&b))
+        .unwrap();
+    fixture.store.remove(&fixture.lease(&a), &[text]).unwrap();
+    assert_eq!(digest(), held);
+}
+
+/// A blob whose bytes do not match its name is reported as corrupt, and a copy is refused
+/// with that fault and gives the target no blob under the name.
+pub fn a_blob_that_does_not_match_its_name_is_reported_and_never_copied(
+    from: &dyn BlobBreaker,
+    to: &dyn BlobHarness,
+) {
+    let (origin, target) = (Fixture::new(from), Fixture::new(to));
+    let a = document(from, "a");
+    let whole = origin.put(&a, "capture", b"whole");
+    let broken = origin.put(&a, "text", b"broken");
+    assert_eq!(origin.store.broken().unwrap(), []);
+
+    from.corrupt(&a, &broken);
+    let fault = BlobFault::Corrupt(broken.clone());
+    assert_eq!(
+        origin.store.broken().unwrap(),
+        [BrokenBlob {
+            document: a.clone(),
+            fault: fault.clone(),
+        }]
+    );
+    let refused = copy(&origin, &target).unwrap_err();
+    assert_eq!(BlobFault::of(&refused), Some(fault));
+    assert!(!target.all(&a).contains(&broken));
+
+    origin.put(&a, "text", b"broken");
+    copy(&origin, &target).unwrap();
+    assert_eq!(target.all(&a), origin_and(&[&whole, &broken]));
+}
+
 #[cfg(test)]
 mod tests {
     //! The broken-blob rules over a memory store whose blobs a test breaks, so the suite's own
@@ -717,6 +994,10 @@ mod tests {
         fn remove(&self, lease: &Lease, blobs: &[BlobRef]) -> KernelResult<()> {
             self.inner.remove(lease, blobs)
         }
+
+        fn settle(&self, document: &DocumentId, blob: &BlobRef) -> KernelResult<()> {
+            self.inner.settle(document, blob)
+        }
     }
 
     #[derive(Default)]
@@ -748,4 +1029,8 @@ mod tests {
     }
 
     crate::blob_store_conformance!(broken = BreakableHarness::default());
+    crate::blob_copy_conformance!(
+        broken = BreakableHarness::default(),
+        to = MemoryBlobHarness { entity: "Log" }
+    );
 }

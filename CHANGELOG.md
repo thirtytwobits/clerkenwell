@@ -22,7 +22,8 @@
 - `LogImage` carries the document's next position in `next`, which is past its last record, and
   `create` gives the document that position. `LogImage::past` gives the position one past a list
   of records. `LogStore` gains `entities`, which names each entity the store holds a document
-  of, and `settle`, which makes durable what the store holds for a document. The conformance rule `an_image_sets_the_next_position_one_past_its_highest` is
+  of, and `settle`, which makes durable what the store holds for a document. `BlobStore` gains
+  `settle`, which makes durable what the store holds for a blob. The conformance rule `an_image_sets_the_next_position_one_past_its_highest` is
   `an_image_sets_the_next_position`.
 - `CollaborationStoragePort` gains `entities`, which names each entity the port keeps an
   envelope of, and `settle`, which makes durable what the port holds for a document. An
@@ -47,6 +48,12 @@
 
 ### Added
 
+- A blob store reports `digest`, one value for the blobs it holds, and `broken`, each blob whose
+  bytes do not match its name. `copy_to` gives another blob store each blob the store holds, and
+  `prune` removes from the other store each blob the store does not hold. A log store's
+  `blob_faults` reports each blob its records name that a blob store lacks or holds corrupt.
+  `blob_copy_conformance!` runs the rules over a pair of adapters, and
+  `conformance::blobs::MemoryBlobHarness` builds a `MemoryBlobStore` for the pair (#189, #190).
 - A log store reports `digest`, one value for the log documents it holds, and `unreadable`, each
   document it cannot read. `copy_to` brings another log store to the documents the store holds,
   from memory, files or a SQLite database into any of them, and returns the `LogCursor` the next

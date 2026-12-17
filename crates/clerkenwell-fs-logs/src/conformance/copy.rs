@@ -5,9 +5,10 @@
 //! [`log_copy_conformance!`](crate::log_copy_conformance).
 
 use super::{commit, document, image, reason, stored, Breaker, Fixture, Harness, ENTITY};
-use crate::fault::{FaultKind, LogFault};
+use crate::blobs::{BlobStore, BrokenBlob, MemoryBlobStore};
+use crate::fault::{BlobFault, FaultKind, LogFault};
 use crate::reason_codes::LOG_HELD;
-use crate::types::{LogCommit, LogImage, Position, Revision, StoredRecord, WriteId};
+use crate::types::{BlobRef, LogCommit, LogImage, Position, Revision, StoredRecord, WriteId};
 use crate::LogCursor;
 use clerkenwell_fs_kernel::leases::{LeaseHolder, Leases};
 use clerkenwell_fs_kernel::DocumentId;
@@ -289,6 +290,49 @@ pub fn a_copy_restores_a_target_changed_since_the_copy_before(
     assert_same(&origin, &copy, &[&a, &b, &c], "after the second copy");
     assert_eq!(content(&copy, &c), None);
     assert_eq!(copied(&origin, &copy, Some(&second)), second);
+}
+
+/// A blob that a record names and a blob store lacks is reported once for its document, and a
+/// blob the blob store holds for the document is not.
+pub fn a_blob_a_record_names_and_a_blob_store_lacks_is_reported(
+    from: &dyn Harness,
+    _to: &dyn Harness,
+) {
+    let fixture = Fixture::new(from);
+    let blobs: Box<dyn BlobStore> = Box::new(MemoryBlobStore::new(
+        fixture.leases.clone(),
+        super::blobs::kinds(),
+    ));
+    let [a, b] = ["a", "b"].map(document);
+    let held = blobs.put(&fixture.lease(&a), "capture", b"held").unwrap();
+    let lacked = BlobRef::new("capture", "ab".repeat(32)).unwrap();
+    let records: Vec<StoredRecord> = (0..3)
+        .map(|position| {
+            let mut record = stored(position, 0, fixture.now());
+            record.blobs = vec![lacked.clone(), held.clone()];
+            record
+        })
+        .collect();
+    fixture.create(&a, &records);
+    fixture.create(&b, &records[..1]);
+
+    let missing = |document: &DocumentId, blob: &BlobRef| BrokenBlob {
+        document: document.clone(),
+        fault: BlobFault::Missing(blob.clone()),
+    };
+    assert_eq!(
+        fixture.store.blob_faults(blobs.as_ref()).unwrap(),
+        [
+            missing(&a, &lacked),
+            missing(&b, &lacked),
+            missing(&b, &held)
+        ]
+    );
+    blobs.put(&fixture.lease(&b), "capture", b"held").unwrap();
+    assert_eq!(
+        fixture.store.blob_faults(blobs.as_ref()).unwrap(),
+        [missing(&a, &lacked), missing(&b, &lacked)]
+    );
 }
 
 /// Every change to what a store holds changes its digest: a creation, records, a head, a

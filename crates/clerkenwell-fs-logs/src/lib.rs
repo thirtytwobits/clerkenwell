@@ -22,7 +22,7 @@ pub mod store;
 pub mod types;
 
 pub use blobs::{
-    read_error, BlobKinds, BlobReader, BlobStore, FileBlobStore, MemoryBlobStore, CHUNK,
+    read_error, BlobKinds, BlobReader, BlobStore, BrokenBlob, FileBlobStore, MemoryBlobStore, CHUNK,
 };
 pub use copy::{LogCursor, UnreadableLog};
 pub use fault::{BlobFault, FaultKind, LogFault};

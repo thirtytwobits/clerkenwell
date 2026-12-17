@@ -133,6 +133,11 @@ impl BlobStore for MemoryBlobStore {
             .collect())
     }
 
+    fn settle(&self, _document: &DocumentId, blob: &BlobRef) -> KernelResult<()> {
+        self.kinds.get(blob.kind())?;
+        Ok(())
+    }
+
     fn remove(&self, lease: &Lease, blobs: &[BlobRef]) -> KernelResult<()> {
         for blob in blobs {
             self.kinds.get(blob.kind())?;
@@ -154,35 +159,23 @@ impl BlobStore for MemoryBlobStore {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::conformance::blobs::BlobHarness;
-
-    /// A store whose blobs the suite keeps under documents of `entity`.
-    struct MemoryHarness {
-        entity: &'static str,
-    }
-
-    impl BlobHarness for MemoryHarness {
-        fn store(&self, leases: Arc<dyn Leases>, kinds: BlobKinds) -> Box<dyn BlobStore> {
-            Box::new(MemoryBlobStore::new(leases, kinds))
-        }
-
-        fn entity(&self) -> &str {
-            self.entity
-        }
-    }
+    use crate::conformance::blobs::MemoryBlobHarness;
 
     /// The suite over log documents.
     mod log {
         use super::*;
 
-        crate::blob_store_conformance!(harness = MemoryHarness { entity: "Log" });
+        crate::blob_store_conformance!(harness = MemoryBlobHarness { entity: "Log" });
+        crate::blob_copy_conformance!(
+            from = MemoryBlobHarness { entity: "Log" },
+            to = MemoryBlobHarness { entity: "Log" }
+        );
     }
 
     /// The suite over collaborative documents.
     mod collaborative {
         use super::*;
 
-        crate::blob_store_conformance!(harness = MemoryHarness { entity: "Note" });
+        crate::blob_store_conformance!(harness = MemoryBlobHarness { entity: "Note" });
     }
 }
