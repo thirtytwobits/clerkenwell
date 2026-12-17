@@ -7,6 +7,9 @@
 /// that exists.
 pub const LOG_STALE: &str = "log_stale";
 
+/// Another holder holds a log document a copy would write.
+pub const LOG_HELD: &str = "log_held";
+
 /// Data the store needs to read a log document is absent.
 pub const LOG_MISSING: &str = "log_missing";
 

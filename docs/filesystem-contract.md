@@ -208,6 +208,23 @@ Reads:
   never rebuilt from another copy.
 - A record's blob references are returned as stored. A log read never consults a blob store.
 
+A log store reports three things over all its documents:
+
+- `digest` is one value for what the store holds. It covers each document's entity, resource,
+  format, head, next position and records, and neither its revision nor its incarnation, which a
+  store chooses. Two stores report one digest exactly when they hold the same documents, whatever
+  keeps them. A document the store cannot read is refused with its fault.
+- `unreadable` reads every document whole and reports each the store cannot read, with its fault.
+- `copy_to` brings another log store to the documents this store holds, and returns a `LogCursor`:
+  the revision each document was at when the copy took it. A copy given the cursor of the copy
+  before it reads the documents that are at another revision since, and removes from the target
+  each document the store held then and holds no longer. A copy given none reads every document
+  and removes from the target each the store does not hold. A document is written whole, with its
+  records' positions, authors and times and its next position, under a lease the target's leases
+  grant the copy's holder. A document another holder holds is refused with `log_held`, and a
+  document either store cannot read with its fault. The target has no other writer while the copy
+  runs.
+
 `MemoryLogStore` keeps log documents in memory, `FileLogStore` as files people can read and
 edit, and `SqliteLogStore`, of `clerkenwell-sqlite`, as rows of a SQLite database. Every adapter
 passes `clerkenwell_fs_logs::conformance`, behind the `conformance` feature.

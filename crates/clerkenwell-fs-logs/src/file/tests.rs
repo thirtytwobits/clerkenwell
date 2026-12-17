@@ -109,6 +109,21 @@ impl Breaker for FileHarness {
 crate::log_store_conformance!(harness = FileHarness::new());
 crate::log_store_conformance!(broken = FileHarness::new());
 
+mod copied_to_memory {
+    use super::FileHarness;
+    use crate::conformance::MemoryHarness;
+
+    crate::log_copy_conformance!(from = FileHarness::new(), to = MemoryHarness);
+    crate::log_copy_conformance!(broken = FileHarness::new(), to = MemoryHarness);
+}
+
+mod copied_from_memory {
+    use super::FileHarness;
+    use crate::conformance::MemoryHarness;
+
+    crate::log_copy_conformance!(from = MemoryHarness, to = FileHarness::new());
+}
+
 /// The settled age the tests' stores are opened with.
 const SETTLED: Duration = Duration::from_secs(2);
 

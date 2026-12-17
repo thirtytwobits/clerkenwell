@@ -742,6 +742,24 @@ mod tests {
     clerkenwell_fs_logs::log_store_conformance!(harness = SqliteHarness::new());
     clerkenwell_fs_logs::log_store_conformance!(broken = SqliteHarness::new());
 
+    mod copied_to_memory {
+        use super::SqliteHarness;
+        use clerkenwell_fs_logs::conformance::MemoryHarness;
+
+        clerkenwell_fs_logs::log_copy_conformance!(from = SqliteHarness::new(), to = MemoryHarness);
+        clerkenwell_fs_logs::log_copy_conformance!(
+            broken = SqliteHarness::new(),
+            to = MemoryHarness
+        );
+    }
+
+    mod copied_from_memory {
+        use super::SqliteHarness;
+        use clerkenwell_fs_logs::conformance::MemoryHarness;
+
+        clerkenwell_fs_logs::log_copy_conformance!(from = MemoryHarness, to = SqliteHarness::new());
+    }
+
     /// A store over a harness's database, the leases that fence its writes, and a wall clock
     /// stopped a second after the epoch. The store is dropped before the harness, whose scratch
     /// directory Windows removes only once its databases are closed.

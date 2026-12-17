@@ -372,16 +372,8 @@ impl LogStore for MemoryLogStore {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::conformance::Harness;
-
-    struct MemoryHarness;
-
-    impl Harness for MemoryHarness {
-        fn store(&self, leases: Arc<dyn Leases>, clock: WallClock) -> Box<dyn LogStore> {
-            Box::new(MemoryLogStore::new(leases, clock))
-        }
-    }
+    use crate::conformance::MemoryHarness;
 
     crate::log_store_conformance!(harness = MemoryHarness);
+    crate::log_copy_conformance!(from = MemoryHarness, to = MemoryHarness);
 }
