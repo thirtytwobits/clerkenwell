@@ -60,7 +60,8 @@ pub(super) struct Model {
     incarnations: u64,
 }
 
-/// The next position an image leaves, or `None` when its positions do not increase.
+/// An image's next position, or `None` when its positions do not increase or its next position
+/// is not past the last of them.
 fn image_next(image: &LogImage) -> Option<u64> {
     let mut next = 0;
     for record in &image.records {
@@ -69,7 +70,7 @@ fn image_next(image: &LogImage) -> Option<u64> {
         }
         next = record.position.get() + 1;
     }
-    Some(next)
+    (image.next.get() >= next).then_some(image.next.get())
 }
 
 fn append(document: &mut ModelDocument, commit: &LogCommit, now: Timestamp) {

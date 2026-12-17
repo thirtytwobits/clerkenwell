@@ -444,6 +444,7 @@ pub fn the_store_gives_positions_and_records_on_its_clock(harness: &dyn Harness)
                 format: u32::MAX,
                 head: head.clone(),
                 records: Vec::new(),
+                next: Position::FIRST,
             },
         )
         .unwrap();
@@ -547,9 +548,9 @@ pub fn a_commit_carrying_nothing_is_invalid(harness: &dyn Harness) {
     assert_eq!(fixture.snapshot(&document), before);
 }
 
-/// An image's records keep their positions, and the document's next position is one past the
-/// highest of them, or the first position when there are none.
-pub fn an_image_sets_the_next_position_one_past_its_highest(harness: &dyn Harness) {
+/// An image's records keep their positions, and the document's next position is the image's:
+/// one past the last record, or beyond it.
+pub fn an_image_sets_the_next_position(harness: &dyn Harness) {
     let fixture = Fixture::new(harness);
     let earlier = fixture.now() - jiff::SignedDuration::from_hours(24);
     let records = vec![stored(3, 3, earlier), stored(7, 7, earlier)];
@@ -569,34 +570,58 @@ pub fn an_image_sets_the_next_position_one_past_its_highest(harness: &dyn Harnes
         fixture.store.head(&empty).unwrap().unwrap().next,
         Position::FIRST
     );
+
+    let shortened = document("shortened");
+    let beyond = LogImage {
+        next: Position::new(12),
+        ..image("create", records.clone())
+    };
+    let revision = fixture
+        .store
+        .create(&fixture.lease(&shortened), &beyond)
+        .unwrap();
+    assert_eq!(fixture.all(&shortened, &revision), records);
+    let appended = fixture.append(&shortened, &revision, &[12]);
+    assert_eq!(positions(&fixture, &shortened, &appended), [3, 7, 12]);
 }
 
-/// An image whose positions do not increase along the log is refused as an invalid request, and
-/// changes nothing.
+/// An image whose positions do not increase along the log, or whose next position is not past
+/// its last record, is refused as an invalid request, and changes nothing.
 pub fn an_image_whose_positions_do_not_increase_is_invalid(harness: &dyn Harness) {
     let fixture = Fixture::new(harness);
     let now = fixture.now();
-    let disordered = [
-        vec![stored(2, 0, now), stored(2, 1, now)],
-        vec![stored(5, 0, now), stored(3, 1, now)],
-    ];
+    let disordered = |id: &str| {
+        let next = Position::new(6);
+        [
+            vec![stored(2, 0, now), stored(2, 1, now)],
+            vec![stored(5, 0, now), stored(3, 1, now)],
+        ]
+        .map(|records| LogImage {
+            id: WriteId::new(id),
+            format: 1,
+            head: json!(null),
+            records,
+            next,
+        })
+        .into_iter()
+        .chain([LogImage {
+            next: Position::new(5),
+            ..image(id, vec![stored(2, 0, now), stored(5, 1, now)])
+        }])
+    };
     let absent = document("absent");
-    for records in &disordered {
-        let created = fixture
-            .store
-            .create(&fixture.lease(&absent), &image("create", records.clone()));
+    for image in disordered("create") {
+        let created = fixture.store.create(&fixture.lease(&absent), &image);
         assert!(is_invalid(&created), "{created:?}");
         assert_eq!(fixture.store.head(&absent).unwrap(), None);
     }
 
     let (document, revision) = with_one_record(&fixture, "a");
     let before = fixture.snapshot(&document);
-    for records in disordered {
-        let replaced = fixture.store.replace(
-            &fixture.lease(&document),
-            &revision,
-            &image("replace", records),
-        );
+    for image in disordered("replace") {
+        let replaced = fixture
+            .store
+            .replace(&fixture.lease(&document), &revision, &image);
         assert!(is_invalid(&replaced), "{replaced:?}");
     }
     assert_eq!(fixture.snapshot(&document), before);
@@ -658,7 +683,7 @@ pub fn a_rewind_from_the_next_position_or_beyond_is_invalid(harness: &dyn Harnes
 }
 
 /// A replace sets the format, head and records. It keeps the next position unless the image's
-/// highest position is at or beyond it, when the next position is one past that.
+/// next position is beyond it, when the next position is the image's.
 pub fn a_replace_keeps_the_next_position_unless_the_image_reaches_it(harness: &dyn Harness) {
     let fixture = Fixture::new(harness);
     let (document, revision) = with_one_record(&fixture, "a");
@@ -676,6 +701,7 @@ pub fn a_replace_keeps_the_next_position_unless_the_image_reaches_it(harness: &d
             format: 2,
             head: json!({ "next": next }),
             records: records.clone(),
+            next: LogImage::past(&records).unwrap(),
         };
         revision = fixture
             .store
@@ -732,6 +758,26 @@ pub fn records_page_from_a_position(harness: &dyn Harness) {
     assert_eq!(page(3, 10), [6, 7]);
     assert_eq!(page(7, 1), [7]);
     assert!(page(8, 10).is_empty());
+}
+
+/// `entities` names each entity the store holds a document of, in order, and no entity whose
+/// documents were all removed.
+pub fn the_store_names_each_entity_it_holds_a_document_of(harness: &dyn Harness) {
+    let fixture = Fixture::new(harness);
+    assert_eq!(fixture.store.entities().unwrap(), [] as [&str; 0]);
+
+    let other = DocumentId::new("Other", "a");
+    let revision = fixture.create(&other, &[]);
+    assert_eq!(fixture.store.entities().unwrap(), ["Other"]);
+    with_one_record(&fixture, "a");
+    with_one_record(&fixture, "b");
+    assert_eq!(fixture.store.entities().unwrap(), [ENTITY, "Other"]);
+
+    fixture
+        .store
+        .remove(&fixture.lease(&other), &revision, &WriteId::new("remove"))
+        .unwrap();
+    assert_eq!(fixture.store.entities().unwrap(), [ENTITY]);
 }
 
 /// `list` returns up to its limit of the entity's documents, in resource order, after the

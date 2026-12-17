@@ -69,13 +69,14 @@ macro_rules! log_store_conformance {
             the_store_gives_positions_and_records_on_its_clock,
             a_commit_replaces_the_head_only_when_it_carries_one,
             a_commit_carrying_nothing_is_invalid,
-            an_image_sets_the_next_position_one_past_its_highest,
+            an_image_sets_the_next_position,
             an_image_whose_positions_do_not_increase_is_invalid,
             a_rewind_removes_records_from_its_position_and_never_gives_a_position_twice,
             a_rewind_from_the_next_position_or_beyond_is_invalid,
             a_replace_keeps_the_next_position_unless_the_image_reaches_it,
             records_are_stale_once_the_document_moves_on,
             records_page_from_a_position,
+            the_store_names_each_entity_it_holds_a_document_of,
             list_pages_an_entitys_documents_in_resource_order,
             an_empty_page_is_invalid,
             reads_change_nothing,
@@ -228,6 +229,7 @@ fn image(id: &str, records: Vec<StoredRecord>) -> LogImage {
         id: WriteId::new(id),
         format: 1,
         head: serde_json::json!({ "title": id }),
+        next: LogImage::past(&records).expect("a position past the records"),
         records,
     }
 }
@@ -328,6 +330,10 @@ mod tests {
         ) -> KernelResult<Vec<StoredRecord>> {
             self.fault(document)?;
             self.inner.records(document, revision, from, limit)
+        }
+
+        fn entities(&self) -> KernelResult<Vec<String>> {
+            self.inner.entities()
         }
 
         fn list(

@@ -340,6 +340,16 @@ impl LogStore for MemoryLogStore {
             .collect())
     }
 
+    fn entities(&self) -> KernelResult<Vec<String>> {
+        let mut entities: Vec<String> = locked(&self.slots)
+            .iter()
+            .filter(|(_, slot)| slot.document.is_some())
+            .map(|(document, _)| document.entity().to_owned())
+            .collect();
+        entities.dedup();
+        Ok(entities)
+    }
+
     fn list(&self, entity: &str, after: Option<&str>, limit: usize) -> KernelResult<Vec<Listed>> {
         require_limit(limit)?;
         let start = match after {

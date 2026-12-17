@@ -343,7 +343,8 @@ impl Run {
         }
     }
 
-    /// An image whose positions mostly increase, with gaps.
+    /// An image whose positions mostly increase, with gaps, and whose next position is mostly
+    /// past its last record, at times beyond it.
     fn image(&mut self) -> LogImage {
         let mut position = self.rng.random_range(0..3);
         let mut records: Vec<StoredRecord> = (0..self.rng.random_range(0..4))
@@ -362,11 +363,18 @@ impl Run {
         if records.len() > 1 && self.rng.random_bool(0.1) {
             records.swap(0, 1);
         }
+        let past = records.last().map_or(0, |record| record.position.get() + 1);
+        let next = if past > 0 && self.rng.random_bool(0.1) {
+            past - 1
+        } else {
+            past + self.rng.random_range(0..3)
+        };
         LogImage {
             id: self.id(),
             format: self.rng.random_range(1..4),
             head: json!({ "image": self.rng.random_range(0..100) }),
             records,
+            next: Position::new(next),
         }
     }
 

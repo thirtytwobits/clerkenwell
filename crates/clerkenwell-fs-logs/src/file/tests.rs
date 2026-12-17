@@ -210,6 +210,7 @@ mod files {
                 format: 1,
                 head: serde_json::json!({ "title": document.resource() }),
                 records: Vec::new(),
+                next: Position::FIRST,
             };
             self.store.create(&self.lease(document), &image).unwrap()
         }
@@ -482,6 +483,7 @@ mod files {
             format: 1,
             head: Value::Null,
             records: Vec::new(),
+            next: Position::FIRST,
         };
         let refused = setup.store.create(&setup.lease(&document), &image);
         assert_eq!(
@@ -1035,6 +1037,24 @@ mod files {
         assert_eq!(setup.payloads(&document), payloads(&[1, 2, 3]));
     }
 
+    /// `entities` finds a document by the entries of its directory. It reads no log file, names
+    /// the entity of a document that lacks its head file, and passes over a document directory
+    /// that holds neither file.
+    #[test]
+    fn entities_reads_no_log_and_names_a_broken_document_and_no_empty_directory() {
+        let setup = Setup::new();
+        let (document, _) = with_records(&setup, "a");
+        let reads = setup.log_reads();
+        assert_eq!(setup.store.entities().unwrap(), ["Log"]);
+        assert_eq!(setup.log_reads(), reads);
+
+        std::fs::remove_file(setup.path(&document, HEAD)).unwrap();
+        assert_eq!(setup.store.entities().unwrap(), ["Log"]);
+        std::fs::remove_file(setup.path(&document, LOG)).unwrap();
+        assert_eq!(setup.store.entities().unwrap(), [] as [&str; 0]);
+        assert_eq!(setup.log_reads(), reads);
+    }
+
     #[test]
     fn verify_hashes_every_document_and_records_the_stamps_of_settled_files() {
         let setup = Setup::new();
@@ -1084,6 +1104,7 @@ mod files {
             id: WriteId::new(id),
             format: 2,
             head: serde_json::json!({ "blob": blob.to_string() }),
+            next: LogImage::past(&records).unwrap(),
             records,
         };
         let created = [0, 1].map(|index| {
