@@ -87,8 +87,14 @@ const SCHEMA: &str = "
 /// One SQLite database, which holds a store. Clones share the database's connection, and each
 /// use of the database through them takes its turn on that connection.
 ///
+/// A `Database` holds its file against every other connection for as long as it or a clone of
+/// it lives: the connection is in SQLite's exclusive locking mode. A second [`Database::open`]
+/// of the file fails with [`DATABASE_HELD`](crate::reason_codes::DATABASE_HELD), whichever
+/// process asks, and another program fails to read the file or to write to it. The operating
+/// system releases the hold when the process exits, however it exits.
+///
 /// The database is in SQLite's write-ahead-log mode: while it is open, its file stands with a
-/// `-wal` file and a `-shm` file beside it, and the three together are the database.
+/// `-wal` file beside it, and the two together are the database.
 #[derive(Clone)]
 pub struct Database {
     path: Arc<PathBuf>,
@@ -108,11 +114,32 @@ impl fmt::Debug for Database {
 impl Database {
     /// The database at `path`, created when absent, whose writes go as far as `durability` asks
     /// before the store relies on them. A database in a format another release wrote is refused.
+    ///
+    /// The database is held from this call. While another `Database` or another program's
+    /// connection holds the file, the call fails with
+    /// [`DATABASE_HELD`](crate::reason_codes::DATABASE_HELD) and does not change the file.
     pub fn open(path: &Path, durability: WriteDurability) -> KernelResult<Self> {
         let failed = |error: rusqlite::Error| {
+            if error.sqlite_error_code() == Some(rusqlite::ErrorCode::DatabaseBusy) {
+                return KernelError::conflict(format!(
+                    "Another connection holds the SQLite database {}. Close it before opening \
+                     the database here.",
+                    path.display()
+                ))
+                .with_reason(crate::reason_codes::DATABASE_HELD);
+            }
             KernelError::internal(format!("The SQLite database {}: {error}", path.display()))
         };
         let mut connection = Connection::open(path).map_err(failed)?;
+        // A held database is reported at once: the connection does not wait for the holder.
+        connection
+            .busy_timeout(std::time::Duration::ZERO)
+            .map_err(failed)?;
+        // Set before the first access, so the connection takes the file's lock at that access
+        // and keeps it until the connection closes.
+        connection
+            .pragma_update(None, "locking_mode", "EXCLUSIVE")
+            .map_err(failed)?;
         connection
             .pragma_update(None, "journal_mode", "WAL")
             .map_err(failed)?;
@@ -227,6 +254,74 @@ mod tests {
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .unwrap();
         assert_eq!(kept, later);
+    }
+
+    fn is_held(error: &KernelError) -> bool {
+        error.reason_code() == Some(crate::reason_codes::DATABASE_HELD)
+    }
+
+    /// The value the database keeps as its working storage's identity, read through `database`.
+    fn identity(database: &Database) -> String {
+        database
+            .connection()
+            .query_row("SELECT identity FROM working_storage", [], |row| row.get(0))
+            .unwrap()
+    }
+
+    /// While a database or a clone of it lives, a second open of its file fails as
+    /// `database_held`, and the database then holds what it held. Once the last clone is
+    /// dropped, the file opens again and holds the same.
+    #[test]
+    fn a_held_database_refuses_a_second_open_until_its_last_clone_is_dropped() {
+        let scratch = tempfile::tempdir().unwrap();
+        let path = scratch.path().join("store.sqlite");
+        let first = Database::open(&path, WriteDurability::System).unwrap();
+        let kept = identity(&first);
+        let clone = first.clone();
+
+        let refused = Database::open(&path, WriteDurability::System).unwrap_err();
+        assert!(is_held(&refused), "{refused:?}");
+        drop(first);
+        let refused = Database::open(&path, WriteDurability::System).unwrap_err();
+        assert!(is_held(&refused), "{refused:?}");
+        assert_eq!(identity(&clone), kept);
+
+        drop(clone);
+        let reopened = Database::open(&path, WriteDurability::System).unwrap();
+        assert_eq!(identity(&reopened), kept);
+    }
+
+    /// A connection that another program would open to a held database fails to read the
+    /// database and fails to write to it, and the database then holds what it held.
+    #[test]
+    fn a_held_database_refuses_the_reads_and_the_writes_of_another_connection() {
+        let scratch = tempfile::tempdir().unwrap();
+        let path = scratch.path().join("store.sqlite");
+        let held = Database::open(&path, WriteDurability::System).unwrap();
+        let kept = identity(&held);
+
+        let outside = Connection::open(&path).unwrap();
+        outside.busy_timeout(std::time::Duration::ZERO).unwrap();
+        let busy = |error: rusqlite::Error| {
+            assert_eq!(
+                error.sqlite_error_code(),
+                Some(rusqlite::ErrorCode::DatabaseBusy),
+                "{error}"
+            );
+        };
+        busy(
+            outside
+                .query_row("SELECT identity FROM working_storage", [], |row| {
+                    row.get::<_, String>(0)
+                })
+                .unwrap_err(),
+        );
+        busy(
+            outside
+                .execute("UPDATE working_storage SET identity = 'another'", [])
+                .unwrap_err(),
+        );
+        assert_eq!(identity(&held), kept);
     }
 
     /// A database opens at either durability, again once it exists.
