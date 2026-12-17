@@ -21,6 +21,6 @@ uuid.workspace = true
 [dev-dependencies]
 clerkenwell-notebook = { path = "../clerkenwell-notebook" }
 clerkenwell-fs-logs = { path = "../clerkenwell-fs-logs", features = ["conformance"] }
-clerkenwell-store = { path = "../clerkenwell-store", features = ["conformance", "testing"] }
+clerkenwell-store = { path = "../clerkenwell-store", features = ["conformance"] }
 rusqlite = { workspace = true, features = ["limits"] }
 tempfile.workspace = true

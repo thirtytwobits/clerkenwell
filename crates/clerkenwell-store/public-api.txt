@@ -384,6 +384,12 @@ variant clerkenwell_store::PortableAgreement::Behind
 variant clerkenwell_store::PortableAgreement::Changed
 variant clerkenwell_store::PortableAgreement::Current
 variant clerkenwell_store::PortableAgreement::Sealed
+struct clerkenwell_store::PortableCloseFailure
+derive clerkenwell_store::PortableCloseFailure: Debug
+impl std::error::Error for clerkenwell_store::PortableCloseFailure
+impl std::fmt::Display for clerkenwell_store::PortableCloseFailure
+field clerkenwell_store::PortableCloseFailure::error: StoreError
+field clerkenwell_store::PortableCloseFailure::store: Box<PortableStore>
 struct clerkenwell_store::PortableRefusal
 derive clerkenwell_store::PortableRefusal: Clone, Debug
 impl From<StoreError> for clerkenwell_store::PortableRefusal
@@ -405,10 +411,16 @@ struct clerkenwell_store::PortableStore { .. }
 derive clerkenwell_store::PortableStore: Debug
 fn clerkenwell_store::PortableStore::create(stores: &CollaborationStores, name: &str, local: impl WorkingStorage + 'static, files: impl PortableStorage + 'static) -> StoreResult<Self>
 fn clerkenwell_store::PortableStore::open(stores: &CollaborationStores, name: &str, local: impl WorkingStorage + 'static, files: impl PortableStorage + 'static) -> Result<Self, PortableRefusal>
+fn clerkenwell_store::PortableStore::prepare_close(self) -> Result<PreparedClose, PortableCloseFailure>
 fn clerkenwell_store::PortableStore::service(&self) -> &CollaborationService
 fn clerkenwell_store::PortableStore::status(&self) -> StoreResult<PortableStatus>
 fn clerkenwell_store::PortableStore::take_over(stores: &CollaborationStores, name: &str, local: impl WorkingStorage + 'static, files: impl PortableStorage + 'static) -> Result<Self, PortableRefusal>
 fn clerkenwell_store::PortableStore::write_files(&self) -> StoreResult<()>
+struct clerkenwell_store::PreparedClose { .. }
+derive clerkenwell_store::PreparedClose: Debug
+impl Drop for clerkenwell_store::PreparedClose
+fn clerkenwell_store::PreparedClose::release(mut self)
+fn clerkenwell_store::PreparedClose::resume(mut self) -> PortableStore
 struct clerkenwell_store::Proposal
 derive clerkenwell_store::Proposal: Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize
 field clerkenwell_store::Proposal::base_frontier_base64: String
@@ -637,5 +649,4 @@ fn clerkenwell_store::missing_block(document: &CollaborationDocumentId) -> Store
 #[cfg(feature = "testing")] fn clerkenwell_store::testing::MemoryStorage::without_stamps() -> Self
 #[cfg(feature = "testing")] fn clerkenwell_store::testing::MemoryStorage::writes(&self) -> usize
 #[cfg(feature = "testing")] fn clerkenwell_store::testing::load(service: &CollaborationService, document: &CollaborationDocumentId) -> StoreResult<Option<DurableCollaborationEnvelope>>
-#[cfg(feature = "testing")] fn clerkenwell_store::testing::seal_files(store: &PortableStore) -> StoreResult<()>
 #[cfg(any(test, feature = "conformance"))] macro clerkenwell_store::working_storage_conformance!

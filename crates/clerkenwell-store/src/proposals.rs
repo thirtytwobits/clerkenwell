@@ -190,6 +190,7 @@ impl CollaborationService {
         document: &CollaborationDocumentId,
         policy: ProposalPolicy,
     ) -> StoreResult<()> {
+        let _admitted = self.admission.admit()?;
         self.update_proposals(document, |envelope| {
             envelope.proposal_policy = policy;
             Ok(())
@@ -256,6 +257,7 @@ impl CollaborationService {
         draft: ProposalDraft,
         validate: impl Fn(&CollaborationCandidate<'_>) -> Result<(), E>,
     ) -> Result<Proposal, E> {
+        let _admitted = self.admission.admit()?;
         let plan = self.proposal_plan(doc)?;
         let resident = self.proposal_resident(doc)?;
         let base = Self::replica(plan, doc, &resident)?;
@@ -317,6 +319,7 @@ impl CollaborationService {
         accepter: &Principal,
         validate: impl Fn(&CollaborationCandidate<'_>) -> Result<(), E>,
     ) -> Result<Proposal, E> {
+        let _admitted = self.admission.admit()?;
         let plan = self.proposal_plan(doc)?;
         let resident = self.proposal_resident(doc)?;
         require_acceptance(&resident.envelope, id, accepter)?;
@@ -351,6 +354,7 @@ impl CollaborationService {
         actor: &Principal,
         reason: String,
     ) -> StoreResult<Proposal> {
+        let _admitted = self.admission.admit()?;
         if reason.trim().is_empty() {
             return Err(StoreError::invalid_request("Rejection requires a reason."));
         }
@@ -373,6 +377,7 @@ impl CollaborationService {
         id: &str,
         actor: &Principal,
     ) -> StoreResult<Proposal> {
+        let _admitted = self.admission.admit()?;
         self.update_proposals(doc, |envelope| {
             if open(envelope, id)?.record.proposer != *actor {
                 return Err(conflict(

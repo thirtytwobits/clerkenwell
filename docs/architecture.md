@@ -227,6 +227,23 @@ document of either storage. `PortableStore::take_over` opens files under another
 storage's mark and replaces that mark with the mark of the working storage it is given; it
 refuses changes on both sides as `open` does.
 
+`PortableStore::prepare_close` takes the store and seals its files. From the call, every clone
+of the store's service is refused a write as `collaboration_store_closing`; a write operation
+that began before the call ends first, and a refused operation writes nothing. The files are
+then brought to what the working storage holds, as `write_files` brings them, and verified:
+every document whole and the digest the working storage's. Files under the store's mark take a
+seal that names the state and follows the seal before it, the mark is removed, and the working
+storage records the seal. Files that were sealed and hold every change keep their seal. The
+result is a `PreparedClose`. `resume` returns the store, which accepts writes from the sealed
+state. `release` gives up both storages and the store's name in its set and writes to neither
+storage; a clone of the released store's service is refused a write as
+`collaboration_store_released`, including after the name is opened again. Dropping a
+`PreparedClose` resumes the store's writes and drops the store. A preparation that fails returns
+the store with the error, and `status` reports the error. After a failure before the seal is
+published the store accepts writes. After a failure once the seal is published the store refuses
+writes until `prepare_close` succeeds, which then records the seal the files hold as `open` does.
+A host that closes several stores prepares each and releases them once all are prepared.
+
 `SqliteCollaborationStorage` is a working storage, and builds its replacement in a database
 beside its own. `FileCollaborationStorage` is a portable storage: it keeps the seal and the mark
 as files of its root, and its hold excludes a second process that asks for the hold on the

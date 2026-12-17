@@ -325,7 +325,7 @@ fn a_sealed_directory_rebuilds_the_store_in_a_new_database() {
     }
     retitle(store.service(), "a", "First title");
     store.service().delete(&writer(), &note("b")).unwrap();
-    clerkenwell_store::testing::seal_files(&store).unwrap();
+    let store = store.prepare_close().unwrap().resume();
     let changes = ["a", "b"].map(|resource_id| history(store.service(), resource_id));
     let digest = store.service().digest_of_storage().unwrap();
     drop(store);
@@ -406,13 +406,12 @@ fn a_directory_another_machine_advanced_replaces_or_refuses_the_database() {
     let first = Places::under(scratch.path());
     let store = first.created();
     create(store.service(), "a");
-    clerkenwell_store::testing::seal_files(&store).unwrap();
-    drop(store);
+    store.prepare_close().unwrap().release();
     let second = first.carried_to("second");
     let advance = |title: &str| {
         let elsewhere = second.opened().unwrap();
         retitle(elsewhere.service(), "a", title);
-        clerkenwell_store::testing::seal_files(&elsewhere).unwrap();
+        elsewhere.prepare_close().unwrap().release();
     };
     advance("Elsewhere");
     let identity = clerkenwell_store::WorkingStorage::identity(&first.working()).unwrap();
@@ -483,4 +482,35 @@ fn a_marked_directory_is_taken_over_by_a_new_database() {
         title(&second.served_from_files("notes"), "a").as_deref(),
         Some("Taken over")
     );
+}
+
+/// A store that is prepared and released gives up its hold on the directory while a clone of
+/// its service lives: the directory is held again, and the store is opened from it in the same
+/// database without a take-over. The clone accepts no write.
+#[test]
+fn a_released_store_gives_up_its_directory_while_a_clone_of_its_service_lives() {
+    let scratch = tempfile::tempdir().unwrap();
+    let places = Places::under(scratch.path());
+    let store = places.created();
+    create(store.service(), "a");
+    retitle(store.service(), "a", "Before the close");
+    let clone = store.service().clone();
+    assert!(places.directory().held_existing().is_err());
+
+    store.prepare_close().unwrap().release();
+
+    let opened = places.opened().unwrap();
+    assert_eq!(
+        opened.status().unwrap().agreement,
+        PortableAgreement::Sealed
+    );
+    assert_eq!(
+        title(opened.service(), "a").as_deref(),
+        Some("Before the close")
+    );
+    let refused = clone
+        .delete(&writer(), &note("a"))
+        .expect_err("a released store");
+    assert_eq!(code(&refused), Some("collaboration_store_released"));
+    assert!(title(opened.service(), "a").is_some());
 }
