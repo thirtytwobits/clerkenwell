@@ -333,17 +333,23 @@ impl WorkingStorage for MemoryStorage {
         Ok(Box::new(replacement))
     }
 
-    fn adopt(&self, expected: Option<&[u8]>, record: &[u8]) -> StoreResult<bool> {
+    fn adopt(&self, expected: Option<&[u8]>, log_end: u64, record: &[u8]) -> StoreResult<bool> {
         let mut state = self.state();
-        if state.record.as_deref() != expected {
+        if state.record.as_deref() != expected || state.changes.len() as u64 != log_end {
             return Ok(false);
         }
         let replacement = state.replacement.take().ok_or_else(|| {
             StoreError::internal("The working storage was given no replacement to adopt.")
         })?;
         let mut built = replacement.state();
-        state.next_version = state.next_version.max(built.next_version);
         state.envelopes = std::mem::take(&mut built.envelopes);
+        // A version this storage gave before the adoption names no adopted
+        // envelope.
+        let state = &mut *state;
+        for envelope in state.envelopes.values_mut() {
+            state.next_version += 1;
+            envelope.version = state.next_version.to_string();
+        }
         state.blocks = std::mem::take(&mut built.blocks);
         state.changes = std::mem::take(&mut built.changes);
         state.record = Some(record.to_vec());

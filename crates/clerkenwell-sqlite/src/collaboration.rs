@@ -494,7 +494,7 @@ impl WorkingStorage for SqliteCollaborationStorage {
         Ok(Box::new(Self::new(replacement)))
     }
 
-    fn adopt(&self, expected: Option<&[u8]>, record: &[u8]) -> StoreResult<bool> {
+    fn adopt(&self, expected: Option<&[u8]>, log_end: u64, record: &[u8]) -> StoreResult<bool> {
         let path = self.database.replacement_path();
         let named = path.to_str().ok_or_else(|| {
             StoreError::internal(format!(
@@ -512,16 +512,23 @@ impl WorkingStorage for SqliteCollaborationStorage {
                 "UPDATE working_storage SET record = ?2 WHERE record IS ?1",
                 params![expected, record],
             )?;
-            if kept == 1 {
-                for table in ["envelope", "history_block", "change_log"] {
-                    adopting.execute_batch(&format!(
-                        "DELETE FROM main.{table};
-                         INSERT INTO main.{table} SELECT * FROM replacement.{table};"
-                    ))?;
-                }
+            let end: i64 = adopting.query_row(
+                "SELECT COALESCE(MAX(sequence), 0) FROM main.change_log",
+                [],
+                |row| row.get(0),
+            )?;
+            // Dropping the transaction leaves the record as it was.
+            if kept != 1 || end.cast_unsigned() != log_end {
+                return Ok(false);
+            }
+            for table in ["envelope", "history_block", "change_log"] {
+                adopting.execute_batch(&format!(
+                    "DELETE FROM main.{table};
+                     INSERT INTO main.{table} SELECT * FROM replacement.{table};"
+                ))?;
             }
             adopting.commit()?;
-            Ok(kept == 1)
+            Ok(true)
         })();
         connection
             .execute("DETACH DATABASE replacement", [])

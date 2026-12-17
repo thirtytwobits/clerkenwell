@@ -39,11 +39,16 @@ pub trait WorkingStorage: CollaborationStoragePort {
 
     /// Replaces this storage's envelopes, journal blocks and change log with
     /// those of the replacement [`Self::replacement`] last gave, and its
-    /// record with `record`, in one step, when the record is `expected`.
-    /// Returns whether it replaced them: a record that is not `expected`
-    /// leaves this storage as it is. This storage keeps its identity, its
-    /// evidence and its audit, and the replacement is discarded.
-    fn adopt(&self, expected: Option<&[u8]>, record: &[u8]) -> StoreResult<bool>;
+    /// record with `record`, in one step, when the record is `expected` and
+    /// the last entry of this storage's change log has the sequence
+    /// `log_end`, which is 0 for a change log without an entry. Returns
+    /// whether it replaced them: a record that is not `expected`, or a
+    /// change log that ends elsewhere, leaves this storage as it is. A
+    /// version this storage gave an envelope before the adoption keeps no
+    /// write of an adopted envelope that holds other bytes. This storage
+    /// keeps its identity, its evidence and its audit, and the replacement
+    /// is discarded.
+    fn adopt(&self, expected: Option<&[u8]>, log_end: u64, record: &[u8]) -> StoreResult<bool>;
 }
 
 /// The storage a store's portable copy is kept in, which keeps beside the
@@ -257,6 +262,11 @@ fn reconcile(
     }
 
     let record_bytes = local.record()?;
+    // Where the working storage's change log ends before the working
+    // storage is read. A change kept after this point follows the cursor
+    // that is recorded, and stops an adoption.
+    let local_service = stores.service(name, local.clone());
+    let end = local_service.log_end()?;
     let record: Option<Record> = match &record_bytes {
         Some(bytes) => Some(metadata("record", bytes)?),
         None if local.entities()?.is_empty() && local.change_log(0, 1)?.is_empty() => None,
@@ -336,8 +346,11 @@ fn reconcile(
             cursor: Some(cursor),
             marked: take()?,
         })?;
-        if !local.adopt(record_bytes.as_deref(), &record)? {
-            return Err(record_changed());
+        if !local.adopt(record_bytes.as_deref(), end, &record)? {
+            return Err(refused(
+                "portable_working_changed",
+                "Another writer changed the working storage as it was opened.".to_string(),
+            ));
         }
         Ok(())
     };
@@ -348,8 +361,23 @@ fn reconcile(
         }
         return Ok(rebuild()?);
     };
-    let local_service = stores.service(name, local.clone());
-    let differences = local_service.compare(files.as_ref())?;
+    let damaged = |differences: Vec<DifferingDocument>| {
+        PortableRefusal {
+        error: refused(
+            "portable_working_damaged",
+            "The working storage holds a document that is not whole, and the portable files do not hold everything the working storage holds."
+                .to_string(),
+        ),
+        differences,
+    }
+    };
+    // A working storage that is not whole is replaced, and only when the
+    // files hold everything it holds.
+    let unsound = !local_service.verify_storage()?.is_empty();
+    let differences = match local_service.compare(files.as_ref()) {
+        Err(_) if unsound => return Err(damaged(Vec::new())),
+        compared => compared?,
+    };
     if other && !take_over {
         return Err(marked(differences));
     }
@@ -367,7 +395,11 @@ fn reconcile(
             }
             DocumentDifference::Held { newer, .. } => match newer {
                 NewerChanges::Store => local_ahead = true,
-                NewerChanges::Copy => files_ahead = true,
+                NewerChanges::Copy => {
+                    files_ahead = true;
+                    // The journal does not order proposals.
+                    local_ahead |= proposals_ahead(&local_service, files, &differing.document)?;
+                }
                 NewerChanges::Neither if agreed && !other => local_ahead = true,
                 NewerChanges::Both | NewerChanges::Neither | NewerChanges::Unrelated => {
                     (local_ahead, files_ahead) = (true, true);
@@ -384,6 +416,8 @@ fn reconcile(
         Ok(())
     };
     match (local_ahead, files_ahead) {
+        (true, _) if unsound => Err(damaged(differences)),
+        (false, false) if unsound => Ok(rebuild()?),
         (true, true) => Err(PortableRefusal {
             error: refused(
                 "portable_diverged",
@@ -393,15 +427,12 @@ fn reconcile(
             differences,
         }),
         (false, true) => Ok(rebuild()?),
-        (false, false) => {
-            let cursor = Some(local_service.log_end()?);
-            Ok(keep(Record {
-                seal: sealed.clone(),
-                cursor,
-                marked: take()?,
-                ..record
-            })?)
-        }
+        (false, false) => Ok(keep(Record {
+            seal: sealed.clone(),
+            cursor: Some(end),
+            marked: take()?,
+            ..record
+        })?),
         (true, false) if !agreed => Err(PortableRefusal {
             error: changed(
                 "they hold another seal than the one last agreed, and the working storage holds later changes",
@@ -414,6 +445,42 @@ fn reconcile(
             ..record
         })?),
     }
+}
+
+/// Whether the working storage holds, of `document`, a proposal or the
+/// decision of a proposal that the files lack. Proposals are added and
+/// decided and never removed, so within one incarnation a side that names a
+/// proposal the other does not, or a decision where the other holds the
+/// proposal open or decided otherwise, holds what the other lacks.
+fn proposals_ahead(
+    local: &CollaborationService,
+    files: &Arc<dyn PortableStorage>,
+    document: &CollaborationDocumentId,
+) -> StoreResult<bool> {
+    let held = |storage: &dyn CollaborationStoragePort| {
+        let journals = history::Journals {
+            pending: &[],
+            storage,
+            source: &local.source,
+        };
+        let stored = storage.read(&storage.source(document))?;
+        merge::State::read(journals, document, stored.as_ref())
+    };
+    let (merge::State::Live(ours), merge::State::Live(theirs)) =
+        (held(local.storage.as_ref())?, held(files.as_ref())?)
+    else {
+        return Ok(false);
+    };
+    if ours.incarnation != theirs.incarnation {
+        return Ok(false);
+    }
+    Ok(ours.proposals.iter().any(|(id, proposal)| {
+        let status = &proposal.record.status;
+        match theirs.proposals.get(id) {
+            None => true,
+            Some(their) => *status != their.record.status && *status != ProposalStatus::Open,
+        }
+    }))
 }
 
 fn record_changed() -> StoreError {
@@ -553,8 +620,8 @@ impl PortableStore {
     /// [`CollaborationService::compare`] finds, and never on a time:
     ///
     /// - A working storage that is unused, or holds nothing the files lack
-    ///   while the files hold later changes, is replaced with a copy of the
-    ///   files. The copy is built apart from the working storage and
+    ///   while the files hold later changes or while it holds a document
+    ///   that is not whole, is replaced with a copy of the files. The copy is built apart from the working storage and
     ///   verified, the files are read again, and the working storage takes
     ///   the copy and its record in one step. A failure before that step
     ///   leaves the working storage as it was.
@@ -571,8 +638,10 @@ impl PortableStore {
     /// (`portable_metadata_corrupt`); files of another store
     /// (`portable_files_replaced`); files that are not whole
     /// (`portable_files_incomplete`); a working storage that holds documents
-    /// and no record (`portable_working_damaged`); files under the mark of
-    /// another working storage (`portable_files_marked`), which
+    /// and no record, or a document that is not whole and changes the files
+    /// lack (`portable_working_damaged`); a working storage another writer
+    /// changed while it was opened (`portable_working_changed`); files under
+    /// the mark of another working storage (`portable_files_marked`), which
     /// [`Self::take_over`] accepts; changes on both sides
     /// (`portable_diverged`); and files that changed while they were read
     /// (`portable_files_changed`). A refusal that compared the two sides
@@ -625,6 +694,7 @@ impl PortableStore {
     /// the seal before it, and no mark. Files that are sealed and hold every
     /// change keep their seal. The working storage has no other writer while
     /// the files are sealed.
+    #[cfg(feature = "testing")]
     pub(crate) fn seal_files(&self) -> StoreResult<()> {
         let _turn = locked(&self.writing);
         self.write()?;

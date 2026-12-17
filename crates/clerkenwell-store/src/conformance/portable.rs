@@ -157,7 +157,8 @@ pub fn adopting_replaces_the_documents_and_keeps_the_identity(harness: &dyn Work
     let log = replacement.change_log(0, usize::MAX).unwrap();
     drop(replacement);
 
-    assert!(storage.adopt(Some(b"record"), b"adopted").unwrap());
+    let end = storage.change_log(0, usize::MAX).unwrap().len() as u64;
+    assert!(storage.adopt(Some(b"record"), end, b"adopted").unwrap());
 
     assert_eq!(storage.sources(NOTE).unwrap(), [storage.source(&b)]);
     let read = storage.read(&storage.source(&b)).unwrap().expect("b");
@@ -194,12 +195,69 @@ pub fn adopting_over_another_record_changes_nothing(harness: &dyn WorkingHarness
         .expect("a swap over no envelope is kept");
     drop(replacement);
 
-    assert!(!storage.adopt(Some(b"another record"), b"adopted").unwrap());
-    assert!(!storage.adopt(None, b"adopted").unwrap());
+    let end = log.len() as u64;
+    assert!(!storage
+        .adopt(Some(b"another record"), end, b"adopted")
+        .unwrap());
+    assert!(!storage.adopt(None, end, b"adopted").unwrap());
 
     assert_eq!(storage.sources(NOTE).unwrap(), [storage.source(&note("a"))]);
     assert_eq!(storage.change_log(0, usize::MAX).unwrap(), log);
     assert_eq!(storage.record().unwrap(), Some(b"record".to_vec()));
+}
+
+/// Adopting over a change log that does not end where the caller read it to
+/// end changes nothing the working storage holds: a write the storage kept
+/// after the caller read it is not replaced.
+pub fn adopting_over_a_change_log_that_moved_changes_nothing(harness: &dyn WorkingHarness) {
+    let storage = harness.working();
+    assert!(storage.compare_and_record(None, b"record").unwrap());
+    let end = storage.change_log(0, usize::MAX).unwrap().len() as u64;
+    let replacement = storage.replacement().unwrap();
+    replacement
+        .compare_and_swap(&note("b"), None, b"built", &[])
+        .unwrap()
+        .expect("a swap over no envelope is kept");
+    drop(replacement);
+    storage
+        .compare_and_swap(&note("a"), None, b"kept since", &[])
+        .unwrap()
+        .expect("a swap over no envelope is kept");
+    let log = storage.change_log(0, usize::MAX).unwrap();
+
+    assert!(!storage.adopt(Some(b"record"), end, b"adopted").unwrap());
+
+    assert_eq!(storage.sources(NOTE).unwrap(), [storage.source(&note("a"))]);
+    assert_eq!(storage.change_log(0, usize::MAX).unwrap(), log);
+    assert_eq!(storage.record().unwrap(), Some(b"record".to_vec()));
+}
+
+/// A version the working storage gave an envelope before an adoption keeps
+/// no write over the adopted envelope of the same document, which holds
+/// other bytes.
+pub fn a_version_given_before_an_adoption_keeps_no_write_after_it(harness: &dyn WorkingHarness) {
+    let storage = harness.working();
+    let before = storage
+        .compare_and_swap(&note("a"), None, b"kept", &[])
+        .unwrap()
+        .expect("a swap over no envelope is kept");
+    let end = storage.change_log(0, usize::MAX).unwrap().len() as u64;
+    let replacement = storage.replacement().unwrap();
+    replacement
+        .compare_and_swap(&note("a"), None, b"built", &[])
+        .unwrap()
+        .expect("a swap over no envelope is kept");
+    drop(replacement);
+    assert!(storage.adopt(None, end, b"adopted").unwrap());
+
+    assert_eq!(
+        storage
+            .compare_and_swap(&note("a"), Some(&before), b"stale", &[])
+            .unwrap(),
+        None
+    );
+    let read = storage.read(&storage.source(&note("a"))).unwrap().unwrap();
+    assert_eq!(read.bytes, b"built");
 }
 
 /// The mark is removed only when it is the mark expected, and a mark is

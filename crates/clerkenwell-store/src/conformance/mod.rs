@@ -185,6 +185,8 @@ macro_rules! working_storage_conformance {
             a_replacement_holds_nothing_and_is_kept_apart,
             adopting_replaces_the_documents_and_keeps_the_identity,
             adopting_over_another_record_changes_nothing,
+            adopting_over_a_change_log_that_moved_changes_nothing,
+            a_version_given_before_an_adoption_keeps_no_write_after_it,
         );
     };
     (@rules $harness:expr; $($rule:ident),* $(,)?) => {

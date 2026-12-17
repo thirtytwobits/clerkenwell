@@ -196,7 +196,8 @@ succeeds. From a write refused as `portable_files_changed` until a write succeed
 the two storages agree. The files must hold a seal of the store's name in a format the release
 reads, every document whole, and, when they hold no mark, the state their seal names. `open`
 then compares the working storage with the files, document by document, and decides by which
-side holds changes the other lacks; it reads no time.
+side holds changes the other lacks; it reads no time. A proposal, or the decision of a proposal,
+that the working storage holds and the files lack is a change the files lack.
 
 | The working storage | The files | `open` |
 |---|---|---|
@@ -208,8 +209,13 @@ side holds changes the other lacks; it reads no time.
 
 A working storage is built or replaced apart from what it holds: `open` copies the files into
 the working storage's replacement, verifies the copy, reads the files again, and the working
-storage then takes the replacement and its record in one step. A failure before that step
-leaves the working storage as it was, and a working storage that is replaced keeps its identity.
+storage then takes the replacement and its record in one step. That step is refused as
+`portable_working_changed` when the working storage's change log has grown since `open` first
+read it, and a record that `open` writes names that first position, so a change another writer
+keeps during an open is neither replaced nor skipped by the next `write_files`. A failure before
+that step leaves the working storage as it was, and a working storage that is replaced keeps its
+identity. A working storage that holds a document that is not whole is replaced when the files
+hold everything it holds, and is otherwise refused as `portable_working_damaged`.
 `open` also refuses files that hold no seal, which a directory that does not exist is
 (`portable_files_unsealed`), metadata in another format (`portable_format_unsupported`), files
 of another store (`portable_files_replaced`), files that are not whole

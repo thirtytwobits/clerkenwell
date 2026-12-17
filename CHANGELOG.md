@@ -64,8 +64,10 @@
   later changes when the files hold the seal it last agreed. It refuses, with a
   `PortableRefusal` that carries each document that differs, files without a seal, metadata in
   another format, files of another store, files that are not whole, a working storage that holds
-  documents and no record, changes on both sides, and files under the mark of another working
-  storage. `take_over` opens files under such a mark and gives them the mark of the working
+  documents and no record or a document that is not whole with changes the files lack, changes on
+  both sides, a working storage another writer changed during the open, and files under the mark
+  of another working storage. A proposal the working storage holds and the files lack counts as a
+  change. `take_over` opens files under such a mark and gives them the mark of the working
   storage it is given. `WorkingStorage` and `PortableStorage` are the ports of
   the two storages: `SqliteCollaborationStorage` is a `WorkingStorage`, and
   `FileCollaborationStorage` is a `PortableStorage` that keeps the seal and the mark as `store.seal`

@@ -9,15 +9,15 @@ use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 use std::sync::{Arc, Condvar, Mutex};
 
-use clerkenwell_events::ChangeEvent;
+use clerkenwell_events::{ActorKind, ChangeEvent, Principal};
 use clerkenwell_store::testing::MemoryStorage;
 use clerkenwell_store::{
     CollaborationAuditQuery, CollaborationAuditRecord, CollaborationDocumentId,
     CollaborationService, CollaborationStoragePort, CollaborationStores, EnvelopeWrite,
-    LoggedChange, PortableAgreement, PortableRefusal, PortableStorage, PortableStore, StoreError,
-    StoreResult, StoredEnvelope, WorkingStorage,
+    LoggedChange, PortableAgreement, PortableRefusal, PortableStorage, PortableStore,
+    ProposalDraft, StoreError, StoreResult, StoredEnvelope, WorkingStorage,
 };
-use support::{create, edit, key, note, operator, NOTE_PLAN, PLANS, POLICY};
+use support::{accept, create, edit, key, note, operator, NOTE_PLAN, PLANS, POLICY};
 
 fn stores() -> CollaborationStores {
     CollaborationStores::new(
@@ -286,6 +286,18 @@ struct Gate {
     /// The files that take a mark when the port is next asked for a
     /// replacement.
     mark_on_replacement: Option<MemoryStorage>,
+    /// What another writer does, and how many reads through the port's gate
+    /// pass before it does it.
+    late: Option<(usize, Late)>,
+}
+
+/// What another writer does while a port is read.
+struct Late(Box<dyn FnOnce() + Send>);
+
+impl std::fmt::Debug for Late {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("Late")
+    }
 }
 
 /// A working storage or portable files over a [`MemoryStorage`], whose writes
@@ -331,6 +343,24 @@ impl Gated {
     fn gate(&self) -> std::sync::MutexGuard<'_, Gate> {
         self.gate.0.lock().unwrap()
     }
+
+    /// Counts one read through the gate, and lets the other writer act when
+    /// its turn has come.
+    fn read_through(&self) {
+        let mut gate = self.gate();
+        let due = match &mut gate.late {
+            Some((0, _)) => gate.late.take(),
+            Some((reads, _)) => {
+                *reads -= 1;
+                None
+            }
+            None => None,
+        };
+        drop(gate);
+        if let Some((_, Late(act))) = due {
+            act();
+        }
+    }
 }
 
 impl CollaborationStoragePort for Gated {
@@ -339,14 +369,17 @@ impl CollaborationStoragePort for Gated {
     }
 
     fn sources(&self, entity: &str) -> StoreResult<Vec<String>> {
+        self.read_through();
         self.kept.sources(entity)
     }
 
     fn entities(&self) -> StoreResult<Vec<String>> {
+        self.read_through();
         self.kept.entities()
     }
 
     fn read(&self, source: &str) -> StoreResult<Option<StoredEnvelope>> {
+        self.read_through();
         self.kept.read(source)
     }
 
@@ -434,6 +467,7 @@ impl CollaborationStoragePort for Gated {
 
 impl PortableStorage for Gated {
     fn seal(&self) -> StoreResult<Option<Vec<u8>>> {
+        self.read_through();
         self.kept.seal()
     }
 
@@ -471,6 +505,7 @@ impl WorkingStorage for Gated {
     }
 
     fn record(&self) -> StoreResult<Option<Vec<u8>>> {
+        self.read_through();
         self.kept.record()
     }
 
@@ -495,8 +530,9 @@ impl WorkingStorage for Gated {
         self.kept.replacement()
     }
 
-    fn adopt(&self, expected: Option<&[u8]>, record: &[u8]) -> StoreResult<bool> {
-        self.kept.adopt(expected, record)
+    fn adopt(&self, expected: Option<&[u8]>, log_end: u64, record: &[u8]) -> StoreResult<bool> {
+        self.read_through();
+        self.kept.adopt(expected, log_end, record)
     }
 }
 
@@ -1219,4 +1255,174 @@ fn opening_under_a_registered_name_is_refused_and_changes_nothing() {
 
     assert_eq!(code(&refusal.error), Some("collaboration_store_registered"));
     assert_eq!((contents(&local), contents(&files)), held);
+}
+
+/// A store named "notes" whose note "a" was created and edited, sealed on
+/// one machine: its working storage and its files. The note's journal names
+/// a block.
+fn closed_after_an_edit() -> (MemoryStorage, MemoryStorage) {
+    let stores = stores();
+    let (store, local, files) = notes(&stores);
+    create(store.service(), "a");
+    edit(store.service(), "a", "edit", "Edited.");
+    seal(&store);
+    (local, files)
+}
+
+/// A working storage that holds the envelopes and the record of `whole` and
+/// none of its journal blocks.
+fn without_blocks(whole: &MemoryStorage) -> MemoryStorage {
+    let damaged = MemoryStorage::default();
+    for change in whole.change_log(0, usize::MAX).unwrap() {
+        let source = whole.source(&change.document);
+        let (Some(stored), None) = (whole.read(&source).unwrap(), damaged.read(&source).unwrap())
+        else {
+            continue;
+        };
+        damaged
+            .compare_and_swap(&change.document, None, &stored.bytes, &[])
+            .unwrap()
+            .expect("a swap over no envelope is kept");
+    }
+    let record = whole.record().unwrap().expect("a record");
+    assert!(damaged.compare_and_record(None, &record).unwrap());
+    damaged
+}
+
+/// A working storage whose envelopes are the files' and which lacks a
+/// journal block they name is replaced from the files: the opened store
+/// holds every block.
+#[test]
+fn a_working_storage_that_lacks_a_journal_block_is_replaced_from_the_files() {
+    let (whole, files) = closed_after_an_edit();
+    let local = without_blocks(&whole);
+    let (alone, lacking) = open_at_the_agreed_seal(&local);
+    assert!(!lacking.verify_storage().unwrap().is_empty());
+    drop((lacking, alone));
+
+    let (_stores, store) = open(local.clone(), files.clone()).expect("an opened store");
+
+    assert!(store.service().verify_storage().unwrap().is_empty());
+    assert_eq!(envelopes(&local), envelopes(&files));
+    assert_eq!(history(store.service(), "a").len(), 2);
+}
+
+/// A working storage that lacks a journal block and holds a document the
+/// files lack is refused as damaged, and both storages keep what they hold.
+#[test]
+fn a_working_storage_that_lacks_a_journal_block_and_is_ahead_is_refused() {
+    let (whole, files) = closed_after_an_edit();
+    let local = without_blocks(&whole);
+    let (alone, service) = open_at_the_agreed_seal(&local);
+    create(&service, "b");
+    drop((service, alone));
+
+    refused(
+        "a damaged working storage that is ahead",
+        &local,
+        &files,
+        "portable_working_damaged",
+    );
+}
+
+/// A proposal made in the working storage, of a document another machine
+/// edited and sealed, is not replaced with the files' state: the open is
+/// refused as diverged with the document, and the proposal is kept.
+#[test]
+fn a_proposal_the_files_lack_stops_the_working_storage_being_replaced() {
+    let (local, files) = closed(true);
+    let (_elsewhere, other) =
+        open(MemoryStorage::default(), files.clone()).expect("the other machine");
+    edit(other.service(), "a", "elsewhere", "Edited elsewhere.");
+    seal(&other);
+    let (here, kept) = open_at_the_agreed_seal(&local);
+    let read = kept
+        .read_document(&NOTE_PLAN, &note("a"))
+        .unwrap()
+        .expect("the note");
+    let mut proposed = read.document.clone();
+    proposed["body"] = serde_json::json!("Proposed here.");
+    let draft = ProposalDraft {
+        base_frontier_base64: read.accepted_frontier_base64,
+        edited: proposed,
+        intent: None,
+    };
+    let agent = Principal::new("assistant", ActorKind::Agent);
+    let proposal = kept
+        .propose(&note("a"), &agent, draft, accept)
+        .expect("a proposal");
+    drop((kept, here));
+    let held = (contents(&local), contents(&files));
+
+    let stores = stores();
+    let refusal = PortableStore::open(&stores, "notes", local.clone(), files.clone())
+        .expect_err("a proposal the files lack");
+
+    assert_eq!(code(&refusal.error), Some("portable_diverged"));
+    let differing: Vec<_> = refusal
+        .differences
+        .iter()
+        .map(|differing| differing.document.clone())
+        .collect();
+    assert_eq!(differing, [note("a")]);
+    assert_eq!((contents(&local), contents(&files)), held);
+    let (_here, kept) = open_at_the_agreed_seal(&local);
+    assert_eq!(kept.proposals(&note("a")).unwrap(), [proposal]);
+}
+
+/// A note another writer creates in the working storage while a store is
+/// opened on it is never lost, whenever during the open it is created: the
+/// working storage holds the note afterwards, and when the open succeeds
+/// the next write of the files copies it. The files either agree with the
+/// working storage or hold later changes.
+#[test]
+fn a_change_kept_during_an_open_is_neither_replaced_nor_skipped() {
+    for files_advanced in [false, true] {
+        for reads_before in 0.. {
+            let (local, files) = closed(true);
+            if files_advanced {
+                let (_elsewhere, other) =
+                    open(MemoryStorage::default(), files.clone()).expect("the other machine");
+                edit(other.service(), "a", "elsewhere", "Edited elsewhere.");
+                seal(&other);
+            }
+            let gate = Gated {
+                kept: local.clone(),
+                ..Gated::default()
+            };
+            let gated_files = Gated {
+                kept: files.clone(),
+                gate: gate.gate.clone(),
+            };
+            let writer = local.clone();
+            gate.gate().late = Some((
+                reads_before,
+                Late(Box::new(move || {
+                    let (_alone, service) = open_at_the_agreed_seal(&writer);
+                    create(&service, "late");
+                })),
+            ));
+
+            let opened = open(gate.clone(), gated_files);
+
+            if gate.gate().late.take().is_some() {
+                // The open finished before the other writer's turn came.
+                assert!(reads_before > 0);
+                break;
+            }
+            let source = local.source(&note("late"));
+            assert!(
+                envelopes(&local).contains_key(&source),
+                "after {reads_before} reads, files advanced: {files_advanced}"
+            );
+            if let Ok((_stores, store)) = opened {
+                store.write_files().expect("a write");
+                assert_eq!(
+                    envelopes(&files),
+                    envelopes(&local),
+                    "after {reads_before} reads, files advanced: {files_advanced}"
+                );
+            }
+        }
+    }
 }

@@ -501,7 +501,7 @@ fn clerkenwell_store::WallClock::now(&self) -> SystemTime
 fn clerkenwell_store::WallClock::rfc3339(&self) -> String
 fn clerkenwell_store::WallClock::utc(&self) -> Timestamp
 trait clerkenwell_store::WorkingStorage: CollaborationStoragePort
-fn clerkenwell_store::WorkingStorage::adopt(&self, expected: Option<&[u8]>, record: &[u8]) -> StoreResult<bool>
+fn clerkenwell_store::WorkingStorage::adopt(&self, expected: Option<&[u8]>, log_end: u64, record: &[u8]) -> StoreResult<bool>
 fn clerkenwell_store::WorkingStorage::compare_and_record(&self, expected: Option<&[u8]>, bytes: &[u8]) -> StoreResult<bool>
 fn clerkenwell_store::WorkingStorage::identity(&self) -> StoreResult<String>
 fn clerkenwell_store::WorkingStorage::record(&self) -> StoreResult<Option<Vec<u8>>>
@@ -540,7 +540,9 @@ fn clerkenwell_store::clock::utc_rfc3339::serialize<S: Serializer>(timestamp: &T
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::portable::a_record_is_kept_only_over_the_record_the_writer_read(harness: &dyn WorkingHarness)
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::portable::a_replacement_holds_nothing_and_is_kept_apart(harness: &dyn WorkingHarness)
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::portable::a_seal_is_kept_only_over_the_seal_the_writer_read(harness: &dyn PortableHarness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::portable::a_version_given_before_an_adoption_keeps_no_write_after_it(harness: &dyn WorkingHarness)
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::portable::a_working_storage_given_nothing_keeps_no_record(harness: &dyn WorkingHarness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::portable::adopting_over_a_change_log_that_moved_changes_nothing(harness: &dyn WorkingHarness)
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::portable::adopting_over_another_record_changes_nothing(harness: &dyn WorkingHarness)
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::portable::adopting_replaces_the_documents_and_keeps_the_identity(harness: &dyn WorkingHarness)
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::portable::each_working_storage_keeps_one_identity_of_its_own(harness: &dyn WorkingHarness)
