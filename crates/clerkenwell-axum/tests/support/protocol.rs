@@ -12,8 +12,9 @@ use clerkenwell_schema::{
 };
 use clerkenwell_session::transport::ProjectionErrorCode;
 use clerkenwell_session::{
-    AnnouncementFeed, Caller, ConnectionId, Held, ModificationCounter, Modified, NumberedSnapshot,
-    ProjectionFailure, ProjectionHost, ProjectionRegistry, ProjectionSubscription,
+    AnnouncementFeed, Caller, ConnectionId, Held, ModificationCounter, Modified, MonotonicClock,
+    NumberedSnapshot, ProjectionFailure, ProjectionHost, ProjectionRegistry,
+    ProjectionSubscription,
 };
 use serde_json::{json, Value};
 use tokio::sync::{Notify, Semaphore};
@@ -84,6 +85,7 @@ pub(super) struct Counters {
     announcements: AnnouncementFeed<Value>,
     /// Numbered while the values' lock is held, as each value is saved.
     modifications: ModificationCounter,
+    clock: MonotonicClock,
     callers: Mutex<Vec<Option<ConnectionId>>>,
     ended: Mutex<Vec<ConnectionId>>,
     ending: Notify,
@@ -97,6 +99,7 @@ impl Default for Counters {
             gates: Mutex::default(),
             announcements: AnnouncementFeed::default(),
             modifications: ModificationCounter::default(),
+            clock: MonotonicClock::new(|| Duration::ZERO),
             callers: Mutex::default(),
             ended: Mutex::default(),
             ending: Notify::new(),
@@ -172,6 +175,10 @@ impl ProjectionHost for Counters {
 
     fn modifications(&self) -> &ModificationCounter {
         &self.modifications
+    }
+
+    fn clock(&self) -> &MonotonicClock {
+        &self.clock
     }
 
     async fn snapshot(

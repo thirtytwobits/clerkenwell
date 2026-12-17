@@ -34,3 +34,4 @@ clerkenwell-store = { path = ".", features = ["testing"] }
 jiff.workspace = true
 loro.workspace = true
 rand.workspace = true
+tokio = { workspace = true, features = ["test-util"] }

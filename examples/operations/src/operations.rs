@@ -13,7 +13,7 @@ use clerkenwell_axum::ProjectionServer;
 use clerkenwell_clapham::{document_policies, Forbidden, GrantHost};
 use clerkenwell_events::{ActorKind, Principal};
 use clerkenwell_operations::{DocumentScope, Invalid, OperationsHost};
-use clerkenwell_session::Caller;
+use clerkenwell_session::{Caller, MonotonicClock};
 use clerkenwell_store::{CollaborationCandidate, WallClock};
 
 use crate::{validate, Tasks, COMMAND_LIMIT, PUBLICATION_WINDOW};
@@ -77,10 +77,11 @@ pub fn check(auth: OAuthContext, scope: DocumentScope) -> Ready<Result<(), Forbi
     )
 }
 
-/// A server of freshly seeded tasks, whose store reads the time from `clock`.
-pub fn server(clock: WallClock) -> Arc<ProjectionServer<Tasks>> {
+/// A server of freshly seeded tasks, whose store reads the time from `clock`
+/// and whose sessions measure how long each mutation takes by `monotonic`.
+pub fn server(clock: WallClock, monotonic: MonotonicClock) -> Arc<ProjectionServer<Tasks>> {
     ProjectionServer::new(
-        Tasks::seeded(SEEDED, clock),
+        Tasks::seeded(SEEDED, clock, monotonic),
         PUBLICATION_WINDOW,
         COMMAND_LIMIT,
     )

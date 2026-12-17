@@ -14,7 +14,10 @@ use serde_json::Value;
 /// A fresh notes server's address, and the server.
 async fn serve() -> (String, Arc<ProjectionServer<NotesServer>>) {
     let server = ProjectionServer::new(
-        NotesServer::new(WallClock::new(|| std::time::UNIX_EPOCH)),
+        NotesServer::new(
+            WallClock::new(|| std::time::UNIX_EPOCH),
+            clerkenwell_session::MonotonicClock::new(|| std::time::Duration::ZERO),
+        ),
         PUBLICATION_WINDOW,
         COMMAND_LIMIT,
     );

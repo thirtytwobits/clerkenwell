@@ -6,6 +6,7 @@ use clerkenwell_axum::ProjectionServer;
 use clerkenwell_example_notes::server::{
     writer_named_in, NotesServer, COMMAND_LIMIT, PUBLICATION_WINDOW,
 };
+use clerkenwell_session::MonotonicClock;
 use clerkenwell_store::WallClock;
 
 /// Serves notes over the projection protocol.
@@ -20,7 +21,7 @@ struct Arguments {
 async fn main() -> std::io::Result<()> {
     let arguments = Arguments::parse();
     let server = ProjectionServer::new(
-        NotesServer::new(WallClock::default()),
+        NotesServer::new(WallClock::default(), MonotonicClock::default()),
         PUBLICATION_WINDOW,
         COMMAND_LIMIT,
     );

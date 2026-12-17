@@ -28,9 +28,9 @@ use clerkenwell_session::transport::{
 };
 use clerkenwell_session::{
     deliver_announcement, deliver_change, resync_all, serve, Announced, AnnouncementFeed,
-    AuthoringHeld, AuthoringStates, Caller, Held, ModificationCounter, Modified, NumberedSnapshot,
-    ProjectionFailure, ProjectionHost, ProjectionRefusal, ProjectionRegistry, ProjectionRequest,
-    ProjectionSubscription, ProjectionSubscriptions,
+    AuthoringHeld, AuthoringStates, Caller, Held, ModificationCounter, Modified, MonotonicClock,
+    NumberedSnapshot, ProjectionFailure, ProjectionHost, ProjectionRefusal, ProjectionRegistry,
+    ProjectionRequest, ProjectionSubscription, ProjectionSubscriptions,
 };
 use clerkenwell_store::testing::MemoryStorage;
 use clerkenwell_store::{
@@ -239,6 +239,7 @@ struct Library {
     authoring: AuthoringStates,
     changes: Arc<Mutex<Vec<ChangeEvent>>>,
     modifications: Arc<ModificationCounter>,
+    clock: MonotonicClock,
     announcements: Arc<AnnouncementFeed<String>>,
     /// A test can hold a note snapshot between reading its number and its document.
     snapshot_started: Option<mpsc::Sender<mpsc::Sender<()>>>,
@@ -276,6 +277,7 @@ impl Library {
         });
         Self {
             modifications,
+            clock: MonotonicClock::new(|| std::time::Duration::ZERO),
             announcements,
             snapshot_started: None,
             authoring: AuthoringStates::new(stores, PLANS, |entity, params| match entity {
@@ -408,6 +410,10 @@ impl ProjectionHost for Library {
 
     fn modifications(&self) -> &ModificationCounter {
         &self.modifications
+    }
+
+    fn clock(&self) -> &MonotonicClock {
+        &self.clock
     }
 
     fn announcements(&self) -> Option<&AnnouncementFeed<String>> {
