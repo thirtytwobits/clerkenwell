@@ -1078,18 +1078,24 @@ fn whole(
 }
 
 impl CollaborationService {
-    /// Whether the store holds, of `document`, a proposal or the decision of
-    /// a proposal that `copy` lacks. Proposals are added and decided and
-    /// never removed, so within one incarnation a side that names a proposal
-    /// the other does not, or a decision where the other holds the proposal
-    /// open or decided otherwise, holds what the other lacks. A document
+    /// Whether the store holds, of `document`, a proposal, the decision of a
+    /// proposal or a proposal policy that `copy` lacks. [`Self::compare`]
+    /// orders the two sides by their journals, which do not order these.
+    ///
+    /// Proposals are added and decided and are not removed, so within one
+    /// incarnation a side that names a proposal the other does not, or a
+    /// decision where the other holds the proposal open or decided
+    /// otherwise, holds what the other lacks. A proposal policy that differs
+    /// is the store's when the store wrote `document` after `reached`, the
+    /// sequence of its change log that `copy` last reached, in a write that
+    /// did not journal a change, and also when `reached` is `None`. A document
     /// either side does not hold live, or holds at another incarnation, is
-    /// not ahead. [`Self::compare`] orders the two sides by their journals,
-    /// which do not order proposals.
-    pub fn proposals_ahead_of(
+    /// not ahead.
+    pub fn unjournalled_ahead_of(
         &self,
         copy: &dyn CollaborationStoragePort,
         document: &CollaborationDocumentId,
+        reached: Option<u64>,
     ) -> StoreResult<bool> {
         let held = |storage: &dyn CollaborationStoragePort| {
             let journals = Journals {
@@ -1107,12 +1113,23 @@ impl CollaborationService {
         if ours.incarnation != theirs.incarnation {
             return Ok(false);
         }
-        Ok(ours.proposals.iter().any(|(id, proposal)| {
+        let proposals = ours.proposals.iter().any(|(id, proposal)| {
             let status = &proposal.record.status;
             match theirs.proposals.get(id) {
                 None => true,
                 Some(their) => *status != their.record.status && *status != ProposalStatus::Open,
             }
-        }))
+        });
+        if proposals || ours.proposal_policy == theirs.proposal_policy {
+            return Ok(proposals);
+        }
+        let Some(reached) = reached else {
+            return Ok(true);
+        };
+        Ok(self
+            .storage
+            .change_log(reached, usize::MAX)?
+            .iter()
+            .any(|entry| entry.document == *document && entry.position.is_none()))
     }
 }

@@ -10,7 +10,7 @@ use clerkenwell_fs_kernel::leases::{Lease, LeaseHolder, Leases};
 use clerkenwell_fs_kernel::{DocumentId, KernelResult};
 use clerkenwell_fs_logs::{
     BlobKind, BlobKinds, BlobRef, BlobStore, Listed, LogChanged, LogCommit, LogFault, LogImage,
-    LogStore, NewRecord, Position, Revision, StoredHead, StoredRecord, WriteId,
+    LogStore, Position, Revision, StoredHead, StoredRecord, WriteId,
 };
 use clerkenwell_portable::testing::{memory_files, MemorySeals, MemoryWorking};
 use clerkenwell_portable::{
@@ -18,9 +18,9 @@ use clerkenwell_portable::{
 };
 use clerkenwell_store::testing::MemoryStorage;
 use clerkenwell_store::{CollaborationStores, StoreError, StoreResult, WorkingStorage};
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::sync::Arc;
-use support::{create, key, writer, PLANS, POLICY};
+use support::{append, blob, create, key, put, records, session, PLANS, POLICY};
 
 fn stores() -> CollaborationStores {
     CollaborationStores::new(
@@ -46,68 +46,6 @@ fn files() -> PortableFiles {
     memory_files(MemoryStorage::default(), MemorySeals::default(), kinds())
 }
 
-fn session(resource: &str) -> DocumentId {
-    DocumentId::new("Session", resource)
-}
-
-/// Appends a record that holds `payload` and names `blobs` to the log
-/// document `resource`, which is created when the store holds none.
-fn append(
-    logs: &dyn LogStore,
-    leases: &dyn Leases,
-    resource: &str,
-    payload: &str,
-    blobs: &[BlobRef],
-) -> KernelResult<()> {
-    let document = session(resource);
-    let lease = leases
-        .acquire(&document, &LeaseHolder::new("application"))?
-        .expect("a document no other holder holds");
-    let base = match logs.head(&document)? {
-        Some(head) => head.revision,
-        None => logs.create(
-            &lease,
-            &LogImage {
-                id: WriteId::new(format!("create {resource}")),
-                format: 1,
-                head: json!({ "title": resource }),
-                records: Vec::new(),
-                next: Position::FIRST,
-            },
-        )?,
-    };
-    logs.commit(
-        &lease,
-        &base,
-        &LogCommit {
-            id: WriteId::new(format!("append {payload}")),
-            head: None,
-            records: vec![NewRecord {
-                author: writer(),
-                blobs: blobs.to_vec(),
-                payload: Value::from(payload),
-            }],
-        },
-    )?;
-    leases.release(&lease)
-}
-
-/// Keeps `bytes` as a blob of the log document `resource`.
-fn put(
-    blobs: &dyn BlobStore,
-    leases: &dyn Leases,
-    resource: &str,
-    bytes: &[u8],
-) -> KernelResult<BlobRef> {
-    let document = session(resource);
-    let lease = leases
-        .acquire(&document, &LeaseHolder::new("application"))?
-        .expect("a document no other holder holds");
-    let blob = blobs.put(&lease, "text", bytes)?;
-    leases.release(&lease)?;
-    Ok(blob)
-}
-
 /// Removes the log document `resource` and `blob`, which it named.
 fn remove(working: &MemoryWorking, resource: &str, blob: &BlobRef) {
     let document = session(resource);
@@ -121,24 +59,6 @@ fn remove(working: &MemoryWorking, resource: &str, blob: &BlobRef) {
         .unwrap();
     blobs.remove(&lease, std::slice::from_ref(blob)).unwrap();
     leases.release(&lease).unwrap();
-}
-
-/// The payload of each record of the log document `resource`, or `None`
-/// when `logs` hold no such document.
-fn records(logs: &dyn LogStore, resource: &str) -> Option<Vec<Value>> {
-    let document = session(resource);
-    let head = logs.head(&document).unwrap()?;
-    Some(
-        logs.records(&document, &head.revision, Position::FIRST, usize::MAX)
-            .unwrap()
-            .into_iter()
-            .map(|record| record.payload)
-            .collect(),
-    )
-}
-
-fn blob(blobs: &dyn BlobStore, resource: &str, blob: &BlobRef) -> Option<Vec<u8>> {
-    blobs.get(&session(resource), blob).unwrap()
 }
 
 /// Appends to the working side's log document `resource` while no workspace

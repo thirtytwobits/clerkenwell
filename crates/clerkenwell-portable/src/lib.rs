@@ -574,9 +574,12 @@ fn reconcile(
                 NewerChanges::Store => local_ahead = true,
                 NewerChanges::Copy => {
                     files_ahead = true;
-                    // The journal does not order proposals.
-                    local_ahead |= local_service
-                        .proposals_ahead_of(files.documents.as_ref(), &differing.document)?;
+                    // The journal does not order proposals or proposal policies.
+                    local_ahead |= local_service.unjournalled_ahead_of(
+                        files.documents.as_ref(),
+                        &differing.document,
+                        record.cursor,
+                    )?;
                 }
                 NewerChanges::Neither if agreed && !other => local_ahead = true,
                 NewerChanges::Both | NewerChanges::Neither | NewerChanges::Unrelated => {
@@ -884,7 +887,11 @@ impl PortableWorkspace {
     /// last copy between them left, and of the working side alone when the
     /// files hold the seal last agreed and no other working storage's mark.
     /// Blobs decide nothing: the working side takes each blob the files
-    /// hold.
+    /// hold. A proposal, the decision of a proposal or a proposal policy that
+    /// the working storage holds of a document and the files lack is a
+    /// change of the working storage, as
+    /// [`CollaborationService::unjournalled_ahead_of`] finds. A document the
+    /// files hold deleted takes its proposals with it.
     ///
     /// - A working storage that is unused, or holds nothing the files lack
     ///   while the files hold later changes or while it holds a document

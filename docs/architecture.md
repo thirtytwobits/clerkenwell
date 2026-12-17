@@ -214,6 +214,10 @@ that the working storage holds and the files lack is a change the files lack.
 | holds later changes | hold the seal last agreed, and nothing the working storage lacks | keeps the working storage; the next `write_files` compares every document |
 | holds later changes | hold later changes | refuses with `portable_diverged` |
 
+A proposal, the decision of a proposal or a proposal policy that the working storage holds of a
+document and the files lack is a change of the working storage. A document that the files hold
+deleted takes its proposals with it.
+
 A working storage is built or replaced apart from what it holds: `open` copies the files into
 the working storage's replacement, verifies the copy, reads the files again, and the working
 storage then takes the replacement and its record in one step. That step is refused as

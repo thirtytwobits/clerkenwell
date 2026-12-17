@@ -18,6 +18,11 @@ use std::sync::Arc;
 /// it for as long as the workspace's process has it open, and the exclusions a workspace keeps
 /// in its process's memory cover every writer of its documents and its log documents.
 ///
+/// The blob store and the leases are the caller's. A blob store that keeps its blobs as files
+/// is held against a second process by the leases that fence its writes:
+/// [`FileLeases`](clerkenwell_fs_kernel::leases::FileLeases) hold the root of the files, and
+/// leases kept in memory do not.
+///
 /// The replacement is one database beside this one, which holds the replacement's documents
 /// and its log documents. An adoption replaces this database's envelopes, journal blocks,
 /// change log and log documents with the replacement database's in one transaction.
