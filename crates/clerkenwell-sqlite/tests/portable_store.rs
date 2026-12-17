@@ -30,7 +30,7 @@ use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, UNIX_EPOCH};
 
 const POLICY: CommitPolicy = CommitPolicy {
@@ -87,6 +87,9 @@ struct Carried {
 /// which stay on the machine.
 struct Places {
     database: PathBuf,
+    /// The database once it is opened. A machine keeps one handle, because a second open of a
+    /// database that is held fails.
+    opened: OnceLock<Database>,
     blobs: Arc<dyn BlobStore>,
     leases: Arc<dyn Leases>,
     files: PathBuf,
@@ -104,6 +107,7 @@ impl Places {
         let (local, carried) = (leases(), leases());
         Self {
             database: scratch.join("notes.sqlite"),
+            opened: OnceLock::new(),
             blobs: blobs(&local),
             leases: local,
             files: scratch.join("notes"),
@@ -169,6 +173,7 @@ impl Places {
         let local = leases();
         Self {
             database: scratch.join(format!("{machine}.sqlite")),
+            opened: OnceLock::new(),
             blobs: blobs(&local),
             leases: local,
             files: self.files.clone(),
@@ -190,9 +195,16 @@ impl Places {
         PortableWorkspace::open(&stores(), "notes", self.working(), self.portable(held))
     }
 
+    /// This machine's database, opened at the first call and held from then.
+    fn database(&self) -> Database {
+        self.opened
+            .get_or_init(|| Database::open(&self.database, WriteDurability::System).unwrap())
+            .clone()
+    }
+
     fn working(&self) -> SqliteWorking {
         SqliteWorking::new(
-            Database::open(&self.database, WriteDurability::System).unwrap(),
+            self.database(),
             self.blobs.clone(),
             self.leases.clone(),
             clock(),
@@ -567,9 +579,7 @@ fn a_directory_another_machine_advanced_replaces_or_refuses_the_database() {
     assert_eq!(differing, [note("a")]);
     assert_eq!(first.listed(), held);
     let kept = CollaborationService::new(
-        SqliteCollaborationStorage::new(
-            Database::open(&first.database, WriteDurability::System).unwrap(),
-        ),
+        SqliteCollaborationStorage::new(first.database()),
         GENERATED_COLLABORATION_SPECS,
         POLICY,
         key(),

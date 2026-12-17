@@ -9,6 +9,7 @@
 mod collaboration;
 mod database;
 mod logs;
+pub mod reason_codes;
 mod working;
 
 pub use collaboration::SqliteCollaborationStorage;

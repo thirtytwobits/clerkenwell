@@ -14,6 +14,10 @@ use std::sync::Arc;
 /// What a portable workspace is edited in: a store's documents and log documents held in one
 /// [`Database`], and blobs kept in a blob store beside it.
 ///
+/// The [`Database`] is held against every other connection, so a second process fails to open
+/// it for as long as the workspace's process has it open, and the exclusions a workspace keeps
+/// in its process's memory cover every writer of its documents and its log documents.
+///
 /// The replacement is one database beside this one, which holds the replacement's documents
 /// and its log documents. An adoption replaces this database's envelopes, journal blocks,
 /// change log and log documents with the replacement database's in one transaction.

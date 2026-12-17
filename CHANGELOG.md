@@ -19,6 +19,10 @@
   `WorkspaceOps::contribution`; an application contributes the operations to Clapham through
   `clerkenwell_clapham::Contributor::unattributed`. `codes::category` returns
   `clerkenwell-operations`' `Category`.
+- A `clerkenwell_sqlite::Database` holds its file against every other connection for as long as
+  it or a clone of it lives. A second `Database::open` of the file fails with `database_held`,
+  whichever process asks, and another program fails to read the file or to write to it. A
+  process shares a database through clones of one `Database`.
 - `Leases` gains `close_to_writes` and `reopen_to_writes`. Leases closed to writes refuse each
   fenced write with `leases_closed`, once each write that was running has returned.
 - `LogImage` carries the document's next position in `next`, which is past its last record, and

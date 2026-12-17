@@ -253,7 +253,11 @@ A host that closes several stores prepares each and releases them once all are p
 
 `SqliteCollaborationStorage` is a working storage, and builds its replacement in a database
 beside its own. `SqliteWorking` is a `Working` whose documents and log documents are held in one
-database, which an adoption replaces in one transaction. `PortableFiles` names the storage the
+database, which an adoption replaces in one transaction. A `Database` holds its file against
+every other connection for as long as it or a clone of it lives: a second `Database::open` of the
+file fails with `database_held`, whichever process asks, and the operating system releases the
+hold when the process exits. The exclusions a workspace keeps in its process's memory therefore
+cover every writer of the database. `PortableFiles` names the storage the
 store's documents are copied into, the `SealStorage` of the seal and the mark, and the log
 store, the blob store and the leases of the files. `FileSeals` keeps the seal and the mark as files of
 the root of the workspace's files, apart from every document. The hold of

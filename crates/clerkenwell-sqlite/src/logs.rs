@@ -668,7 +668,8 @@ mod tests {
     use std::time::{Duration, SystemTime};
 
     /// Builds each store over a database of its own in a scratch directory, and breaks a document
-    /// of the store it built last through a connection of its own to that store's database. The
+    /// of the store it built last through that store's connection, because a second connection
+    /// cannot open a database that is held. The
     /// databases are dropped before the directory, which Windows removes only once they are
     /// closed.
     struct SqliteHarness {
@@ -706,13 +707,13 @@ mod tests {
     }
 
     impl Breaker for SqliteHarness {
-        /// A document is broken through a second connection, as another program changes a
-        /// database: its records are deleted, its head is replaced by text that is not JSON, or
-        /// its head is replaced by a JSON string longer than the store's connection is then
-        /// limited to, which SQLite refuses to read on that connection.
+        /// A document is broken in the rows the database keeps of it: its records are deleted,
+        /// its head is replaced by text that is not JSON, or its head is replaced by a JSON
+        /// string longer than the store's connection is then limited to, which SQLite refuses to
+        /// read on that connection.
         fn break_document(&self, document: &DocumentId, kind: FaultKind) {
-            let (path, database) = self.last();
-            let outside = Connection::open(path).unwrap();
+            let (_, database) = self.last();
+            let outside = database.connection();
             let named = params![document.entity(), document.resource()];
             let changed = match kind {
                 FaultKind::Missing => outside.execute(
@@ -728,15 +729,15 @@ mod tests {
                 ),
                 FaultKind::Inaccessible => {
                     let limit = 1 << 20;
-                    database
-                        .connection()
-                        .set_limit(Limit::SQLITE_LIMIT_LENGTH, limit)
-                        .unwrap();
                     let head = Value::String("a".repeat(limit as usize)).to_string();
-                    outside.execute(
+                    let changed = outside.execute(
                         "UPDATE log_document SET head = ?3 WHERE entity = ?1 AND resource = ?2",
                         params![document.entity(), document.resource(), head],
-                    )
+                    );
+                    outside
+                        .set_limit(Limit::SQLITE_LIMIT_LENGTH, limit)
+                        .unwrap();
+                    changed
                 }
             };
             assert_ne!(changed.unwrap(), 0);
@@ -935,16 +936,16 @@ mod tests {
 
     /// A record whose row does not hold what the store writes there is reported as invalid by the
     /// read that reaches the record, and by no read that stops short of it. The test replaces the
-    /// payload of the last of three records with text that is not JSON, through a connection of
-    /// its own.
+    /// payload of the last of three records with text that is not JSON, through the store's
+    /// connection.
     #[test]
     fn a_record_that_is_not_as_it_was_written_is_invalid_to_the_read_that_reaches_it() {
         let setup = Setup::new();
         let document = note("a");
         let revision = setup.document(&document, 3);
-        let (path, _) = setup.harness.last();
-        let changed = Connection::open(path)
-            .unwrap()
+        let (_, database) = setup.harness.last();
+        let changed = database
+            .connection()
             .execute(
                 "UPDATE log_record SET payload = 'not JSON' WHERE position = ?1",
                 [kept(Position::new(2))],

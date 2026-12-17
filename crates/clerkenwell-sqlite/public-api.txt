@@ -19,3 +19,4 @@ struct clerkenwell_sqlite::SqliteWorking { .. }
 derive clerkenwell_sqlite::SqliteWorking: Clone, Debug
 impl Working for clerkenwell_sqlite::SqliteWorking
 fn clerkenwell_sqlite::SqliteWorking::new(database: Database, blobs: Arc<dyn BlobStore>, leases: Arc<dyn Leases>, clock: WallClock) -> Self
+const clerkenwell_sqlite::reason_codes::DATABASE_HELD: &str
