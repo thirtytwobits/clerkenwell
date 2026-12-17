@@ -76,6 +76,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     blobs: vec![],
                     payload: json!("created"),
                 }],
+                next: Position::new(1),
             },
         )?;
         let changes = BTreeMap::from([(output.to_owned(), b"published".to_vec())]);

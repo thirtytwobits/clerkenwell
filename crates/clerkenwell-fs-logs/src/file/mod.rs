@@ -928,6 +928,16 @@ impl LogStore for FileLogStore {
         Ok(found.records[start..].iter().take(limit).cloned().collect())
     }
 
+    fn entities(&self) -> KernelResult<Vec<String>> {
+        let mut entities = Vec::new();
+        for entity in self.files.keys() {
+            if !self.list(entity, None, 1)?.is_empty() {
+                entities.push(entity.clone());
+            }
+        }
+        Ok(entities)
+    }
+
     fn list(&self, entity: &str, after: Option<&str>, limit: usize) -> KernelResult<Vec<Listed>> {
         require_limit(limit)?;
         if !self.files.contains_key(entity) {

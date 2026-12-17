@@ -210,6 +210,7 @@ mod files {
                 format: 1,
                 head: serde_json::json!({ "title": document.resource() }),
                 records: Vec::new(),
+                next: Position::FIRST,
             };
             self.store.create(&self.lease(document), &image).unwrap()
         }
@@ -482,6 +483,7 @@ mod files {
             format: 1,
             head: Value::Null,
             records: Vec::new(),
+            next: Position::FIRST,
         };
         let refused = setup.store.create(&setup.lease(&document), &image);
         assert_eq!(
@@ -1084,6 +1086,7 @@ mod files {
             id: WriteId::new(id),
             format: 2,
             head: serde_json::json!({ "blob": blob.to_string() }),
+            next: LogImage::past(&records).unwrap(),
             records,
         };
         let created = [0, 1].map(|index| {

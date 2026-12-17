@@ -95,7 +95,9 @@ derive clerkenwell_fs_logs::LogImage: Clone, Debug, Eq, PartialEq
 field clerkenwell_fs_logs::LogImage::format: u32
 field clerkenwell_fs_logs::LogImage::head: Value
 field clerkenwell_fs_logs::LogImage::id: WriteId
+field clerkenwell_fs_logs::LogImage::next: Position
 fn clerkenwell_fs_logs::LogImage::next_position(&self) -> KernelResult<Position>
+fn clerkenwell_fs_logs::LogImage::past(records: &[StoredRecord]) -> KernelResult<Position>
 field clerkenwell_fs_logs::LogImage::records: Vec<StoredRecord>
 struct clerkenwell_fs_logs::LogRecovery
 derive clerkenwell_fs_logs::LogRecovery: Clone, Debug, Default, Eq, PartialEq
@@ -105,6 +107,7 @@ field clerkenwell_fs_logs::LogRecovery::stale: Vec<DocumentId>
 trait clerkenwell_fs_logs::LogStore: Send + Sync + fmt::Debug
 fn clerkenwell_fs_logs::LogStore::commit(&self, lease: &Lease, base: &Revision, commit: &LogCommit) -> KernelResult<Revision>
 fn clerkenwell_fs_logs::LogStore::create(&self, lease: &Lease, image: &LogImage) -> KernelResult<Revision>
+fn clerkenwell_fs_logs::LogStore::entities(&self) -> KernelResult<Vec<String>>
 fn clerkenwell_fs_logs::LogStore::head(&self, document: &DocumentId) -> KernelResult<Option<StoredHead>>
 fn clerkenwell_fs_logs::LogStore::list(&self, entity: &str, after: Option<&str>, limit: usize) -> KernelResult<Vec<Listed>>
 fn clerkenwell_fs_logs::LogStore::records(&self, document: &DocumentId, revision: &Revision, from: Position, limit: usize) -> KernelResult<Vec<StoredRecord>>
@@ -227,7 +230,7 @@ fn clerkenwell_fs_logs::blobs::read_error(document: &DocumentId, blob: &BlobRef,
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::rules::a_write_under_a_lost_lease_is_refused_and_changes_nothing(harness: &dyn Harness)
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::rules::a_write_with_a_new_id_over_a_spent_base_is_stale(harness: &dyn Harness)
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::rules::an_empty_page_is_invalid(harness: &dyn Harness)
-#[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::rules::an_image_sets_the_next_position_one_past_its_highest(harness: &dyn Harness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::rules::an_image_sets_the_next_position(harness: &dyn Harness)
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::rules::an_image_whose_positions_do_not_increase_is_invalid(harness: &dyn Harness)
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::rules::blob_references_are_returned_as_stored(harness: &dyn Harness)
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::rules::create_is_stale_while_the_document_exists(harness: &dyn Harness)
@@ -238,6 +241,7 @@ fn clerkenwell_fs_logs::blobs::read_error(document: &DocumentId, blob: &BlobRef,
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::rules::records_are_stale_once_the_document_moves_on(harness: &dyn Harness)
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::rules::records_page_from_a_position(harness: &dyn Harness)
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::rules::the_store_gives_positions_and_records_on_its_clock(harness: &dyn Harness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::rules::the_store_names_each_entity_it_holds_a_document_of(harness: &dyn Harness)
 enum clerkenwell_fs_logs::fault::BlobFault
 derive clerkenwell_fs_logs::fault::BlobFault: Clone, Debug, Eq, PartialEq
 variant clerkenwell_fs_logs::fault::BlobFault::Corrupt(BlobRef)
@@ -289,6 +293,7 @@ const clerkenwell_fs_logs::reason_codes::LOG_STALE: &str
 trait clerkenwell_fs_logs::store::LogStore: Send + Sync + fmt::Debug
 fn clerkenwell_fs_logs::store::LogStore::commit(&self, lease: &Lease, base: &Revision, commit: &LogCommit) -> KernelResult<Revision>
 fn clerkenwell_fs_logs::store::LogStore::create(&self, lease: &Lease, image: &LogImage) -> KernelResult<Revision>
+fn clerkenwell_fs_logs::store::LogStore::entities(&self) -> KernelResult<Vec<String>>
 fn clerkenwell_fs_logs::store::LogStore::head(&self, document: &DocumentId) -> KernelResult<Option<StoredHead>>
 fn clerkenwell_fs_logs::store::LogStore::list(&self, entity: &str, after: Option<&str>, limit: usize) -> KernelResult<Vec<Listed>>
 fn clerkenwell_fs_logs::store::LogStore::records(&self, document: &DocumentId, revision: &Revision, from: Position, limit: usize) -> KernelResult<Vec<StoredRecord>>
@@ -312,6 +317,7 @@ derive clerkenwell_fs_logs::types::LogImage: Clone, Debug, Eq, PartialEq
 field clerkenwell_fs_logs::types::LogImage::format: u32
 field clerkenwell_fs_logs::types::LogImage::head: Value
 field clerkenwell_fs_logs::types::LogImage::id: WriteId
+field clerkenwell_fs_logs::types::LogImage::next: Position
 field clerkenwell_fs_logs::types::LogImage::records: Vec<StoredRecord>
 struct clerkenwell_fs_logs::types::NewRecord
 derive clerkenwell_fs_logs::types::NewRecord: Clone, Debug, Deserialize, Eq, PartialEq, Serialize

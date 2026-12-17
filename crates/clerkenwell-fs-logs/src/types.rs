@@ -217,14 +217,17 @@ pub struct StoredRecord {
 }
 
 /// A whole log document, for `create` and `replace`. Its records carry their positions, which
-/// increase along the log. The document's next position is one past the highest of them, or
-/// [`Position::FIRST`] when there are none.
+/// increase along the log.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LogImage {
     pub id: WriteId,
     pub format: u32,
     pub head: Value,
     pub records: Vec<StoredRecord>,
+    /// The position the next record appended is given, which is past every record's position.
+    /// An image of a document that a rewind shortened names the position the document names, so
+    /// the copy gives no position the document gave.
+    pub next: Position,
 }
 
 /// Records to append and, when the head changes, the head.
@@ -253,8 +256,17 @@ pub struct Listed {
 }
 
 impl LogImage {
-    /// The next position the image leaves, refused as an invalid request when its positions do
-    /// not increase along the log.
+    /// The first position past `records`: one past the last of them, or [`Position::FIRST`]
+    /// when there are none.
+    pub fn past(records: &[StoredRecord]) -> KernelResult<Position> {
+        match records.last() {
+            Some(record) => record.position.next(),
+            None => Ok(Position::FIRST),
+        }
+    }
+
+    /// The image's next position, refused as an invalid request when the records' positions do
+    /// not increase along the log or the next position is not past the last of them.
     pub fn next_position(&self) -> KernelResult<Position> {
         let mut next = Position::FIRST;
         for record in &self.records {
@@ -266,7 +278,13 @@ impl LogImage {
             }
             next = record.position.next()?;
         }
-        Ok(next)
+        if self.next < next {
+            return Err(KernelError::invalid_request(format!(
+                "The image's next position, {}, is not past its last record.",
+                self.next
+            )));
+        }
+        Ok(self.next)
     }
 }
 

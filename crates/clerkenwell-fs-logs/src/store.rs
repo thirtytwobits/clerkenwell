@@ -22,8 +22,9 @@ use std::fmt;
 
 /// Log documents, each written under a lease over it.
 pub trait LogStore: Send + Sync + fmt::Debug {
-    /// Creates the lease's document from `image`. Refused with `log_stale` while the document
-    /// exists, and as an invalid request when the image's positions do not increase.
+    /// Creates the lease's document from `image`, at the image's next position. Refused with
+    /// `log_stale` while the document exists, and as an invalid request when the image's
+    /// positions do not increase or its next position is not past its last record.
     fn create(&self, lease: &Lease, image: &LogImage) -> KernelResult<Revision>;
 
     /// Appends `commit`'s records and replaces the head when the commit carries one, over `base`.
@@ -41,8 +42,8 @@ pub trait LogStore: Send + Sync + fmt::Debug {
     ) -> KernelResult<Revision>;
 
     /// Replaces the whole document: format, head and records with their positions. The next
-    /// position is kept unless the image's highest position is at or beyond it, in which case it
-    /// is one past that.
+    /// position is kept unless the image's next position is beyond it, in which case it is the
+    /// image's.
     fn replace(&self, lease: &Lease, base: &Revision, image: &LogImage) -> KernelResult<Revision>;
 
     /// Removes the document. A removed document is at no revision.
@@ -64,4 +65,8 @@ pub trait LogStore: Send + Sync + fmt::Debug {
     /// Up to `limit` of the entity's documents, in resource order, after the resource `after`. A
     /// broken document is listed with its fault.
     fn list(&self, entity: &str, after: Option<&str>, limit: usize) -> KernelResult<Vec<Listed>>;
+
+    /// Each entity the store holds a document of, in order. An entity whose documents are all
+    /// broken is named.
+    fn entities(&self) -> KernelResult<Vec<String>>;
 }

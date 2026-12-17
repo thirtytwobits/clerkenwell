@@ -161,9 +161,10 @@ the time the store recorded it on the `WallClock` it is given, the blobs it name
 The store reads neither the head nor a payload, and never follows a blob reference.
 
 An image, given to `create` and `replace`, holds a format, a head and records with their
-positions, which increase along the log. Its next position is one past the highest of them, or the
-first position when there are none. `replace` keeps the document's next position unless the
-image's is beyond it. `rewind` removes the records from a position before the next one onwards,
+positions, which increase along the log, and a next position past the last of them. `create` gives
+the document the image's next position, so an image of a document that a rewind shortened makes a
+document that gives no position the first gave. `replace` keeps the document's next position
+unless the image's is beyond it. `rewind` removes the records from a position before the next one onwards,
 then applies a commit, which may be empty. A commit that is not a rewind carries records, a head or
 both.
 
@@ -196,7 +197,8 @@ Reads:
 - `records` returns a page of the records at or after a position, as the document stood at a
   revision, and is refused with `log_stale` once the document is at another revision or at none.
   `list` returns a page of an entity's documents, in resource order, after a resource. A page of
-  none is refused as an invalid request.
+  none is refused as an invalid request. `entities` names each entity the store holds a document
+  of, in order. `FileLogStore` reads only the entities it was opened with.
 - A read never creates, repairs, truncates or upgrades anything. `FileLogStore` may record a
   stamp in the engine's local records, which changes no document.
 - A read reports a broken document by a `LogFault`. `list` carries the fault, and `head` and

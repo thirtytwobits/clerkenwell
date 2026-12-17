@@ -607,6 +607,16 @@ impl LogStore for SqliteLogStore {
         records(&reading, held.incarnation, from, limit).map_err(|fault| fault.error(document))
     }
 
+    fn entities(&self) -> KernelResult<Vec<String>> {
+        self.database
+            .connection()
+            .prepare("SELECT DISTINCT entity FROM log_document ORDER BY entity")
+            .and_then(|mut statement| statement.query_map([], |row| row.get(0))?.collect())
+            .map_err(|error| {
+                KernelError::internal(format!("The entities of the log documents: {error}"))
+            })
+    }
+
     fn list(&self, entity: &str, after: Option<&str>, limit: usize) -> KernelResult<Vec<Listed>> {
         require_limit(limit)?;
         let failed = |error: rusqlite::Error| {
@@ -776,6 +786,7 @@ mod tests {
                 format: 1,
                 head: serde_json::json!({ "title": "a" }),
                 records: Vec::new(),
+                next: Position::FIRST,
             };
             let created = self.store.create(&lease, &image).unwrap();
             if count == 0 {
@@ -881,6 +892,7 @@ mod tests {
                 format: 2,
                 head: Value::Null,
                 records: Vec::new(),
+                next: Position::FIRST,
             };
             let committed = setup.store.commit(&lease, &revision, &commit);
             assert_eq!(fault_kind(&committed), Some(kind), "{committed:?}");

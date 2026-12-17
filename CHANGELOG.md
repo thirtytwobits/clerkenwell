@@ -19,6 +19,11 @@
   `WorkspaceOps::contribution`; an application contributes the operations to Clapham through
   `clerkenwell_clapham::Contributor::unattributed`. `codes::category` returns
   `clerkenwell-operations`' `Category`.
+- `LogImage` carries the document's next position in `next`, which is past its last record, and
+  `create` gives the document that position. `LogImage::past` gives the position one past a list
+  of records. `LogStore` gains `entities`, which names each entity the store holds a document
+  of. The conformance rule `an_image_sets_the_next_position_one_past_its_highest` is
+  `an_image_sets_the_next_position`.
 - `CollaborationStoragePort` gains `entities`, which names each entity the port keeps an
   envelope of, and `settle`, which makes durable what the port holds for a document. An
   application's adapter implements both: a port whose failed write changes nothing has nothing
