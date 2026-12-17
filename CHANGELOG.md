@@ -25,6 +25,14 @@
   to settle. `copy_to` settles each document its target already holds as the store does, so
   an envelope that a failed write left in a file target without syncing its directory is durable
   when the copy reports its cursor.
+- `CollaborationStoragePort::history_block` returns `None` for a block the port does not hold,
+  and an error only when it fails to read. `history_blocks` still fails on a block the port does
+  not hold, and `missing_block` gives an adapter that failure. The conformance rule
+  `a_history_block_never_staged_is_an_error` is `a_history_block_never_staged_reads_as_none`.
+- `CollaborationService::verify` and `inspect` read every block a document's journal reaches. A
+  document whose journal names a block the storage does not hold is inspected as invalid, with
+  the failure code `collaboration_history_missing`. So is a deleted document, which `inspect`
+  otherwise leaves out.
 - A `clerkenwell-sqlite` database is in format 2, which holds the identity the database is given
   when it is created and the record of a portable store. `Database::open` refuses a database in
   format 1.
@@ -34,6 +42,11 @@
 
 ### Added
 
+- `CollaborationService::verify_storage` reports each document a store's storage holds that is
+  not whole (#231): an envelope or a tombstone the store does not read, or a journal that names
+  a block the storage does not hold, fails to read, or holds other bytes for. It reads every
+  document of every entity the storage keeps, deleted documents included, and writes nothing.
+  `collaboration_soundness_conformance!` runs its rules over an adapter.
 - `Pause` of `clerkenwell-store` is how a store waits before it tries a contended commit again.
   `CollaborationService::with_pause` and `CollaborationStores::with_pause` give a store its
   pause, and `Pause::default()` blocks the calling thread for a random fraction of the bound the

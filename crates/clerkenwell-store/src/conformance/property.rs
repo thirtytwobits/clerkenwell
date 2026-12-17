@@ -431,14 +431,14 @@ impl<'a> Run<'a> {
         }
         self.note(format!("block {block:?} of {}", name(document)));
         let read = self.fixture.port.history_block(document, digest(block));
-        match (staged, read) {
+        match (staged, self.ok(read)) {
             (true, read) => {
-                if self.ok(read) != block {
+                if read.as_deref() != Some(block) {
                     self.fail("the block read is not the block staged");
                 }
             }
-            (false, Ok(_)) => self.fail("a block that was never staged was read"),
-            (false, Err(_)) => {}
+            (false, Some(_)) => self.fail("a block that was never staged was read"),
+            (false, None) => {}
         }
     }
 
@@ -571,7 +571,8 @@ impl<'a> Run<'a> {
         self.compare_audit(&CollaborationAuditQuery::default());
         self.compare_log(0, usize::MAX);
         for (document, digest, block) in self.model.blocks() {
-            if self.ok(self.fixture.port.history_block(document, digest)) != block {
+            let read = self.ok(self.fixture.port.history_block(document, digest));
+            if read.as_deref() != Some(block) {
                 self.fail(format!(
                     "a block of {} reads as other than it was staged",
                     name(document)

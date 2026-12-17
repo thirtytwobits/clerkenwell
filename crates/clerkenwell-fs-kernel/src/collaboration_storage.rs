@@ -880,12 +880,12 @@ impl CollaborationStoragePort for FileCollaborationStorage {
         &self,
         document: &CollaborationDocumentId,
         digest: [u8; 32],
-    ) -> StoreResult<Vec<u8>> {
-        self.entity_dir(&document.entity)?
+    ) -> StoreResult<Option<Vec<u8>>> {
+        Ok(self
+            .entity_dir(&document.entity)?
             .map(|dir| dir.read_optional(&history_filename(digest)))
             .transpose()?
-            .flatten()
-            .ok_or_else(|| StoreError::internal("Missing collaboration history block."))
+            .flatten())
     }
 
     fn preserve(
@@ -1349,6 +1349,7 @@ mod tests {
         clerkenwell_store::portable_storage_conformance!(harness = FileHarness::default());
         clerkenwell_store::collaboration_storage_conformance!(harness = FileHarness::default());
         clerkenwell_store::collaboration_merge_conformance!(harness = FileHarness::default());
+        clerkenwell_store::collaboration_soundness_conformance!(harness = FileHarness::default());
     }
 
     #[test]

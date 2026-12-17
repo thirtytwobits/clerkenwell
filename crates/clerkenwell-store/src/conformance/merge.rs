@@ -144,9 +144,9 @@ static TASK_PLAN: GeneratedCollaborationEntitySpec = GeneratedCollaborationEntit
 static PLANS: &[GeneratedCollaborationEntitySpec] = &[NOTE_PLAN, TASK_PLAN];
 
 /// A storage the harness built, which the rules' services and reads share.
-type Port = Arc<dyn CollaborationStoragePort>;
+pub(super) type Port = Arc<dyn CollaborationStoragePort>;
 
-fn port(harness: &dyn Harness) -> Port {
+pub(super) fn port(harness: &dyn Harness) -> Port {
     Arc::from(harness.storage())
 }
 
@@ -162,7 +162,7 @@ const POLICY: CommitPolicy = CommitPolicy {
 };
 
 /// The store of notes and tasks `port` keeps.
-fn service(port: &Port) -> CollaborationService {
+pub(super) fn service(port: &Port) -> CollaborationService {
     CollaborationService::within(
         port.clone(),
         PLANS,
@@ -175,11 +175,11 @@ fn service(port: &Port) -> CollaborationService {
 }
 
 /// The principal that writes in the store.
-fn writer() -> Principal {
+pub(super) fn writer() -> Principal {
     Principal::new("writer", ActorKind::Human)
 }
 
-fn note(resource_id: &str) -> CollaborationDocumentId {
+pub(super) fn note(resource_id: &str) -> CollaborationDocumentId {
     CollaborationDocumentId::new("Note", resource_id)
 }
 
@@ -259,7 +259,7 @@ impl Pair {
 }
 
 /// The principal that writes in the copy.
-fn editor() -> Principal {
+pub(super) fn editor() -> Principal {
     Principal::new("editor", ActorKind::Human)
 }
 
@@ -305,13 +305,13 @@ fn create(
 }
 
 /// Creates the note `resource_id` holding `body`, as the writer.
-fn write_note(service: &CollaborationService, resource_id: &str, body: &str) {
+pub(super) fn write_note(service: &CollaborationService, resource_id: &str, body: &str) {
     let created = json!({ "note_id": resource_id, "body": body, "etag": "" });
     create(service, &note(resource_id), &writer(), created);
 }
 
 /// Sets `member` of the document the store holds to `value`, as `actor`.
-fn set(
+pub(super) fn set(
     service: &CollaborationService,
     document: &CollaborationDocumentId,
     actor: &Principal,
@@ -350,7 +350,10 @@ fn held(
 }
 
 /// The journal of `document`'s incarnation the store holds.
-fn history(service: &CollaborationService, document: &CollaborationDocumentId) -> Vec<ChangeEvent> {
+pub(super) fn history(
+    service: &CollaborationService,
+    document: &CollaborationDocumentId,
+) -> Vec<ChangeEvent> {
     service
         .history(document, None, None, NonZeroUsize::MAX)
         .expect("a history")
@@ -358,7 +361,7 @@ fn history(service: &CollaborationService, document: &CollaborationDocumentId) -
 }
 
 /// The envelope `storage` keeps of `document`.
-fn kept(storage: &Port, document: &CollaborationDocumentId) -> Option<Vec<u8>> {
+pub(super) fn kept(storage: &Port, document: &CollaborationDocumentId) -> Option<Vec<u8>> {
     let port = storage.as_ref();
     port.read(&port.source(document))
         .expect("a read")
@@ -368,7 +371,11 @@ fn kept(storage: &Port, document: &CollaborationDocumentId) -> Option<Vec<u8>> {
 /// Keeps in `copy` the envelope `elsewhere` keeps of `document`, without the
 /// journal blocks it names: a sync service that has delivered the envelope
 /// and not yet its journal leaves the copy so.
-fn deliver_envelope_alone(copy: &Port, elsewhere: &Port, document: &CollaborationDocumentId) {
+pub(super) fn deliver_envelope_alone(
+    copy: &Port,
+    elsewhere: &Port,
+    document: &CollaborationDocumentId,
+) {
     let bytes = kept(elsewhere, document).expect("an envelope");
     let port = copy.as_ref();
     let version = port

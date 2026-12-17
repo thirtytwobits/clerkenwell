@@ -151,6 +151,30 @@ pub(super) fn identify(bytes: &[u8]) -> Option<(CollaborationDocumentId, Option<
     Some((document, envelope.history))
 }
 
+/// Why a journal lacks a block one of its links names.
+pub(super) enum BlockFault {
+    /// The storage does not hold the block.
+    Missing,
+    /// The storage failed to read the block.
+    Unreadable(StoreError),
+    /// The storage holds other bytes than the block the link names.
+    Corrupt(StoreError),
+}
+
+impl BlockFault {
+    fn corrupt(doc: &CollaborationDocumentId, message: impl Into<String>) -> Self {
+        Self::Corrupt(corrupt_state(doc, message))
+    }
+
+    /// The failure of a read of `doc` that needs the block.
+    fn into_error(self, doc: &CollaborationDocumentId) -> StoreError {
+        match self {
+            Self::Missing => missing_block(doc),
+            Self::Unreadable(error) | Self::Corrupt(error) => error,
+        }
+    }
+}
+
 /// The part of a journal one store holds and another lacks.
 #[derive(Default)]
 pub(super) struct JournalSince {
@@ -321,20 +345,104 @@ impl Journals<'_> {
         digest: [u8; 32],
         sequence: u64,
     ) -> StoreResult<(Vec<u8>, HistoryNode)> {
+        self.block(doc, digest, sequence)
+            .map_err(|fault| fault.into_error(doc))
+    }
+
+    /// The block `digest` names and the node it holds, as
+    /// [`Self::read_block`] gives them, or why the journal lacks the block.
+    fn block(
+        self,
+        doc: &CollaborationDocumentId,
+        digest: [u8; 32],
+        sequence: u64,
+    ) -> Result<(Vec<u8>, HistoryNode), BlockFault> {
         let bytes = match self.pending.iter().rev().find(|(key, _)| *key == digest) {
             Some((_, bytes)) => bytes.clone(),
-            None => self.storage.history_block(doc, digest)?,
+            None => self
+                .storage
+                .history_block(doc, digest)
+                .map_err(BlockFault::Unreadable)?
+                .ok_or(BlockFault::Missing)?,
         };
         if Sha256::digest(&bytes)[..] != digest {
-            return Err(corrupt_state(doc, "history checksum mismatch"));
+            return Err(BlockFault::corrupt(doc, "history checksum mismatch"));
         }
-        let linked: HistoryNode =
-            serde_json::from_slice(&bytes).map_err(|e| corrupt_state(doc, e.to_string()))?;
-        self.validate_node(doc, &linked)?;
+        let linked: HistoryNode = serde_json::from_slice(&bytes)
+            .map_err(|error| BlockFault::corrupt(doc, error.to_string()))?;
+        self.validate_node(doc, &linked)
+            .map_err(BlockFault::Corrupt)?;
         if linked.event.data.sequence != sequence {
-            return Err(corrupt_state(doc, "discontinuous history sequence"));
+            return Err(BlockFault::corrupt(doc, "discontinuous history sequence"));
         }
         Ok((bytes, linked))
+    }
+
+    /// Reads every block of `doc`'s journal under `head`, which
+    /// [`Self::validate_node`] accepts, and checks each against its digest,
+    /// its document and its sequence, and each skip link against the block
+    /// at the link's sequence. Returns the digest and the sequence of the
+    /// first block at fault, newest first, with the fault. For a skip link
+    /// that names another block than the one at its sequence, that is the
+    /// digest the link names.
+    pub(super) fn whole(
+        self,
+        doc: &CollaborationDocumentId,
+        head: &HistoryNode,
+    ) -> Result<(), ([u8; 32], u64, BlockFault)> {
+        let misplaced = || BlockFault::corrupt(doc, "skip link names another block");
+        // Each digest the skip links read so far give to an earlier sequence.
+        // Several nodes link to one sequence, and a link that names another
+        // block than the rest is known only at that sequence.
+        let mut skips = BTreeMap::<u64, BTreeSet<[u8; 32]>>::new();
+        let mut loaded;
+        let mut node = head;
+        loop {
+            let sequence = node.event.data.sequence;
+            if let Some(skip) = node.skip {
+                let target = sequence & (sequence - 1);
+                if target == 0 {
+                    return Err((skip, target, misplaced()));
+                }
+                skips.entry(target).or_default().insert(skip);
+            }
+            let Some(digest) = node.previous else {
+                return Ok(());
+            };
+            let before = sequence - 1;
+            let linked = skips.remove(&before).unwrap_or_default();
+            if let Some(skip) = linked.into_iter().find(|skip| *skip != digest) {
+                return Err((skip, before, misplaced()));
+            }
+            loaded = self
+                .block(doc, digest, before)
+                .map_err(|fault| (digest, before, fault))?
+                .1;
+            node = &loaded;
+        }
+    }
+
+    /// Checks the event recovered from a live document, including its agreement
+    /// with the enclosing state when the envelope can be decoded.
+    pub(super) fn validate_live_head(
+        self,
+        doc: &CollaborationDocumentId,
+        node: &HistoryNode,
+        accepted: Option<(&str, u64)>,
+    ) -> StoreResult<()> {
+        self.validate_node(doc, node)?;
+        let event = &node.event;
+        if event.kind == ChangeKind::Deleted
+            || accepted.is_some_and(|(incarnation, generation)| {
+                event.data.incarnation != incarnation || event.generation != Some(generation)
+            })
+        {
+            return Err(corrupt_state(
+                doc,
+                "journal head disagrees with the accepted document",
+            ));
+        }
+        Ok(())
     }
 
     /// What `doc`'s journal under `head` holds that a store whose journal of
@@ -507,19 +615,7 @@ impl CollaborationService {
         node: &HistoryNode,
         accepted: Option<(&str, u64)>,
     ) -> StoreResult<()> {
-        self.validate_node(doc, node)?;
-        let event = &node.event;
-        if event.kind == ChangeKind::Deleted
-            || accepted.is_some_and(|(incarnation, generation)| {
-                event.data.incarnation != incarnation || event.generation != Some(generation)
-            })
-        {
-            return Err(corrupt_state(
-                doc,
-                "journal head disagrees with the accepted document",
-            ));
-        }
-        Ok(())
+        self.journals().validate_live_head(doc, node, accepted)
     }
 
     /// `doc`'s journal under `head` as a store named `source` journals it:

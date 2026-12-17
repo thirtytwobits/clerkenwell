@@ -608,7 +608,7 @@ impl CollaborationStoragePort for Overlapping {
         &self,
         document: &CollaborationDocumentId,
         digest: [u8; 32],
-    ) -> StoreResult<Vec<u8>> {
+    ) -> StoreResult<Option<Vec<u8>>> {
         self.storage.history_block(document, digest)
     }
     fn preserve(

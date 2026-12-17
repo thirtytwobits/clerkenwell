@@ -60,7 +60,9 @@ pub use proposals::{
 mod residency;
 mod revert;
 mod several;
+mod soundness;
 pub use revert::CollaborationRevert;
+pub use soundness::{DocumentFault, JournalBlock, UnsoundDocument};
 mod version;
 
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
@@ -800,14 +802,18 @@ pub trait CollaborationStoragePort: std::fmt::Debug + Send + Sync {
         sources.iter().map(|source| self.read(source)).collect()
     }
 
-    /// The immutable blocks in request order. Every block must exist.
+    /// The immutable blocks in request order. A request for a block the
+    /// port does not hold is an error.
     fn history_blocks(
         &self,
         requests: &[(&CollaborationDocumentId, [u8; 32])],
     ) -> StoreResult<Vec<Vec<u8>>> {
         requests
             .iter()
-            .map(|(doc, digest)| self.history_block(doc, *digest))
+            .map(|(doc, digest)| {
+                self.history_block(doc, *digest)?
+                    .ok_or_else(|| missing_block(doc))
+            })
             .collect()
     }
 
@@ -874,13 +880,14 @@ pub trait CollaborationStoragePort: std::fmt::Debug + Send + Sync {
         bytes: &[u8],
     ) -> StoreResult<()>;
 
-    /// Reads an immutable journal block staged for `document`, reachable
-    /// from a published head. A block that was never staged is an error.
+    /// The immutable journal block staged for `document` under `digest`, or
+    /// `None` when the port holds no such block. An error is a failure to
+    /// read, which says nothing of whether the port holds the block.
     fn history_block(
         &self,
         document: &CollaborationDocumentId,
         digest: [u8; 32],
-    ) -> StoreResult<Vec<u8>>;
+    ) -> StoreResult<Option<Vec<u8>>>;
 
     /// Keeps `bytes`, read as `document`'s envelope, as evidence under
     /// `label`, and returns where, as the port names places.
@@ -1641,14 +1648,7 @@ impl CollaborationService {
         document: &CollaborationDocumentId,
         envelope: &DurableCollaborationEnvelope,
     ) -> StoreResult<BTreeMap<u64, u64>> {
-        if let Some(node) = &envelope.history {
-            self.validate_live_head(
-                document,
-                node,
-                Some((&envelope.incarnation, envelope.generation)),
-            )?;
-        }
-        validate_checkpoint(document, envelope)
+        self.journals().validate_envelope(document, envelope)
     }
 
     /// The replica of the document `resident` holds, built once.
@@ -3151,10 +3151,7 @@ impl CollaborationService {
                     .storage
                     .source(&CollaborationDocumentId::new(&entity_name, resource_id));
                 if let Some(stored) = self.storage.read(&source)? {
-                    if self.has_valid_tombstone(&source, &stored.bytes) {
-                        continue;
-                    }
-                    inspections.push(self.inspect_stored(
+                    inspections.extend(self.inspect_stored(
                         &entity_name,
                         Some(resource_id),
                         &source,
@@ -3178,88 +3175,84 @@ impl CollaborationService {
         let mut inspections = Vec::new();
         for (entity_name, source) in sources {
             if let Some(stored) = self.storage.read(&source)? {
-                if self.has_valid_tombstone(&source, &stored.bytes) {
+                let Some(inspection) =
+                    self.inspect_stored(&entity_name, None, &source, &stored.bytes)
+                else {
                     continue;
-                }
+                };
                 if inspections.len() == limit {
                     truncated = true;
                     break;
                 }
-                inspections.push(self.inspect_stored(&entity_name, None, &source, &stored.bytes));
+                inspections.push(inspection);
             }
         }
         sort(&mut inspections);
         Ok((inspections, truncated))
     }
 
+    /// The inspection of the bytes kept at `source`, or `None` when they
+    /// are the tombstone of a deleted document whose journal is whole.
     fn inspect_stored(
         &self,
         entity: &str,
         requested_resource_id: Option<&str>,
         source: &str,
         bytes: &[u8],
-    ) -> CollaborationDocumentInspection {
-        let envelope =
-            match decode_envelope(bytes) {
-                Ok(envelope) => envelope,
-                Err(fault) => {
-                    return CollaborationDocumentInspection {
-                        entity: entity.to_string(),
-                        resource_id: requested_resource_id.map(str::to_string).unwrap_or_else(
-                            || format!("storage:{}", &sha256_hex(source.as_bytes())[..16]),
-                        ),
-                        schema_version: 0,
-                        generation: 0,
-                        checkpoint_sequence: 0,
-                        compacted_through_sequence: 0,
-                        retained_operation_count: 0,
-                        checkpoint_bytes: bytes.len(),
-                        retained_operation_bytes: 0,
-                        migration_required: false,
-                        valid: false,
-                        failure_code: Some(fault.inspection_code().to_string()),
-                    }
-                }
-            };
+    ) -> Option<CollaborationDocumentInspection> {
+        let unread = |resource_id: Option<&str>, failure_code: &str| {
+            let resource_id = resource_id
+                .map(str::to_string)
+                .unwrap_or_else(|| soundness::unnamed(source));
+            let mut inspection = uninspected(entity, resource_id, failure_code);
+            inspection.checkpoint_bytes = bytes.len();
+            Some(inspection)
+        };
+        if let Ok(Some(head)) = self.deleted_head(source, bytes) {
+            let data = &head.event.data;
+            let document = CollaborationDocumentId::new(&data.entity, &data.resource_id);
+            let fault = self.journals().journal_fault(&document, &head)?;
+            return unread(Some(&document.resource_id), fault.inspection_code());
+        }
+        let envelope = match decode_envelope(bytes) {
+            Ok(envelope) => envelope,
+            Err(fault) => return unread(requested_resource_id, fault.inspection_code()),
+        };
         let document =
             CollaborationDocumentId::new(envelope.entity.clone(), envelope.resource_id.clone());
         let failure_code = self
-            .validate_envelope(&document, &envelope)
-            .err()
-            .map(|_| "collaboration_state_corrupt");
-        inspection_from_envelope(
+            .journals()
+            .envelope_fault(&document, &envelope)
+            .map(|fault| fault.inspection_code());
+        Some(inspection_from_envelope(
             self.plans,
             envelope,
             failure_code.is_none(),
             failure_code.map(str::to_string),
-        )
+        ))
     }
 
+    /// The inspection of `document`'s stored bytes. A document the storage
+    /// holds no envelope of, a deleted document included, is inspected as
+    /// unreadable.
     pub fn verify(&self, document: &CollaborationDocumentId) -> CollaborationDocumentInspection {
         let source = self.storage.source(document);
-        match self.storage.read(&source) {
-            Ok(Some(stored)) if !self.has_valid_tombstone(&source, &stored.bytes) => self
-                .inspect_stored(
-                    &document.entity,
-                    Some(&document.resource_id),
-                    &source,
-                    &stored.bytes,
-                ),
-            Ok(_) | Err(_) => CollaborationDocumentInspection {
-                entity: document.entity.clone(),
-                resource_id: document.resource_id.clone(),
-                schema_version: 0,
-                generation: 0,
-                checkpoint_sequence: 0,
-                compacted_through_sequence: 0,
-                retained_operation_count: 0,
-                checkpoint_bytes: 0,
-                retained_operation_bytes: 0,
-                migration_required: false,
-                valid: false,
-                failure_code: Some("collaboration_state_unreadable".to_string()),
-            },
-        }
+        let inspected = match self.storage.read(&source) {
+            Ok(Some(stored)) => self.inspect_stored(
+                &document.entity,
+                Some(&document.resource_id),
+                &source,
+                &stored.bytes,
+            ),
+            Ok(None) | Err(_) => None,
+        };
+        inspected.unwrap_or_else(|| {
+            uninspected(
+                &document.entity,
+                document.resource_id.clone(),
+                "collaboration_state_unreadable",
+            )
+        })
     }
 
     pub fn counters(&self) -> CollaborationRuntimeCountersSnapshot {
@@ -3998,6 +3991,29 @@ fn replica_error(
     }
 }
 
+/// The inspection of a document whose stored bytes give no envelope to
+/// inspect, with why.
+fn uninspected(
+    entity: &str,
+    resource_id: String,
+    failure_code: &str,
+) -> CollaborationDocumentInspection {
+    CollaborationDocumentInspection {
+        entity: entity.to_string(),
+        resource_id,
+        schema_version: 0,
+        generation: 0,
+        checkpoint_sequence: 0,
+        compacted_through_sequence: 0,
+        retained_operation_count: 0,
+        checkpoint_bytes: 0,
+        retained_operation_bytes: 0,
+        migration_required: false,
+        valid: false,
+        failure_code: Some(failure_code.to_string()),
+    }
+}
+
 fn inspection_from_envelope(
     plans: &[GeneratedCollaborationEntitySpec],
     envelope: DurableCollaborationEnvelope,
@@ -4168,6 +4184,12 @@ fn validate_checkpoint(
         ));
     }
     Ok(accepted)
+}
+
+/// The failure of a read that needs a journal block `document`'s storage
+/// does not hold.
+pub fn missing_block(document: &CollaborationDocumentId) -> StoreError {
+    corrupt_state(document, "missing history block")
 }
 
 fn corrupt_state(document: &CollaborationDocumentId, message: impl Into<String>) -> StoreError {
