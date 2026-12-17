@@ -523,12 +523,85 @@ pub struct PortableStatus {
 /// [`Self::write_files`] runs. Edits go through [`Self::service`].
 #[derive(Debug)]
 pub struct PortableStore {
+    stores: CollaborationStores,
     service: CollaborationService,
     local: Arc<dyn WorkingStorage>,
     files: Arc<dyn PortableStorage>,
     /// Held by the write of the files that is running.
     writing: Mutex<()>,
     failure: Mutex<Option<StoreError>>,
+}
+
+/// Why [`PortableStore::prepare_close`] sealed no files, and whether it
+/// stopped after it published a seal.
+struct Unsealed {
+    error: StoreError,
+    published: bool,
+}
+
+impl From<StoreError> for Unsealed {
+    fn from(error: StoreError) -> Self {
+        Self {
+            error,
+            published: false,
+        }
+    }
+}
+
+/// A store that [`PortableStore::prepare_close`] did not prepare, and why.
+#[derive(Debug)]
+pub struct PortableCloseFailure {
+    /// The store, which holds both storages as it did.
+    pub store: Box<PortableStore>,
+    /// Why the store's files were not sealed.
+    pub error: StoreError,
+}
+
+impl std::fmt::Display for PortableCloseFailure {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.error.fmt(formatter)
+    }
+}
+
+impl std::error::Error for PortableCloseFailure {}
+
+/// A store whose files are sealed at what its working storage holds, and
+/// which accepts no write. The caller releases the store or resumes it;
+/// dropping this resumes the store's writes and drops the store.
+#[derive(Debug)]
+pub struct PreparedClose {
+    /// The store, until it is resumed or released.
+    store: Option<PortableStore>,
+}
+
+impl PreparedClose {
+    /// The store, which accepts writes again from the sealed state.
+    pub fn resume(mut self) -> PortableStore {
+        let store = self
+            .store
+            .take()
+            .expect("a prepared store is held until it is consumed");
+        store.service.admission.reopen();
+        store
+    }
+
+    /// Gives up the store: both storages, and the store's name in its set.
+    /// No clone of the store's service accepts a write again, including
+    /// after the name is opened again. Releasing writes to no storage.
+    pub fn release(mut self) {
+        if let Some(store) = self.store.take() {
+            store.service.admission.release();
+            store.stores.forget(&store.service.source);
+        }
+    }
+}
+
+impl Drop for PreparedClose {
+    fn drop(&mut self) {
+        if let Some(store) = &self.store {
+            store.service.admission.reopen();
+        }
+    }
 }
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -600,6 +673,7 @@ impl PortableStore {
             Ok::<_, StoreError>(())
         })?;
         Ok(Self {
+            stores: stores.clone(),
             service,
             local,
             files,
@@ -681,6 +755,7 @@ impl PortableStore {
             reconcile(stores, name, &local, &files, take_over)
         })?;
         Ok(Self {
+            stores: stores.clone(),
             service,
             local,
             files,
@@ -689,22 +764,82 @@ impl PortableStore {
         })
     }
 
-    /// Brings the files to what the working storage holds and seals them at
-    /// that state: the files hold a seal that names the state and follows
-    /// the seal before it, and no mark. Files that are sealed and hold every
-    /// change keep their seal. The working storage has no other writer while
-    /// the files are sealed.
-    #[cfg(feature = "testing")]
-    pub(crate) fn seal_files(&self) -> StoreResult<()> {
-        let _turn = locked(&self.writing);
+    /// Stops the store's writes and seals its files at what the working
+    /// storage holds, for the caller to release the store or resume it.
+    ///
+    /// Every clone of [`Self::service`] is refused a write, as
+    /// `collaboration_store_closing`, from the moment this is called, and
+    /// each write operation that began before then ends first. A refused
+    /// operation writes nothing, and each change an operation was told is
+    /// kept is in the sealed files.
+    ///
+    /// The files are then brought to what the working storage holds, as
+    /// [`Self::write_files`] brings them, and checked: every document whole,
+    /// as [`CollaborationService::verify_storage`] finds, and the digest of
+    /// the working storage. Files that hold this store's mark then take a
+    /// seal that names the state and follows the seal before it, lose the
+    /// mark, and the working storage records the seal. Files that were
+    /// sealed and hold every change keep their seal.
+    ///
+    /// A failure returns the store with its error, and [`Self::status`]
+    /// reports the error. After a failure before the seal is published, the
+    /// store accepts writes again. After a failure once the seal is
+    /// published, the store refuses writes until `prepare_close` is run
+    /// again and succeeds: it then records the seal the files hold, as
+    /// [`Self::open`] does for a working storage that agrees with its files.
+    pub fn prepare_close(self) -> Result<PreparedClose, PortableCloseFailure> {
+        self.service.admission.close();
+        let sealed = {
+            let _turn = locked(&self.writing);
+            self.seal()
+        };
+        match sealed {
+            Ok(()) => {
+                *locked(&self.failure) = None;
+                Ok(PreparedClose { store: Some(self) })
+            }
+            Err(Unsealed { error, published }) => {
+                *locked(&self.failure) = Some(error.clone());
+                if !published {
+                    self.service.admission.reopen();
+                }
+                Err(PortableCloseFailure {
+                    store: Box::new(self),
+                    error,
+                })
+            }
+        }
+    }
+
+    fn seal(&self) -> Result<(), Unsealed> {
+        let (_, recorded) = self.record()?;
+        if self.files.seal()?.as_deref().map(sha256_hex) != Some(recorded.seal) {
+            // A seal this store published and did not record, or files
+            // another writer changed.
+            let name = self.service.source.to_string();
+            reconcile(&self.stores, &name, &self.local, &self.files, false)
+                .map_err(|refusal| refusal.error)?;
+        }
         self.write()?;
+        let journals = history::Journals {
+            pending: &[],
+            storage: self.files.as_ref(),
+            source: &self.service.source,
+        };
+        if !journals.unsound()?.is_empty() {
+            return Err(incomplete("a document they hold is not whole").into());
+        }
+        let digest = self.service.digest_of_storage()?;
+        if digest::of_storage(self.files.as_ref(), self.service.plans)? != digest {
+            return Err(changed("they do not hold what the working storage holds").into());
+        }
         let (kept, mut record) = self.record()?;
         if !record.marked {
             return Ok(());
         }
         let sealed = self.files.seal()?;
         if sealed.as_deref().map(sha256_hex) != Some(record.seal.clone()) {
-            return Err(changed("they do not hold the seal last agreed"));
+            return Err(changed("they do not hold the seal last agreed").into());
         }
         let mark = self.files.mark()?;
         let ours = encoded(&Mark {
@@ -713,19 +848,7 @@ impl PortableStore {
             seal: record.seal.clone(),
         })?;
         if mark.as_deref() != Some(&ours[..]) {
-            return Err(changed("they do not hold the mark of this writer"));
-        }
-        let journals = history::Journals {
-            pending: &[],
-            storage: self.files.as_ref(),
-            source: &self.service.source,
-        };
-        if !journals.unsound()?.is_empty() {
-            return Err(incomplete("a document they hold is not whole"));
-        }
-        let digest = self.service.digest_of_storage()?;
-        if digest::of_storage(self.files.as_ref(), self.service.plans)? != digest {
-            return Err(changed("they do not hold what the working storage holds"));
+            return Err(changed("they do not hold the mark of this writer").into());
         }
         let before: Seal = metadata("seal", sealed.as_deref().unwrap_or_default())?;
         let seal = encoded(&Seal {
@@ -736,14 +859,20 @@ impl PortableStore {
             predecessor: Some(record.seal.clone()),
         })?;
         if !self.files.compare_and_seal(sealed.as_deref(), &seal)? {
-            return Err(changed("their seal changed as this writer sealed them"));
+            return Err(changed("their seal changed as this writer sealed them").into());
         }
-        if !self.files.clear_mark(&ours)? {
-            return Err(changed("their mark changed as this writer sealed them"));
+        let published = |error| Unsealed {
+            error,
+            published: true,
+        };
+        if !self.files.clear_mark(&ours).map_err(published)? {
+            return Err(published(changed(
+                "their mark changed as this writer sealed them",
+            )));
         }
         record.seal = sha256_hex(&seal);
         record.marked = false;
-        self.keep(&kept, &record)?;
+        self.keep(&kept, &record).map_err(published)?;
         Ok(())
     }
 

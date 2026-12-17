@@ -346,6 +346,7 @@ impl CollaborationService {
         documents: &[CollaborationDocumentId],
         work: impl Fn(&CollaborationService) -> Result<T, E>,
     ) -> Result<T, E> {
+        let _admitted = self.admission.admit()?;
         let sources: Vec<_> = documents
             .iter()
             .map(|doc| self.storage.source(doc))

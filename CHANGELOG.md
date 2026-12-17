@@ -68,7 +68,14 @@
   both sides, a working storage another writer changed during the open, and files under the mark
   of another working storage. A proposal the working storage holds and the files lack counts as a
   change. `take_over` opens files under such a mark and gives them the mark of the working
-  storage it is given. `WorkingStorage` and `PortableStorage` are the ports of
+  storage it is given. `prepare_close` stops the store's writes, brings the files to what the
+  working storage holds, verifies them and seals them (#234). Every clone of the store's service
+  is refused a write as `collaboration_store_closing` from then, each write operation that began
+  before ends first, and a refused operation writes nothing. It returns a `PreparedClose`, which
+  `resume` turns back into the store and `release` gives up with both storages and the store's
+  name, or a `PortableCloseFailure` with the store and the error. A clone of a released store's
+  service is refused a write as `collaboration_store_released`. `WorkingStorage` and
+  `PortableStorage` are the ports of
   the two storages: `SqliteCollaborationStorage` is a `WorkingStorage`, and
   `FileCollaborationStorage` is a `PortableStorage` that keeps the seal and the mark as `store.seal`
   and `store.mark` in its root. `FileCollaborationStorage::held_existing` holds a root that

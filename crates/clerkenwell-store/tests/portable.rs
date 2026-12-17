@@ -286,6 +286,10 @@ struct Gate {
     /// The files that take a mark when the port is next asked for a
     /// replacement.
     mark_on_replacement: Option<MemoryStorage>,
+    /// Whether the port reports that it holds no journal block.
+    withhold_blocks: bool,
+    /// A mark a test set aside to put back.
+    mark_kept: Option<Vec<u8>>,
     /// What another writer does, and how many reads through the port's gate
     /// pass before it does it.
     late: Option<(usize, Late)>,
@@ -436,6 +440,9 @@ impl CollaborationStoragePort for Gated {
         document: &CollaborationDocumentId,
         digest: [u8; 32],
     ) -> StoreResult<Option<Vec<u8>>> {
+        if self.gate().withhold_blocks {
+            return Ok(None);
+        }
         self.kept.history_block(document, digest)
     }
 
@@ -803,8 +810,8 @@ fn a_mark_the_record_does_not_hold_is_written_again_before_the_copy() {
 }
 
 /// Brings `store`'s files to what its working storage holds and seals them.
-fn seal(store: &PortableStore) {
-    clerkenwell_store::testing::seal_files(store).expect("sealed files");
+fn seal(store: PortableStore) -> PortableStore {
+    store.prepare_close().expect("sealed files").resume()
 }
 
 /// The changes `service` journals of the note `resource_id`, oldest first.
@@ -824,7 +831,7 @@ fn closed(sealed: bool) -> (MemoryStorage, MemoryStorage) {
     create(store.service(), "a");
     store.write_files().expect("a write");
     if sealed {
-        seal(&store);
+        seal(store);
     }
     (local, files)
 }
@@ -866,7 +873,7 @@ fn sealed_files_alone_rebuild_the_store_on_another_machine() {
         .service()
         .delete(&operator(), &note("b"))
         .expect("a deletion");
-    seal(&store);
+    let store = seal(store);
     let changes = ["a", "b"].map(|resource_id| history(store.service(), resource_id));
     drop((store, first));
     let held = contents(&files);
@@ -913,7 +920,7 @@ fn files_that_advanced_replace_a_working_storage_that_holds_nothing_they_lack() 
         open(MemoryStorage::default(), files.clone()).expect("the other machine");
     edit(other.service(), "a", "edit", "Edited elsewhere.");
     create(other.service(), "c");
-    seal(&other);
+    seal(other);
     let held = contents(&files);
 
     let (_stores, store) = open(local.clone(), files.clone()).expect("an opened store");
@@ -936,7 +943,7 @@ fn files_that_change_during_the_load_leave_the_working_storage_as_it_was() {
     let (_elsewhere, other) =
         open(MemoryStorage::default(), files.clone()).expect("the other machine");
     edit(other.service(), "a", "edit", "Edited elsewhere.");
-    seal(&other);
+    seal(other);
     let held = contents(&local);
     let gated = Gated {
         kept: local.clone(),
@@ -1016,8 +1023,8 @@ fn a_seal_the_working_storage_did_not_record_is_recorded_without_another_seal() 
         } else {
             local.gate().records_allowed = Some(1);
         }
-        clerkenwell_store::testing::seal_files(&store).expect_err("a seal that stops");
-        drop((store, first));
+        let stopped = store.prepare_close().expect_err("a seal that stops");
+        drop((stopped, first));
         files.gate().fail_clear_mark = false;
         local.gate().records_allowed = None;
         let (sealed, kept) = (files.kept.seal().unwrap(), envelopes(&files.kept));
@@ -1211,7 +1218,7 @@ fn changes_on_both_sides_are_refused_with_the_documents_that_differ() {
     let (_elsewhere, other) =
         open(MemoryStorage::default(), files.clone()).expect("the other machine");
     edit(other.service(), "a", "elsewhere", "Edited elsewhere.");
-    seal(&other);
+    seal(other);
     let (_here, kept) = open_at_the_agreed_seal(&local);
     edit(&kept, "a", "here", "Edited here.");
     drop((kept, _here));
@@ -1265,7 +1272,7 @@ fn closed_after_an_edit() -> (MemoryStorage, MemoryStorage) {
     let (store, local, files) = notes(&stores);
     create(store.service(), "a");
     edit(store.service(), "a", "edit", "Edited.");
-    seal(&store);
+    seal(store);
     (local, files)
 }
 
@@ -1334,7 +1341,7 @@ fn a_proposal_the_files_lack_stops_the_working_storage_being_replaced() {
     let (_elsewhere, other) =
         open(MemoryStorage::default(), files.clone()).expect("the other machine");
     edit(other.service(), "a", "elsewhere", "Edited elsewhere.");
-    seal(&other);
+    seal(other);
     let (here, kept) = open_at_the_agreed_seal(&local);
     let read = kept
         .read_document(&NOTE_PLAN, &note("a"))
@@ -1384,7 +1391,7 @@ fn a_change_kept_during_an_open_is_neither_replaced_nor_skipped() {
                 let (_elsewhere, other) =
                     open(MemoryStorage::default(), files.clone()).expect("the other machine");
                 edit(other.service(), "a", "elsewhere", "Edited elsewhere.");
-                seal(&other);
+                seal(other);
             }
             let gate = Gated {
                 kept: local.clone(),
@@ -1425,4 +1432,322 @@ fn a_change_kept_during_an_open_is_neither_replaced_nor_skipped() {
             }
         }
     }
+}
+
+/// Asks `service` to create the note `resource_id`.
+fn try_create(service: &CollaborationService, resource_id: &str) -> StoreResult<()> {
+    let seed = serde_json::json!({ "note_id": resource_id, "body": "Seeded.", "etag": "" });
+    service
+        .bootstrap(&NOTE_PLAN, &note(resource_id), &seed, accept)
+        .map(|_| ())
+}
+
+/// Each note a clone of the service was told is kept while the store was
+/// prepared for close is in the sealed files, and each note it was refused
+/// is in neither storage. The files hold what the working storage holds.
+#[test]
+fn each_change_acknowledged_before_a_close_is_sealed_and_each_refused_changes_nothing() {
+    let stores = stores();
+    let (store, local, files) = notes(&stores);
+    let clone = store.service().clone();
+    let kept = Arc::new((Mutex::new(0usize), Condvar::new()));
+    let counted = kept.clone();
+    let writer = std::thread::spawn(move || {
+        (0..200)
+            .map(|index| {
+                let created = try_create(&clone, &format!("n{index}"));
+                if created.is_ok() {
+                    *counted.0.lock().unwrap() += 1;
+                    counted.1.notify_all();
+                }
+                created
+            })
+            .collect::<Vec<_>>()
+    });
+    drop(
+        kept.1
+            .wait_while(kept.0.lock().unwrap(), |kept| *kept == 0)
+            .unwrap(),
+    );
+
+    let prepared = store.prepare_close().expect("a prepared store");
+    let results = writer.join().unwrap();
+
+    let (in_local, in_files) = (envelopes(&local), envelopes(&files));
+    assert_eq!(in_files, in_local);
+    assert_eq!(files.mark().unwrap(), None);
+    for (index, result) in results.iter().enumerate() {
+        let source = local.source(&note(&format!("n{index}")));
+        match result {
+            Ok(()) => assert!(in_files.contains_key(&source), "n{index} was acknowledged"),
+            Err(refused) => {
+                assert_eq!(code(refused), Some("collaboration_store_closing"));
+                assert!(!in_local.contains_key(&source), "n{index} was refused");
+            }
+        }
+    }
+    drop(prepared);
+}
+
+/// Each write operation a clone of a prepared store's service is asked for
+/// is refused as `collaboration_store_closing` and changes neither storage.
+#[test]
+fn a_prepared_store_refuses_each_write_operation_and_keeps_what_it_holds() {
+    let stores = stores();
+    let (store, local, files) = notes(&stores);
+    create(store.service(), "a");
+    let clone = store.service().clone();
+    let read = clone
+        .read_document(&NOTE_PLAN, &note("a"))
+        .unwrap()
+        .expect("the note");
+    let draft = ProposalDraft {
+        base_frontier_base64: read.accepted_frontier_base64,
+        edited: read.document,
+        intent: None,
+    };
+    let other = MemoryStorage::default();
+    create(&support::open(&other), "elsewhere");
+
+    let prepared = store.prepare_close().expect("a prepared store");
+    let held = (contents(&local), contents(&files));
+
+    let agent = Principal::new("assistant", ActorKind::Agent);
+    let refusals: Vec<(&str, StoreError)> = vec![
+        ("create", try_create(&clone, "b").unwrap_err()),
+        ("delete", clone.delete(&operator(), &note("a")).unwrap_err()),
+        (
+            "propose",
+            clone
+                .propose(&note("a"), &agent, draft, accept)
+                .unwrap_err(),
+        ),
+        (
+            "set the proposal policy",
+            clone
+                .set_proposal_policy(&note("a"), POLICY.proposals)
+                .unwrap_err(),
+        ),
+        (
+            "write together",
+            clone
+                .together(|within| try_create(within, "c"))
+                .unwrap_err(),
+        ),
+        (
+            "merge",
+            clone
+                .merge(&other, &operator(), |_, _| Ok::<_, StoreError>(()))
+                .map(|_| ())
+                .unwrap_err(),
+        ),
+        (
+            "quarantine",
+            clone
+                .quarantine(&operator(), &note("a"), "a reason")
+                .unwrap_err(),
+        ),
+        ("reset", clone.reset(&operator(), &note("a")).unwrap_err()),
+        (
+            "discard the audit",
+            clone
+                .discard_audit_before(std::time::UNIX_EPOCH)
+                .unwrap_err(),
+        ),
+    ];
+
+    for (what, refused) in &refusals {
+        assert_eq!(code(refused), Some("collaboration_store_closing"), "{what}");
+    }
+    assert_eq!((contents(&local), contents(&files)), held);
+    assert_eq!(body(&clone, "a").as_deref(), Some("Seeded."));
+    drop(prepared);
+}
+
+/// With store A prepared and store B's preparation failed, A is resumed:
+/// each store accepts an edit without being opened again, B keeps what its
+/// working storage holds and reports the failure. Both are then prepared
+/// and released, and each is opened again from its sealed files.
+#[test]
+fn a_store_is_resumed_when_another_fails_to_prepare_and_both_close_on_a_retry() {
+    let stores = stores();
+    let (a, a_local, a_files) = notes(&stores);
+    let (b, b_local, b_files) = gated(&stores, "tasks");
+    create(a.service(), "a");
+    create(b.service(), "a");
+    b_files.allow(Some(0));
+
+    let prepared = a.prepare_close().expect("a prepared store");
+    let failed = b.prepare_close().expect_err("files that keep no write");
+    let a = prepared.resume();
+    let b = failed.store;
+
+    let reported = b.status().unwrap().failure.expect("the failure");
+    assert_eq!(reported.to_string(), failed.error.to_string());
+    assert!(envelopes(&b_files.kept).is_empty());
+    edit(a.service(), "a", "after", "Edited after.");
+    edit(b.service(), "a", "after", "Edited after.");
+    assert_eq!(agreement(&a), PortableAgreement::Behind);
+    assert_eq!(body(b.service(), "a").as_deref(), Some("Edited after."));
+
+    b_files.allow(None);
+    let prepared = [
+        a.prepare_close().expect("a prepared store"),
+        b.prepare_close().expect("a prepared store"),
+    ];
+    for prepared in prepared {
+        prepared.release();
+    }
+
+    assert!(stores.store("notes").is_none() && stores.store("tasks").is_none());
+    assert_eq!(envelopes(&a_files), envelopes(&a_local));
+    assert_eq!(envelopes(&b_files.kept), envelopes(&b_local));
+    let a = PortableStore::open(&stores, "notes", a_local, a_files).expect("opened again");
+    let b = PortableStore::open(&stores, "tasks", b_local, b_files).expect("opened again");
+    assert_eq!(agreement(&a), PortableAgreement::Sealed);
+    assert_eq!(agreement(&b), PortableAgreement::Sealed);
+    assert_eq!(body(b.service(), "a").as_deref(), Some("Edited after."));
+}
+
+/// A prepared store that is dropped accepts writes again through a clone of
+/// its service.
+#[test]
+fn dropping_a_prepared_store_resumes_its_writes() {
+    let stores = stores();
+    let (store, _, _) = notes(&stores);
+    let clone = store.service().clone();
+    let prepared = store.prepare_close().expect("a prepared store");
+    try_create(&clone, "a").expect_err("a prepared store");
+
+    drop(prepared);
+
+    try_create(&clone, "a").expect("a resumed store");
+}
+
+/// Files that report no journal block, and files whose mark another writer
+/// replaced, are not sealed: the preparation fails, the files keep their
+/// seal, and the store accepts an edit. Once the files are whole again the
+/// store is prepared.
+#[test]
+fn files_that_are_not_whole_or_are_marked_by_another_writer_are_not_sealed() {
+    type Damage = fn(&Gated);
+    let cases: [(&str, Damage, Damage); 2] = [
+        (
+            "portable_files_incomplete",
+            |files| files.gate().withhold_blocks = true,
+            |files| files.gate().withhold_blocks = false,
+        ),
+        (
+            "portable_files_changed",
+            |files| {
+                let mark = files.kept.mark().unwrap().expect("a mark");
+                files.gate().mark_kept = Some(mark.clone());
+                assert!(files
+                    .kept
+                    .compare_and_mark(Some(&mark), b"another")
+                    .unwrap());
+            },
+            |files| {
+                let mark = files.gate().mark_kept.take().expect("the mark");
+                assert!(files
+                    .kept
+                    .compare_and_mark(Some(b"another"), &mark)
+                    .unwrap());
+            },
+        ),
+    ];
+    for (expected, damage, mend) in cases {
+        let stores = stores();
+        let (store, local, files) = gated(&stores, "notes");
+        create(store.service(), "a");
+        edit(store.service(), "a", "edit", "Edited.");
+        store.write_files().expect("a write");
+        let sealed = files.kept.seal().unwrap();
+        damage(&files);
+
+        let failed = store.prepare_close().expect_err(expected);
+
+        assert_eq!(code(&failed.error), Some(expected));
+        assert_eq!(files.kept.seal().unwrap(), sealed, "{expected}");
+        let store = failed.store;
+        edit(store.service(), "a", "after", "Edited after.");
+        mend(&files);
+        store.prepare_close().expect("a prepared store").release();
+        assert_ne!(files.kept.seal().unwrap(), sealed, "{expected}");
+        assert_eq!(files.kept.mark().unwrap(), None, "{expected}");
+        assert_eq!(envelopes(&files.kept), envelopes(&local), "{expected}");
+    }
+}
+
+/// A preparation that stops after it published the seal leaves the store
+/// refusing writes. The next preparation records the seal the files hold,
+/// without another seal, and the resumed store accepts an edit.
+#[test]
+fn a_seal_published_and_not_recorded_is_recorded_before_the_store_takes_an_edit() {
+    let stores = stores();
+    let (store, _, files) = gated(&stores, "notes");
+    create(store.service(), "a");
+    store.write_files().expect("a write");
+    let before = files.kept.seal().unwrap();
+    files.gate().fail_clear_mark = true;
+
+    let failed = store
+        .prepare_close()
+        .expect_err("a mark that is not removed");
+
+    let published = files.kept.seal().unwrap();
+    assert_ne!(published, before);
+    let store = failed.store;
+    let refused = try_create(store.service(), "b").expect_err("a store that is not reconciled");
+    assert_eq!(code(&refused), Some("collaboration_store_closing"));
+    let reported = store.status().unwrap().failure.expect("the failure");
+    assert_eq!(reported.to_string(), failed.error.to_string());
+
+    files.gate().fail_clear_mark = false;
+    let store = store.prepare_close().expect("a prepared store").resume();
+
+    assert_eq!(files.kept.seal().unwrap(), published);
+    assert_eq!(files.kept.mark().unwrap(), None);
+    assert_eq!(agreement(&store), PortableAgreement::Sealed);
+    try_create(store.service(), "b").expect("a resumed store");
+}
+
+/// A released store's name is free in its set, and a clone of its service
+/// accepts no write, including after the name is opened again on the same
+/// storages. The store opened again accepts writes.
+#[test]
+fn a_clone_of_a_released_store_never_writes_again() {
+    let stores = stores();
+    let (store, local, files) = notes(&stores);
+    create(store.service(), "a");
+    let clone = store.service().clone();
+
+    store.prepare_close().expect("a prepared store").release();
+
+    assert!(stores.store("notes").is_none());
+    let refused = try_create(&clone, "b").expect_err("a released store");
+    assert_eq!(code(&refused), Some("collaboration_store_released"));
+    let opened = PortableStore::open(&stores, "notes", local.clone(), files).expect("opened again");
+    let refused = try_create(&clone, "b").expect_err("a released store");
+    assert_eq!(code(&refused), Some("collaboration_store_released"));
+    assert!(!envelopes(&local).contains_key(&local.source(&note("b"))));
+    try_create(opened.service(), "b").expect("the store opened again");
+}
+
+/// Preparing a store whose sealed files hold every change leaves the files
+/// as they were, and a store dropped while prepared is opened again from
+/// its files.
+#[test]
+fn a_store_with_nothing_to_write_keeps_its_seal_through_a_close() {
+    let (local, files) = closed(true);
+    let held = contents(&files);
+    let (_stores, store) = open(local.clone(), files.clone()).expect("an opened store");
+
+    let prepared = store.prepare_close().expect("a prepared store");
+
+    assert_eq!(contents(&files), held);
+    drop(prepared);
+    let (_stores, store) = open(local, files.clone()).expect("opened again");
+    assert_eq!(agreement(&store), PortableAgreement::Sealed);
+    assert_eq!(contents(&files), held);
 }

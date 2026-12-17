@@ -388,6 +388,7 @@ impl CollaborationService {
         merger: &Principal,
         validate: impl Fn(&CollaborationDocumentId, &CollaborationCandidate<'_>) -> Result<(), E>,
     ) -> Result<MergeReport<E>, E> {
+        let _admitted = self.admission.admit()?;
         let theirs = Journals {
             pending: &[],
             storage: copy,

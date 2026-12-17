@@ -37,6 +37,7 @@ pub use digest::StoreDigest;
 #[cfg(any(test, feature = "conformance"))]
 pub mod conformance;
 pub use change_log::{StoreChange, StoreWatch};
+mod admission;
 mod envelope;
 mod history;
 pub use history::{ChangePage, DocumentWatch};
@@ -51,8 +52,8 @@ mod error;
 mod peers;
 mod portable;
 pub use portable::{
-    PortableAgreement, PortableRefusal, PortableStatus, PortableStorage, PortableStore,
-    WorkingStorage,
+    PortableAgreement, PortableCloseFailure, PortableRefusal, PortableStatus, PortableStorage,
+    PortableStore, PreparedClose, WorkingStorage,
 };
 mod proposals;
 pub use proposals::{
@@ -979,6 +980,8 @@ pub struct CollaborationService {
     key: PeerKey,
     clock: WallClock,
     pause: Pause,
+    /// Whether the store admits writes, shared by every clone.
+    admission: Arc<admission::Admission>,
     counters: Arc<CollaborationRuntimeCounters>,
     changes: Arc<ChangeFeed>,
     source: Arc<str>,
@@ -1218,6 +1221,7 @@ impl CollaborationService {
             key,
             clock,
             pause: Pause::default(),
+            admission: Arc::default(),
             journal_wake: tokio::sync::watch::channel(()).0,
             digests: Default::default(),
             presence: Default::default(),
@@ -1357,6 +1361,7 @@ impl CollaborationService {
 
     /// Starts history at an existing document's accepted generation. Earlier attribution is unknown.
     pub fn initialise_history(&self, doc: &CollaborationDocumentId) -> StoreResult<()> {
+        let _admitted = self.admission.admit()?;
         loop {
             let read = self.read_envelope(doc)?.ok_or_else(|| missing_state(doc))?;
             if read.envelope.history.is_some() {
@@ -1567,6 +1572,7 @@ impl CollaborationService {
         &self,
         envelope: DurableCollaborationEnvelope,
     ) -> StoreResult<DurableCollaborationEnvelope> {
+        let _admitted = self.admission.admit()?;
         let document =
             CollaborationDocumentId::new(envelope.entity.clone(), envelope.resource_id.clone());
         loop {
@@ -1688,6 +1694,7 @@ impl CollaborationService {
         journalled: &[JournalPosition],
         blocks: &[HistoryBlock],
     ) -> StoreResult<Option<Arc<Resident>>> {
+        let _admitted = self.admission.admit()?;
         let peers = self.validate_envelope(document, envelope)?;
         let bytes = encode_envelope(envelope)?;
         let Some(version) = write_one(
@@ -1710,6 +1717,7 @@ impl CollaborationService {
     /// Removes `document`'s envelope if its stored version is still
     /// `expected`, and stops holding it.
     fn remove(&self, document: &CollaborationDocumentId, expected: &str) -> StoreResult<bool> {
+        let _admitted = self.admission.admit()?;
         let removed = self.storage.compare_and_remove(document, expected)?;
         if removed {
             self.residency.forget(&self.storage.source(document));
@@ -2084,6 +2092,7 @@ impl CollaborationService {
         request: CollaborationImportRequest,
         validate: impl Fn(&CollaborationCandidate<'_>) -> Result<(), E>,
     ) -> Result<CollaborationImportResult, E> {
+        let _admitted = self.admission.admit()?;
         self.import_recognising(plan, request, Retried::ByUpdate, validate)
     }
 
@@ -2100,6 +2109,7 @@ impl CollaborationService {
         update: impl Into<CollaborationImportUpdate>,
         validate: impl Fn(&CollaborationCandidate<'_>) -> Result<(), E>,
     ) -> Result<CollaborationImportResult, E> {
+        let _admitted = self.admission.admit()?;
         let mut update = update.into();
         let Ok(schema_version) = u32::try_from(update.collaboration_schema_version) else {
             let error = unsupported_schema_version(
@@ -2246,6 +2256,7 @@ impl CollaborationService {
         creation: CollaborationDocumentCreation,
         validate: impl Fn(&CollaborationCandidate<'_>) -> Result<(), E>,
     ) -> Result<CollaborationImportResult, E> {
+        let _admitted = self.admission.admit()?;
         let mut request = CollaborationImportRequest {
             document: creation.document,
             schema_version: plan.schema_version,
@@ -2301,6 +2312,7 @@ impl CollaborationService {
         edit: CollaborationDocumentEdit,
         validate: impl Fn(&CollaborationCandidate<'_>) -> Result<(), E>,
     ) -> Result<CollaborationImportResult, E> {
+        let _admitted = self.admission.admit()?;
         let mut request = CollaborationImportRequest {
             document: edit.document,
             schema_version: plan.schema_version,
@@ -2362,6 +2374,7 @@ impl CollaborationService {
         edit: CollaborationTextEdit,
         validate: impl Fn(&CollaborationCandidate<'_>) -> Result<(), E>,
     ) -> Result<CollaborationImportResult, E> {
+        let _admitted = self.admission.admit()?;
         let mut request = CollaborationImportRequest {
             document: edit.document,
             schema_version: plan.schema_version,
@@ -2916,6 +2929,7 @@ impl CollaborationService {
         actor: &Principal,
         document: &CollaborationDocumentId,
     ) -> StoreResult<Option<CollaborationDeletion>> {
+        let _admitted = self.admission.admit()?;
         let deletion = Deletion {
             actor,
             operation_id: None,
@@ -2933,6 +2947,7 @@ impl CollaborationService {
         &self,
         deletion: CollaborationDocumentDeletion,
     ) -> StoreResult<Option<CollaborationDeletion>> {
+        let _admitted = self.admission.admit()?;
         if deletion.operation_id.trim().is_empty() {
             return Err(StoreError::invalid_request(
                 "A deletion requires a stable non-empty operation_id.",
@@ -3278,6 +3293,7 @@ impl CollaborationService {
         actor: &Principal,
         document: &CollaborationDocumentId,
     ) -> StoreResult<Vec<u8>> {
+        let _admitted = self.admission.admit()?;
         self.audit_recovery_request(
             actor,
             CollaborationRecoveryAction::Export,
@@ -3294,6 +3310,7 @@ impl CollaborationService {
         document: &CollaborationDocumentId,
         reason: &str,
     ) -> StoreResult<String> {
+        let _admitted = self.admission.admit()?;
         self.audit_recovery_request(
             actor,
             CollaborationRecoveryAction::Quarantine,
@@ -3314,6 +3331,7 @@ impl CollaborationService {
         document: &CollaborationDocumentId,
         reason: &str,
     ) -> StoreResult<String> {
+        let _admitted = self.admission.admit()?;
         self.audit_recovery_request(
             actor,
             CollaborationRecoveryAction::Repair,
@@ -3395,6 +3413,7 @@ impl CollaborationService {
 
     /// Re-reads every stored document and fingerprints the redacted catalogue.
     pub fn reindex(&self, actor: &Principal) -> StoreResult<(usize, String)> {
+        let _admitted = self.admission.admit()?;
         self.audit_recovery_request(
             actor,
             CollaborationRecoveryAction::Reindex,
@@ -3419,10 +3438,12 @@ impl CollaborationService {
     /// Discards every audit record from before `cutoff`, as the application's
     /// retention decides, and returns how many it discarded.
     pub fn discard_audit_before(&self, cutoff: SystemTime) -> StoreResult<usize> {
+        let _admitted = self.admission.admit()?;
         self.storage.discard_audit_before(unix_ms(cutoff)?)
     }
 
     pub fn reset(&self, actor: &Principal, document: &CollaborationDocumentId) -> StoreResult<()> {
+        let _admitted = self.admission.admit()?;
         self.audit_recovery_request(
             actor,
             CollaborationRecoveryAction::Reset,
@@ -3459,6 +3480,7 @@ impl CollaborationService {
         document: &CollaborationDocumentId,
         event: CollaborationAuditEvent,
     ) -> StoreResult<()> {
+        let _admitted = self.admission.admit()?;
         self.storage.append_audit(&CollaborationAuditRecord {
             timestamp_unix_ms: unix_ms(self.clock.now())?,
             actor: actor.clone(),
@@ -3492,6 +3514,7 @@ impl CollaborationService {
         seed: &Value,
         validate: impl Fn(&CollaborationCandidate<'_>) -> Result<(), E>,
     ) -> Result<CollaborationDocumentSummary, E> {
+        let _admitted = self.admission.admit()?;
         if let Some(current) = self.read_envelope(document)? {
             return Ok(CollaborationDocumentSummary::of(&current));
         }
@@ -3529,6 +3552,7 @@ impl CollaborationService {
         incarnation: Option<&str>,
         validate: impl Fn(&CollaborationCandidate<'_>) -> Result<(), E>,
     ) -> Result<CollaborationDocumentSummary, E> {
+        let _admitted = self.admission.admit()?;
         if let Some(current) = self.read_envelope(document)? {
             return Ok(CollaborationDocumentSummary::of(&current));
         }
@@ -3577,6 +3601,7 @@ impl CollaborationService {
         migrated_update_base64: &str,
         validate: impl Fn(&CollaborationCandidate<'_>) -> Result<(), E>,
     ) -> Result<CollaborationDocumentSummary, E> {
+        let _admitted = self.admission.admit()?;
         let migrated = CollaborationReplica::from_versioned_update_base64(
             plan,
             plan.schema_version,
@@ -4224,14 +4249,8 @@ pub mod testing {
     mod memory;
 
     pub use crate::envelope::{CollaborationOperation, DurableCollaborationEnvelope};
-    use crate::{CollaborationDocumentId, CollaborationService, PortableStore, StoreResult};
+    use crate::{CollaborationDocumentId, CollaborationService, StoreResult};
     pub use memory::MemoryStorage;
-
-    /// Brings `store`'s files to what its working storage holds and seals
-    /// them at that state, while the store has no other writer.
-    pub fn seal_files(store: &PortableStore) -> StoreResult<()> {
-        store.seal_files()
-    }
 
     /// `document`'s validated envelope, or `None` when it has none.
     pub fn load(

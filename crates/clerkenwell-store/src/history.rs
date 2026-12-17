@@ -1084,6 +1084,7 @@ impl CollaborationService {
         journalled: &[JournalPosition],
         blocks: &[HistoryBlock],
     ) -> StoreResult<bool> {
+        let _admitted = self.admission.admit()?;
         let bytes = serde_json::to_vec(&Tombstone {
             deleted_history: node.clone(),
             envelope_version: ENVELOPE_VERSION,
