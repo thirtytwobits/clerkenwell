@@ -7,10 +7,12 @@ use clerkenwell_fs_kernel::clock::Moment;
 use clerkenwell_fs_kernel::collaboration_storage::FileCollaborationStorage;
 use clerkenwell_fs_kernel::durability::WriteDurability;
 use clerkenwell_fs_kernel::leases::{LeaseHolder, Leases, MemoryLeases};
+use clerkenwell_fs_kernel::local_store::MemoryLocalStore;
 use clerkenwell_fs_kernel::DocumentId;
 use clerkenwell_fs_logs::{
-    BlobKind, BlobKinds, BlobRef, BlobStore, LogCommit, LogImage, LogStore, MemoryBlobStore,
-    MemoryLogStore, NewRecord, Position, WriteId,
+    BlobKind, BlobKinds, BlobRef, BlobStore, DocumentLayout, FileBlobStore, FileLogConfig,
+    FileLogStore, LogCommit, LogFiles, LogImage, LogStore, MemoryBlobStore, MemoryLogStore,
+    NewRecord, Position, WriteId,
 };
 use clerkenwell_notebook::{GENERATED_COLLABORATION_SPECS, NOTE_COLLABORATION_SPEC as NOTE};
 use clerkenwell_portable::Working;
@@ -88,7 +90,12 @@ struct Places {
     blobs: Arc<dyn BlobStore>,
     leases: Arc<dyn Leases>,
     files: PathBuf,
-    carried: Carried,
+    /// The log documents and blobs carried with the directory when they are kept in memory.
+    /// With none, they are kept as files of the directory, which each open of the portable
+    /// files reads with stores of its own, as a process does.
+    carried: Option<Carried>,
+    /// The data directory of this machine's file log store.
+    data: PathBuf,
     records: PathBuf,
 }
 
@@ -100,12 +107,58 @@ impl Places {
             blobs: blobs(&local),
             leases: local,
             files: scratch.join("notes"),
-            carried: Carried {
+            carried: Some(Carried {
                 logs: Arc::new(MemoryLogStore::new(carried.clone(), clock())),
                 blobs: blobs(&carried),
                 leases: carried,
-            },
+            }),
+            data: scratch.join("data"),
             records: scratch.join("records"),
+        }
+    }
+
+    /// As [`Self::under`], with the log documents and blobs carried as files of the directory.
+    fn with_files_under(scratch: &Path) -> Self {
+        Self {
+            carried: None,
+            ..Self::under(scratch)
+        }
+    }
+
+    /// The log documents and blobs carried with the directory.
+    fn carried(&self) -> Carried {
+        if let Some(carried) = &self.carried {
+            return carried.clone();
+        }
+        std::fs::create_dir_all(&self.data).unwrap();
+        let leases = leases();
+        let layout = Arc::new(
+            DocumentLayout::open(&self.files)
+                .unwrap()
+                .with_entity("Session", ["head.json", "log.ndjson"])
+                .unwrap(),
+        );
+        let (logs, _) = FileLogStore::open(FileLogConfig {
+            layout: layout.clone(),
+            files: BTreeMap::from([(
+                "Session".to_owned(),
+                LogFiles::new("head.json", "log.ndjson").unwrap(),
+            )]),
+            durability: WriteDurability::System,
+            leases: leases.clone(),
+            clock: clock(),
+            local: Arc::new(MemoryLocalStore::new()),
+            data_dir: self.data.clone(),
+            settled: Duration::from_secs(2),
+        })
+        .unwrap();
+        let kinds = BlobKinds::new([BlobKind::new("text", "txt").unwrap()]).unwrap();
+        Carried {
+            logs: Arc::new(logs),
+            blobs: Arc::new(
+                FileBlobStore::new(layout, WriteDurability::System, leases.clone(), kinds).unwrap(),
+            ),
+            leases,
         }
     }
 
@@ -120,6 +173,7 @@ impl Places {
             leases: local,
             files: self.files.clone(),
             carried: self.carried.clone(),
+            data: scratch.join(format!("{machine}-data")),
             records: scratch.join(format!("{machine}-records")),
         }
     }
@@ -148,12 +202,13 @@ impl Places {
     /// The portable files of the directory: `documents`, the seal and the mark of the
     /// directory, and the log documents and blobs carried with it.
     fn portable(&self, documents: FileCollaborationStorage) -> PortableFiles {
+        let carried = self.carried();
         PortableFiles::new(
             documents,
             FileSeals::new(&self.files, WriteDurability::System),
-            self.carried.logs.clone(),
-            self.carried.blobs.clone(),
-            self.carried.leases.clone(),
+            carried.logs,
+            carried.blobs,
+            carried.leases,
         )
     }
 
@@ -654,7 +709,18 @@ fn records(logs: &dyn LogStore, resource: &str) -> Option<Vec<Value>> {
 #[test]
 fn a_database_takes_the_log_documents_and_blobs_of_the_files() {
     let scratch = tempfile::tempdir().unwrap();
-    let first = Places::under(scratch.path());
+    takes_the_log_documents_and_blobs_of_the_files(Places::under(scratch.path()));
+}
+
+/// As the test before, with the log documents and blobs of the portable files kept as files of
+/// the directory the seal is in.
+#[test]
+fn a_database_takes_the_log_documents_and_blobs_kept_as_files() {
+    let scratch = tempfile::tempdir().unwrap();
+    takes_the_log_documents_and_blobs_of_the_files(Places::with_files_under(scratch.path()));
+}
+
+fn takes_the_log_documents_and_blobs_of_the_files(first: Places) {
     let created = first.created();
     let working = first.working();
     let lease = working
@@ -719,4 +785,67 @@ fn a_database_takes_the_log_documents_and_blobs_of_the_files() {
         Some(vec![Value::from("first"), Value::from("second")])
     );
     assert_eq!(records(working.logs().as_ref(), "dropped"), None);
+}
+
+/// Every file under `directory` whose name ends with `suffix`.
+fn files_ending(directory: &Path, suffix: &str) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(directory).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            found.extend(files_ending(&path, suffix));
+        } else if path.to_string_lossy().ends_with(suffix) {
+            found.push(path);
+        }
+    }
+    found
+}
+
+/// Sealed files whose blob or log document was changed on disk after the seal are refused as
+/// incomplete, and the database that opens them is left holding no log document.
+#[test]
+fn sealed_files_with_a_blob_or_a_log_document_changed_on_disk_are_refused() {
+    type Change = fn(&Path);
+    let changes: [(&str, Change); 2] = [
+        (".txt", |blob| std::fs::write(blob, b"other bytes").unwrap()),
+        ("log.ndjson", |log| {
+            let mut bytes = std::fs::read(log).unwrap();
+            bytes.extend_from_slice(b"not a record\n");
+            std::fs::write(log, bytes).unwrap();
+        }),
+    ];
+    for (suffix, change) in changes {
+        let scratch = tempfile::tempdir().unwrap();
+        let first = Places::with_files_under(scratch.path());
+        let created = first.created();
+        let working = first.working();
+        let lease = working
+            .leases()
+            .acquire(&session("one"), &LeaseHolder::new("application"))
+            .unwrap()
+            .unwrap();
+        let attached = working.blobs().put(&lease, "text", b"attached").unwrap();
+        working.leases().release(&lease).unwrap();
+        append(&working, "one", "first", std::slice::from_ref(&attached));
+        drop(working);
+        created.prepare_close().unwrap().release();
+        let [kept] = &files_ending(&first.files, suffix)[..] else {
+            panic!("one file of the directory ends with {suffix}");
+        };
+        change(kept);
+
+        let second = first.carried_to("second");
+        let refusal = second.opened().expect_err(suffix);
+
+        assert_eq!(
+            code(&refusal.error),
+            Some("portable_files_incomplete"),
+            "{suffix}"
+        );
+        assert_eq!(
+            second.working().logs().entities().unwrap(),
+            Vec::<String>::new(),
+            "{suffix}"
+        );
+    }
 }
