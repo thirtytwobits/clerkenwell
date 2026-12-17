@@ -143,9 +143,11 @@ fn clerkenwell_fs_kernel::leases::LeaseHolder::as_str(&self) -> &str
 fn clerkenwell_fs_kernel::leases::LeaseHolder::new(name: impl Into<String>) -> Self
 trait clerkenwell_fs_kernel::leases::Leases: Send + Sync + fmt::Debug
 fn clerkenwell_fs_kernel::leases::Leases::acquire(&self, document: &DocumentId, holder: &LeaseHolder) -> KernelResult<Option<Lease>>
+fn clerkenwell_fs_kernel::leases::Leases::close_to_writes(&self)
 fn clerkenwell_fs_kernel::leases::Leases::fence(&self, lease: &Lease, write: &mut dyn FnMut() -> KernelResult<()>) -> KernelResult<()>
 fn clerkenwell_fs_kernel::leases::Leases::release(&self, lease: &Lease) -> KernelResult<()>
 fn clerkenwell_fs_kernel::leases::Leases::renew(&self, lease: &Lease) -> KernelResult<Option<Lease>>
+fn clerkenwell_fs_kernel::leases::Leases::reopen_to_writes(&self)
 struct clerkenwell_fs_kernel::leases::MemoryLeases { .. }
 derive clerkenwell_fs_kernel::leases::MemoryLeases: Clone
 impl Leases for clerkenwell_fs_kernel::leases::MemoryLeases
@@ -188,6 +190,7 @@ fn clerkenwell_fs_kernel::publication::file_hash(dir: &Dir, path: &Path) -> Resu
 fn clerkenwell_fs_kernel::publication::publish(durability: WriteDurability, live: &Dir, staged: &Dir, replacements: &[Replacement]) -> Result<()>
 fn clerkenwell_fs_kernel::publication::publish_first(durability: WriteDurability, live: &Dir, staged: &Dir, replacements: &[Replacement]) -> Result<()>
 fn clerkenwell_fs_kernel::publication::read_regular(dir: &Dir, path: &Path) -> Result<Vec<u8>>
+const clerkenwell_fs_kernel::reason_codes::LEASES_CLOSED: &str
 const clerkenwell_fs_kernel::reason_codes::LEASE_LOST: &str
 const clerkenwell_fs_kernel::reason_codes::PUBLICATION_PATHS_COLLIDE: &str
 const clerkenwell_fs_kernel::reason_codes::PUBLICATION_STALE: &str

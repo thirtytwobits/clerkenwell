@@ -2,11 +2,12 @@
 //!
 //! A workspace kept in agreement between a working storage and portable files.
 //!
-//! A [`PortableWorkspace`] is one store edited in a
-//! [`WorkingStorage`] and copied into [`PortableFiles`]. The files hold a
+//! A [`PortableWorkspace`] is one store, its log documents and its blobs,
+//! edited in a [`Working`] and copied into [`PortableFiles`]. The files hold a
 //! seal, which names a verified state of the workspace and the seal before
 //! it, and, while a working storage writes changes after that state, a mark,
-//! which names the working storage and the seal it started from. The working
+//! which names the working storage and the seal it started from. The seal's
+//! digest covers the store's documents, the log documents and the blobs. The working
 //! storage holds a record of the seal it last agreed with the files and of
 //! the position in its change log the files have reached. The seal and the
 //! mark are kept in a [`SealStorage`] at the root of the files, apart from
@@ -21,6 +22,9 @@ pub mod testing;
 pub use seals::{FileSeals, SealStorage};
 
 use clerkenwell_fs_kernel::hashing::sha256_hex;
+use clerkenwell_fs_kernel::leases::{LeaseHolder, Leases};
+use clerkenwell_fs_kernel::{KernelError, KernelResult};
+use clerkenwell_fs_logs::{BlobStore, DifferingLog, LogChanged, LogCursor, LogStore};
 use clerkenwell_store::{
     CollaborationService, CollaborationStoragePort, CollaborationStores, DifferingDocument,
     DocumentDifference, NewerChanges, StoreError, StoreResult, WorkingStorage,
@@ -30,29 +34,160 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 /// The format of the seal, the mark and the record this release writes and
 /// reads.
-const FORMAT: u32 = 1;
+const FORMAT: u32 = 2;
+
+/// The holder a workspace copies log documents and blobs under.
+fn holder() -> LeaseHolder {
+    LeaseHolder::new("clerkenwell-portable")
+}
+
+/// A failure of a log store, a blob store or leases, as a store's failure
+/// with its message and data.
+fn stored(error: KernelError) -> StoreError {
+    let converted = match error.code {
+        "not_found" => StoreError::not_found(error.message),
+        "invalid_request" => StoreError::invalid_request(error.message),
+        "conflict" => StoreError::conflict(error.message),
+        _ => StoreError::internal(error.message),
+    };
+    match error.data {
+        Some(data) => converted.with_data(data),
+        None => converted,
+    }
+}
+
+/// A result of a log store, a blob store or leases, as a store's result.
+trait Stored<T> {
+    fn stored(self) -> StoreResult<T>;
+}
+
+impl<T> Stored<T> for KernelResult<T> {
+    fn stored(self) -> StoreResult<T> {
+        self.map_err(stored)
+    }
+}
 
 /// The portable files of a workspace: the storage its store's documents are
-/// copied into, and the storage of its seal and mark.
+/// copied into, the storage of its seal and mark, and the stores its log
+/// documents and blobs are copied into.
 #[derive(Debug, Clone)]
 pub struct PortableFiles {
     /// The storage the store's documents are copied into.
     pub documents: Arc<dyn CollaborationStoragePort>,
     /// The storage of the workspace's seal and mark.
     pub seals: Arc<dyn SealStorage>,
+    /// The store the workspace's log documents are copied into.
+    pub logs: Arc<dyn LogStore>,
+    /// The store the workspace's blobs are copied into.
+    pub blobs: Arc<dyn BlobStore>,
+    /// The leases that fence the writes of `logs` and `blobs`.
+    pub leases: Arc<dyn Leases>,
+}
+
+/// What a workspace is edited in on one machine: the working storage of its
+/// store's documents, its log documents and its blobs.
+pub trait Working: Send + Sync + std::fmt::Debug {
+    /// The working storage of the store's documents.
+    fn documents(&self) -> Arc<dyn WorkingStorage>;
+
+    /// The store of the workspace's log documents.
+    fn logs(&self) -> Arc<dyn LogStore>;
+
+    /// The store of the workspace's blobs.
+    fn blobs(&self) -> Arc<dyn BlobStore>;
+
+    /// The leases that fence the writes of [`Self::logs`] and
+    /// [`Self::blobs`], and of the log documents of each
+    /// [`Self::replacement`]. They fence no write of the portable files.
+    fn leases(&self) -> Arc<dyn Leases>;
+
+    /// A working storage and a log store that hold nothing, kept apart from
+    /// [`Self::documents`] and [`Self::logs`], in which a replacement of
+    /// what they hold is built. Each call discards what the replacement
+    /// given before it held.
+    fn replacement(&self) -> StoreResult<Replacement>;
+
+    /// Replaces what [`Self::documents`] holds as
+    /// [`WorkingStorage::adopt`] does, and in the same step what
+    /// [`Self::logs`] holds with the log documents of the replacement
+    /// [`Self::replacement`] last gave, each at the revision the replacement
+    /// held it at. Returns whether it replaced them: a record that is not
+    /// `expected`, or a change log that ends elsewhere than `log_end`,
+    /// leaves both as they are.
+    fn adopt(&self, expected: Option<&[u8]>, log_end: u64, record: &[u8]) -> StoreResult<bool>;
+}
+
+/// What a [`Working`] builds its replacement in.
+#[derive(Debug, Clone)]
+pub struct Replacement {
+    /// The working storage the replacement's documents are built in.
+    pub documents: Arc<dyn WorkingStorage>,
+    /// The store the replacement's log documents are built in.
+    pub logs: Arc<dyn LogStore>,
+}
+
+/// The digests of what a working storage or portable files hold.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Held {
+    documents: String,
+    logs: String,
+    blobs: String,
+}
+
+impl Held {
+    fn of(
+        documents: &CollaborationService,
+        logs: &dyn LogStore,
+        blobs: &dyn BlobStore,
+    ) -> StoreResult<Self> {
+        Ok(Self {
+            documents: documents.digest_of_storage()?,
+            logs: logs.digest().stored()?,
+            blobs: blobs.digest().stored()?,
+        })
+    }
+
+    /// The digest a seal names: the SHA-256, in lowercase hex, of the digest
+    /// of the store's documents, the digest of the log documents and the
+    /// digest of the blobs, each followed by a line feed.
+    fn digest(&self) -> String {
+        sha256_hex(format!("{}\n{}\n{}\n", self.documents, self.logs, self.blobs).as_bytes())
+    }
 }
 
 impl PortableFiles {
-    /// The files whose documents `documents` keeps and whose seal and mark
-    /// `seals` keeps.
+    /// The files whose documents `documents` keeps, whose seal and mark
+    /// `seals` keeps, and whose log documents and blobs `logs` and `blobs`
+    /// keep under `leases`.
     pub fn new(
         documents: impl CollaborationStoragePort + 'static,
         seals: impl SealStorage + 'static,
+        logs: Arc<dyn LogStore>,
+        blobs: Arc<dyn BlobStore>,
+        leases: Arc<dyn Leases>,
     ) -> Self {
         Self {
             documents: Arc::new(documents),
             seals: Arc::new(seals),
+            logs,
+            blobs,
+            leases,
         }
+    }
+
+    /// Why the files are not whole, when they are not: a document that is
+    /// not whole, a log document that cannot be read, or a blob that is
+    /// missing or corrupt.
+    fn fault(&self, documents: &CollaborationService) -> StoreResult<Option<&'static str>> {
+        Ok(if !documents.verify_storage()?.is_empty() {
+            Some("a document they hold is not whole")
+        } else if !self.logs.unreadable().stored()?.is_empty() {
+            Some("a log document they hold cannot be read")
+        } else if !self.blobs.broken().stored()?.is_empty() {
+            Some("a blob they hold is missing or corrupt")
+        } else {
+            None
+        })
     }
 }
 
@@ -65,8 +200,8 @@ struct Seal {
     store: String,
     /// The identity the store was given when it was created.
     identity: String,
-    /// The digest of the sealed state, as
-    /// [`CollaborationService::digest_of_storage`] computes it.
+    /// The digest of the sealed state: of the store's documents, the log
+    /// documents and the blobs.
     digest: String,
     /// The seal this seal follows, by the SHA-256 of its bytes.
     predecessor: Option<String>,
@@ -98,6 +233,12 @@ struct Record {
     /// have reached, or `None` when the next write of the files compares
     /// every document.
     cursor: Option<u64>,
+    /// What the last copy of the log documents between the working storage
+    /// and the portable files left, as the cursor of a copy into the files.
+    logs: LogCursor,
+    /// The digest of the blobs the portable files held when they were last
+    /// written or opened.
+    blobs: String,
     /// Whether the portable files hold this working storage's mark.
     marked: bool,
 }
@@ -176,6 +317,10 @@ pub struct PortableRefusal {
     /// of a [`CollaborationService::compare`], and the files, as its copy,
     /// when the refusal compared them.
     pub differences: Vec<DifferingDocument>,
+    /// Each log document that differs between the working storage, as the
+    /// store of a comparison, and the files, as its copy, when the refusal
+    /// compared them.
+    pub logs: Vec<DifferingLog>,
 }
 
 impl From<StoreError> for PortableRefusal {
@@ -183,6 +328,7 @@ impl From<StoreError> for PortableRefusal {
         Self {
             error,
             differences: Vec::new(),
+            logs: Vec::new(),
         }
     }
 }
@@ -200,10 +346,13 @@ impl std::error::Error for PortableRefusal {}
 fn reconcile(
     stores: &CollaborationStores,
     name: &str,
-    local: &Arc<dyn WorkingStorage>,
+    working: &Arc<dyn Working>,
     files: &PortableFiles,
     take_over: bool,
 ) -> Result<(), PortableRefusal> {
+    let local = &working.documents();
+    let (local_logs, local_blobs, local_leases) =
+        (working.logs(), working.blobs(), working.leases());
     let seal_bytes = files.seals.seal()?.ok_or_else(|| {
         refused(
             "portable_files_unsealed",
@@ -238,11 +387,11 @@ fn reconcile(
     let other = marker.is_some() && !ours;
 
     let files_service = stores.unregistered(name, files.documents.clone());
-    if !files_service.verify_storage()?.is_empty() {
-        return Err(incomplete("a document they hold is not whole").into());
+    if let Some(fault) = files.fault(&files_service)? {
+        return Err(incomplete(fault).into());
     }
-    let files_digest = files_service.digest_of_storage()?;
-    if marker.is_none() && files_digest != seal.digest {
+    let files_held = Held::of(&files_service, files.logs.as_ref(), files.blobs.as_ref())?;
+    if marker.is_none() && files_held.digest() != seal.digest {
         return Err(incomplete("they do not hold the state their seal names").into());
     }
 
@@ -254,7 +403,13 @@ fn reconcile(
     let end = local_service.log_end()?;
     let record: Option<Record> = match &record_bytes {
         Some(bytes) => Some(metadata("record", bytes)?),
-        None if local.entities()?.is_empty() && local.change_log(0, 1)?.is_empty() => None,
+        None if local.entities()?.is_empty()
+            && local.change_log(0, 1)?.is_empty()
+            && local_logs.entities().stored()?.is_empty()
+            && local_blobs.documents(None, 1).stored()?.is_empty() =>
+        {
+            None
+        }
         None => {
             return Err(refused(
                 "portable_working_damaged",
@@ -270,12 +425,13 @@ fn reconcile(
     {
         return Err(replaced("another store of the same name").into());
     }
-    let marked = |differences: Vec<DifferingDocument>| PortableRefusal {
+    let marked = |differences: Vec<DifferingDocument>, logs: Vec<DifferingLog>| PortableRefusal {
         error: refused(
             "portable_files_marked",
             "The portable files hold the mark of another working storage.".to_string(),
         ),
         differences,
+        logs,
     };
 
     // Takes the files for this working storage: removes a mark its writer
@@ -303,12 +459,32 @@ fn reconcile(
             _ => Ok(ours),
         }
     };
+    // Gives the working storage each blob the files hold, so that no
+    // document the working storage takes names a blob it lacks.
+    let take_blobs = || -> StoreResult<()> {
+        files
+            .blobs
+            .copy_to(local_blobs.as_ref(), local_leases.as_ref(), &holder())
+            .stored()
+    };
     // Replaces what the working storage holds with a copy of the files.
     let rebuild = || -> StoreResult<()> {
-        let staging: Arc<dyn WorkingStorage> = Arc::from(local.replacement()?);
-        let staged = stores.unregistered(name, staging.clone());
-        files_service.copy_to(staging.as_ref(), None)?;
-        if !staged.verify_storage()?.is_empty() || staged.digest_of_storage()? != files_digest {
+        let staging = working.replacement()?;
+        let staged = stores.unregistered(name, staging.documents.clone());
+        files_service.copy_to(staging.documents.as_ref(), None)?;
+        let copied = files
+            .logs
+            .copy_to(
+                staging.logs.as_ref(),
+                local_leases.as_ref(),
+                &holder(),
+                None,
+            )
+            .stored()?;
+        if !staged.verify_storage()?.is_empty()
+            || staged.digest_of_storage()? != files_held.documents
+            || staging.logs.digest().stored()? != files_held.logs
+        {
             return Err(StoreError::internal(
                 "The copy of the portable files does not hold what the files hold.",
             ));
@@ -316,9 +492,10 @@ fn reconcile(
         let cursor = staged.log_end()?;
         drop(staged);
         drop(staging);
+        take_blobs()?;
         if files.seals.seal()?.as_deref() != Some(&seal_bytes[..])
             || files.seals.mark()? != mark_bytes
-            || files_service.digest_of_storage()? != files_digest
+            || Held::of(&files_service, files.logs.as_ref(), files.blobs.as_ref())? != files_held
         {
             return Err(changed(
                 "they changed as the working storage was built from them",
@@ -329,24 +506,30 @@ fn reconcile(
             seal: sealed.clone(),
             identity: seal.identity.clone(),
             cursor: Some(cursor),
+            logs: copied.reversed(),
+            blobs: files_held.blobs.clone(),
             marked: take()?,
         })?;
-        if !local.adopt(record_bytes.as_deref(), end, &record)? {
+        if !working.adopt(record_bytes.as_deref(), end, &record)? {
             return Err(refused(
                 "portable_working_changed",
                 "Another writer changed the working storage as it was opened.".to_string(),
             ));
         }
-        Ok(())
+        // The working storage keeps no blob the files do not hold.
+        files
+            .blobs
+            .prune(local_blobs.as_ref(), local_leases.as_ref(), &holder())
+            .stored()
     };
 
     let Some(record) = record else {
         if other && !take_over {
-            return Err(marked(Vec::new()));
+            return Err(marked(Vec::new(), Vec::new()));
         }
         return Ok(rebuild()?);
     };
-    let damaged = |differences: Vec<DifferingDocument>| {
+    let damaged = |differences: Vec<DifferingDocument>, logs: Vec<DifferingLog>| {
         PortableRefusal {
         error: refused(
             "portable_working_damaged",
@@ -354,17 +537,25 @@ fn reconcile(
                 .to_string(),
         ),
         differences,
+        logs,
     }
     };
     // A working storage that is not whole is replaced, and only when the
     // files hold everything it holds.
     let unsound = !local_service.verify_storage()?.is_empty();
     let differences = match local_service.compare(files.documents.as_ref()) {
-        Err(_) if unsound => return Err(damaged(Vec::new())),
+        Err(_) if unsound => return Err(damaged(Vec::new(), Vec::new())),
         compared => compared?,
     };
+    // A log document the working storage cannot read is never replaced.
+    if !local_logs.unreadable().stored()?.is_empty() {
+        return Err(damaged(differences, Vec::new()));
+    }
+    let logs = local_logs
+        .compare(files.logs.as_ref(), Some(&record.logs))
+        .stored()?;
     if other && !take_over {
-        return Err(marked(differences));
+        return Err(marked(differences, logs));
     }
     // Files under the seal last agreed and no other writer's mark were
     // written by this working storage alone.
@@ -376,6 +567,7 @@ fn reconcile(
                 return Err(PortableRefusal {
                     error: incomplete("a document they hold cannot be compared"),
                     differences,
+                    logs,
                 })
             }
             DocumentDifference::Held { newer, .. } => match newer {
@@ -393,6 +585,14 @@ fn reconcile(
             },
         }
     }
+    for differing in &logs {
+        match differing.changed {
+            LogChanged::Store => local_ahead = true,
+            LogChanged::Copy => files_ahead = true,
+            LogChanged::Both if agreed && !other => local_ahead = true,
+            LogChanged::Both => (local_ahead, files_ahead) = (true, true),
+        }
+    }
     let kept = record_bytes.as_deref();
     let keep = |record: Record| -> StoreResult<()> {
         let bytes = encoded(&record)?;
@@ -402,7 +602,7 @@ fn reconcile(
         Ok(())
     };
     match (local_ahead, files_ahead) {
-        (true, _) if unsound => Err(damaged(differences)),
+        (true, _) if unsound => Err(damaged(differences, logs)),
         (false, false) if unsound => Ok(rebuild()?),
         (true, true) => Err(PortableRefusal {
             error: refused(
@@ -411,25 +611,35 @@ fn reconcile(
                     .to_string(),
             ),
             differences,
+            logs,
         }),
         (false, true) => Ok(rebuild()?),
-        (false, false) => Ok(keep(Record {
-            seal: sealed.clone(),
-            cursor: Some(end),
-            marked: take()?,
-            ..record
-        })?),
+        (false, false) => {
+            take_blobs()?;
+            Ok(keep(Record {
+                seal: sealed.clone(),
+                cursor: Some(end),
+                blobs: files_held.blobs.clone(),
+                marked: take()?,
+                ..record
+            })?)
+        }
         (true, false) if !agreed => Err(PortableRefusal {
             error: changed(
                 "they hold another seal than the one last agreed, and the working storage holds later changes",
             ),
             differences,
+            logs,
         }),
-        (true, false) => Ok(keep(Record {
-            cursor: None,
-            marked: take()?,
-            ..record
-        })?),
+        (true, false) => {
+            take_blobs()?;
+            Ok(keep(Record {
+                cursor: None,
+                blobs: files_held.blobs.clone(),
+                marked: take()?,
+                ..record
+            })?)
+        }
     }
 }
 
@@ -467,7 +677,8 @@ pub struct PortableStatus {
     pub failure: Option<StoreError>,
 }
 
-/// One store, edited in a working storage and copied into portable files.
+/// One store with its log documents and blobs, edited in a working side and
+/// copied into portable files.
 ///
 /// The caller chooses the store's name and both storages, and chooses when
 /// [`Self::write_files`] runs. Edits go through [`Self::service`].
@@ -475,6 +686,8 @@ pub struct PortableStatus {
 pub struct PortableWorkspace {
     stores: CollaborationStores,
     service: CollaborationService,
+    working: Arc<dyn Working>,
+    /// The working storage of the store's documents.
     local: Arc<dyn WorkingStorage>,
     files: PortableFiles,
     /// Held by the write of the files that is running.
@@ -531,13 +744,15 @@ impl PreparedClose {
             .store
             .take()
             .expect("a prepared store is held until it is consumed");
-        store.service.reopen_to_writes();
+        store.reopen();
         store
     }
 
     /// Gives up the store: both storages, and the store's name in its set.
     /// No clone of the store's service accepts a write again, including
-    /// after the name is opened again. Releasing writes to no storage.
+    /// after the name is opened again, and the working side's leases stay
+    /// closed to writes until a workspace is opened over them. Releasing
+    /// writes to no storage.
     pub fn release(mut self) {
         if let Some(store) = self.store.take() {
             store.service.release();
@@ -549,7 +764,7 @@ impl PreparedClose {
 impl Drop for PreparedClose {
     fn drop(&mut self) {
         if let Some(store) = &self.store {
-            store.service.reopen_to_writes();
+            store.reopen();
         }
     }
 }
@@ -563,10 +778,11 @@ impl PortableWorkspace {
     /// in `stores` under `name`, and seals the files at the store's first
     /// state.
     ///
-    /// Both storages must be unused: `local` holds no envelope of any entity,
-    /// no entry in its change log and no record, and `files` holds no
-    /// envelope of any entity, no entry in its change log, no seal and no
-    /// mark. A storage in use is refused
+    /// Both sides must be unused: the working side holds no envelope of any
+    /// entity, no entry in its change log, no record, no log document and no
+    /// blob, and `files` holds no envelope of any entity, no entry in its
+    /// change log, no seal, no mark, no log document and no blob. A side in
+    /// use is refused
     /// with `portable_storage_in_use`, and so is a name `stores` holds with
     /// `collaboration_store_registered`. A refusal writes to neither
     /// storage. `stores` holds the store only once the seal and the record
@@ -574,10 +790,11 @@ impl PortableWorkspace {
     pub fn create(
         stores: &CollaborationStores,
         name: &str,
-        local: impl WorkingStorage + 'static,
+        working: impl Working + 'static,
         files: impl Into<PortableFiles>,
     ) -> StoreResult<Self> {
-        let local: Arc<dyn WorkingStorage> = Arc::new(local);
+        let working: Arc<dyn Working> = Arc::new(working);
+        let local = working.documents();
         let files: PortableFiles = files.into();
         let service = stores.register_once(name, local.clone(), || {
             if !local.entities()?.is_empty() {
@@ -589,6 +806,18 @@ impl PortableWorkspace {
             if local.record()?.is_some() {
                 return Err(in_use("the working storage holds a record of other files"));
             }
+            if !working.logs().entities().stored()?.is_empty() {
+                return Err(in_use("the working storage holds log documents"));
+            }
+            if !working.blobs().documents(None, 1).stored()?.is_empty() {
+                return Err(in_use("the working storage holds blobs"));
+            }
+            if !files.logs.entities().stored()?.is_empty() {
+                return Err(in_use("the files hold log documents"));
+            }
+            if !files.blobs.documents(None, 1).stored()?.is_empty() {
+                return Err(in_use("the files hold blobs"));
+            }
             if !files.documents.entities()?.is_empty() {
                 return Err(in_use("the files hold documents"));
             }
@@ -599,13 +828,16 @@ impl PortableWorkspace {
                 return Err(in_use("the files hold another store"));
             }
             let identity = uuid::Uuid::new_v4().to_string();
+            let held = Held::of(
+                &stores.unregistered(name, files.documents.clone()),
+                files.logs.as_ref(),
+                files.blobs.as_ref(),
+            )?;
             let seal = encoded(&Seal {
                 format: FORMAT,
                 store: name.to_string(),
                 identity: identity.clone(),
-                digest: stores
-                    .unregistered(name, files.documents.clone())
-                    .digest_of_storage()?,
+                digest: held.digest(),
                 predecessor: None,
             })?;
             let record = encoded(&Record {
@@ -613,6 +845,8 @@ impl PortableWorkspace {
                 seal: sha256_hex(&seal),
                 identity,
                 cursor: Some(0),
+                logs: LogCursor::default(),
+                blobs: held.blobs,
                 marked: false,
             })?;
             if !files.seals.compare_and_seal(None, &seal)? {
@@ -626,6 +860,7 @@ impl PortableWorkspace {
         Ok(Self {
             stores: stores.clone(),
             service,
+            working,
             local,
             files,
             writing: Mutex::new(()),
@@ -638,18 +873,28 @@ impl PortableWorkspace {
     /// the two agree.
     ///
     /// The files must hold a seal of the store `name`, in a format this
-    /// release reads, and every document whole, as
-    /// [`CollaborationService::verify_storage`] finds; sealed files that hold
+    /// release reads, every document whole, as
+    /// [`CollaborationService::verify_storage`] finds, every log document
+    /// readable and every blob sound; sealed files that hold
     /// no mark must hold the state their seal names. What `open` then does
-    /// depends on which side holds changes the other lacks, as
-    /// [`CollaborationService::compare`] finds, and never on a time:
+    /// depends on which side holds changes the other lacks, and never on a
+    /// time. [`CollaborationService::compare`] finds the changes of the
+    /// store's documents. A log document that the two sides hold differently
+    /// is a change of the side that holds it at another revision than the
+    /// last copy between them left, and of the working side alone when the
+    /// files hold the seal last agreed and no other working storage's mark.
+    /// Blobs decide nothing: the working side takes each blob the files
+    /// hold.
     ///
     /// - A working storage that is unused, or holds nothing the files lack
     ///   while the files hold later changes or while it holds a document
-    ///   that is not whole, is replaced with a copy of the files. The copy is built apart from the working storage and
-    ///   verified, the files are read again, and the working storage takes
-    ///   the copy and its record in one step. A failure before that step
-    ///   leaves the working storage as it was.
+    ///   that is not whole, is replaced with a copy of the files: their
+    ///   documents and their log documents. The copy is built apart from the
+    ///   working storage and verified, the files are read again, and the
+    ///   working storage takes the copy and its record in one step, as
+    ///   [`Working::adopt`] does. A failure before that step leaves the
+    ///   working storage's documents and log documents as they were. The
+    ///   working side then keeps no blob the files lack.
     /// - A working storage that agrees with the files records the seal the
     ///   files hold. The files' documents and seal are not rewritten.
     /// - A working storage that holds later changes is kept, when the files
@@ -663,21 +908,23 @@ impl PortableWorkspace {
     /// (`portable_metadata_corrupt`); files of another store
     /// (`portable_files_replaced`); files that are not whole
     /// (`portable_files_incomplete`); a working storage that holds documents
-    /// and no record, or a document that is not whole and changes the files
-    /// lack (`portable_working_damaged`); a working storage another writer
+    /// and no record, a document that is not whole and changes the files
+    /// lack, or a log document it cannot read (`portable_working_damaged`); a working storage another writer
     /// changed while it was opened (`portable_working_changed`); files under
     /// the mark of another working storage (`portable_files_marked`), which
     /// [`Self::take_over`] accepts; changes on both sides
     /// (`portable_diverged`); and files that changed while they were read
     /// (`portable_files_changed`). A refusal that compared the two sides
-    /// carries each document that differs.
+    /// carries each document and each log document that differs.
+    ///
+    /// `open` reopens the working side's leases to writes.
     pub fn open(
         stores: &CollaborationStores,
         name: &str,
-        local: impl WorkingStorage + 'static,
+        working: impl Working + 'static,
         files: impl Into<PortableFiles>,
     ) -> Result<Self, PortableRefusal> {
-        Self::opened(stores, name, Arc::new(local), files.into(), false)
+        Self::opened(stores, name, Arc::new(working), files.into(), false)
     }
 
     /// Opens the store as [`Self::open`] does, and takes files that hold the
@@ -689,25 +936,29 @@ impl PortableWorkspace {
     pub fn take_over(
         stores: &CollaborationStores,
         name: &str,
-        local: impl WorkingStorage + 'static,
+        working: impl Working + 'static,
         files: impl Into<PortableFiles>,
     ) -> Result<Self, PortableRefusal> {
-        Self::opened(stores, name, Arc::new(local), files.into(), true)
+        Self::opened(stores, name, Arc::new(working), files.into(), true)
     }
 
     fn opened(
         stores: &CollaborationStores,
         name: &str,
-        local: Arc<dyn WorkingStorage>,
+        working: Arc<dyn Working>,
         files: PortableFiles,
         take_over: bool,
     ) -> Result<Self, PortableRefusal> {
+        let local = working.documents();
         let service = stores.register_once(name, local.clone(), || {
-            reconcile(stores, name, &local, &files, take_over)
+            // Leases a released workspace left closed fence writes again.
+            working.leases().reopen_to_writes();
+            reconcile(stores, name, &working, &files, take_over)
         })?;
         Ok(Self {
             stores: stores.clone(),
             service,
+            working,
             local,
             files,
             writing: Mutex::new(()),
@@ -722,12 +973,16 @@ impl PortableWorkspace {
     /// `collaboration_store_closing`, from the moment this is called, and
     /// each write operation that began before then ends first. A refused
     /// operation writes nothing, and each change an operation was told is
-    /// kept is in the sealed files.
+    /// kept is in the sealed files. The working side's leases are then
+    /// closed to writes, so each write of a log document or a blob is
+    /// refused as `leases_closed`, and each one that was running ends
+    /// first.
     ///
     /// The files are then brought to what the working storage holds, as
     /// [`Self::write_files`] brings them, and checked: every document whole,
-    /// as [`CollaborationService::verify_storage`] finds, and the digest of
-    /// the working storage. Files that hold this store's mark then take a
+    /// as [`CollaborationService::verify_storage`] finds, every log document
+    /// readable, every blob sound, and the digests of the working side's
+    /// documents, log documents and blobs. Files that hold this store's mark then take a
     /// seal that names the state and follows the seal before it, lose the
     /// mark, and the working storage records the seal. Files that were
     /// sealed and hold every change keep their seal.
@@ -742,7 +997,12 @@ impl PortableWorkspace {
         self.service.close_to_writes();
         let sealed = {
             let _turn = locked(&self.writing);
-            self.seal()
+            // The working storage's record is brought to the seal the files
+            // hold while the working storage's leases still fence writes.
+            self.agree().map_err(Unsealed::from).and_then(|()| {
+                self.working.leases().close_to_writes();
+                self.seal()
+            })
         };
         match sealed {
             Ok(()) => {
@@ -752,7 +1012,7 @@ impl PortableWorkspace {
             Err(Unsealed { error, published }) => {
                 *locked(&self.failure) = Some(error.clone());
                 if !published {
-                    self.service.reopen_to_writes();
+                    self.reopen();
                 }
                 Err(PortableCloseFailure {
                     store: Box::new(self),
@@ -762,23 +1022,40 @@ impl PortableWorkspace {
         }
     }
 
-    fn seal(&self) -> Result<(), Unsealed> {
+    /// Accepts the store's writes, and the writes the working storage's
+    /// leases fence, again.
+    fn reopen(&self) {
+        self.working.leases().reopen_to_writes();
+        self.service.reopen_to_writes();
+    }
+
+    /// Brings the working storage's record to the seal the files hold, when
+    /// the record names another: a seal this store published and did not
+    /// record, or files another writer changed.
+    fn agree(&self) -> StoreResult<()> {
         let (_, recorded) = self.record()?;
         if self.files.seals.seal()?.as_deref().map(sha256_hex) != Some(recorded.seal) {
-            // A seal this store published and did not record, or files
-            // another writer changed.
             let name = self.service.name().to_string();
-            reconcile(&self.stores, &name, &self.local, &self.files, false)
+            reconcile(&self.stores, &name, &self.working, &self.files, false)
                 .map_err(|refusal| refusal.error)?;
         }
+        Ok(())
+    }
+
+    fn seal(&self) -> Result<(), Unsealed> {
         self.write()?;
-        if !self.files_service().verify_storage()?.is_empty() {
-            return Err(incomplete("a document they hold is not whole").into());
+        if let Some(fault) = self.files.fault(&self.files_service())? {
+            return Err(incomplete(fault).into());
         }
-        let digest = self.service.digest_of_storage()?;
-        if self.files_service().digest_of_storage()? != digest {
+        let held = Held::of(
+            &self.service,
+            self.working.logs().as_ref(),
+            self.working.blobs().as_ref(),
+        )?;
+        if self.files_held()? != held {
             return Err(changed("they do not hold what the working storage holds").into());
         }
+        let digest = held.digest();
         let (kept, mut record) = self.record()?;
         if !record.marked {
             return Ok(());
@@ -826,6 +1103,24 @@ impl PortableWorkspace {
         Ok(())
     }
 
+    /// The digests of what the files hold.
+    fn files_held(&self) -> StoreResult<Held> {
+        Held::of(
+            &self.files_service(),
+            self.files.logs.as_ref(),
+            self.files.blobs.as_ref(),
+        )
+    }
+
+    /// Whether the working storage holds a change, a log document or a blob
+    /// that `record` does not say the files hold.
+    fn behind(&self, record: &Record) -> StoreResult<bool> {
+        let end = self.service.log_end()?;
+        Ok(record.cursor.is_none_or(|cursor| end > cursor)
+            || !self.working.logs().stands_at(&record.logs).stored()?
+            || self.working.blobs().digest().stored()? != record.blobs)
+    }
+
     /// A service over the files' documents, named as the store is.
     fn files_service(&self) -> CollaborationService {
         self.stores
@@ -847,7 +1142,12 @@ impl PortableWorkspace {
     /// storage has marked must still hold its mark. The copy
     /// then follows the working storage's change log from the position the
     /// files reached, which is recorded only once the copy has succeeded: a
-    /// write that fails is run again and skips no change.
+    /// write that fails is run again and skips no change. The files take
+    /// each blob the working side holds before the documents, then each log
+    /// document that either side changed since the copy before, and lose
+    /// each log document and then each blob the working side does not hold.
+    /// The files' log documents and blobs are written under the files'
+    /// leases.
     ///
     /// One write of a store's files runs at a time, and a second waits for
     /// it. Edits through [`Self::service`] do not wait for a write. A change
@@ -880,7 +1180,7 @@ impl PortableWorkspace {
             }
             kept
         } else {
-            if held.is_none() && Some(self.service.log_end()?) == record.cursor {
+            if held.is_none() && !self.behind(&record)? {
                 return Ok(());
             }
             let sealed: Seal = sealed
@@ -888,7 +1188,7 @@ impl PortableWorkspace {
                 .and_then(|sealed| serde_json::from_slice(sealed).ok())
                 .filter(|seal: &Seal| seal.format == FORMAT)
                 .ok_or_else(|| changed("their seal cannot be read"))?;
-            if self.files_service().digest_of_storage()? != sealed.digest {
+            if self.files_held()?.digest() != sealed.digest {
                 return Err(changed("they do not hold the state their seal names"));
             }
             // A mark the files already hold is of a write that stopped before
@@ -900,22 +1200,44 @@ impl PortableWorkspace {
             record.marked = true;
             self.keep(&kept, &record)?
         };
+        let (logs, blobs) = (self.working.logs(), self.working.blobs());
+        let (leases, holder) = (self.files.leases.as_ref(), holder());
+        // The files take each blob before the document or the record that
+        // names it, and lose a blob only after what named it.
+        blobs
+            .copy_to(self.files.blobs.as_ref(), leases, &holder)
+            .stored()?;
         let from = record.cursor.map(|cursor| self.service.log_cursor(cursor));
         let reached = self
             .service
             .copy_to(self.files.documents.as_ref(), from.as_ref())?;
+        let taken = logs
+            .copy_to(
+                self.files.logs.as_ref(),
+                leases,
+                &holder,
+                Some(&record.logs),
+            )
+            .stored()?;
+        blobs
+            .prune(self.files.blobs.as_ref(), leases, &holder)
+            .stored()?;
         record.cursor = Some(reached.sequence);
+        record.logs = taken;
+        record.blobs = self.files.blobs.digest().stored()?;
         self.keep(&kept, &record)?;
         Ok(())
     }
 
     /// How far the files agree with the working storage, and why the last
-    /// write of the files failed when it did. Files another writer changed
+    /// write of the files failed when it did. The files are behind while the
+    /// working side holds a change, a log document at another revision or a
+    /// set of blobs that the last write did not leave in the files; each
+    /// call lists the working side's log documents and blobs. Files another writer changed
     /// are reported as [`PortableAgreement::Changed`] whatever the working
     /// storage holds, until a write of the files succeeds.
     pub fn status(&self) -> StoreResult<PortableStatus> {
         let (_, record) = self.record()?;
-        let end = self.service.log_end()?;
         let failure = locked(&self.failure).clone();
         let files_changed = failure
             .as_ref()
@@ -923,7 +1245,7 @@ impl PortableWorkspace {
             .is_some_and(|data| data["code"] == FILES_CHANGED);
         let agreement = if files_changed {
             PortableAgreement::Changed
-        } else if record.cursor.is_none_or(|cursor| end > cursor) {
+        } else if self.behind(&record)? {
             PortableAgreement::Behind
         } else if record.marked {
             PortableAgreement::Current

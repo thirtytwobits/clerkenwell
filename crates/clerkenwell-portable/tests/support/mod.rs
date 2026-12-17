@@ -1,5 +1,8 @@
 //! A small plan the integration tests share.
 
+// Each test binary uses a different part of this module.
+#![allow(dead_code)]
+
 use clerkenwell_doc::CollaborationReplica;
 use clerkenwell_events::{ActorKind, Principal};
 use clerkenwell_schema::{

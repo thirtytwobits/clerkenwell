@@ -17,7 +17,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 /// Who holds a lease: an engine, by the name it gives itself.
@@ -84,9 +84,19 @@ pub trait Leases: Send + Sync + fmt::Debug {
 
     /// Runs `write` once while `lease` stands, holding its document against every other grant
     /// until `write` returns. Refused with `lease_lost`, without running `write`, once the lease
-    /// has been released or has lapsed.
+    /// has been released or has lapsed, and with `leases_closed` while the leases are closed to
+    /// writes.
     fn fence(&self, lease: &Lease, write: &mut dyn FnMut() -> KernelResult<()>)
         -> KernelResult<()>;
+
+    /// Closes the leases to writes: returns once every write that [`Self::fence`] was running
+    /// has returned, and from then `fence` refuses each write with `leases_closed`, without
+    /// running it, until [`Self::reopen_to_writes`]. Grants, renewals and releases go on.
+    /// Closing leases that are closed changes nothing.
+    fn close_to_writes(&self);
+
+    /// Reopens the leases to writes. Reopening leases that are open changes nothing.
+    fn reopen_to_writes(&self);
 }
 
 impl dyn Leases + '_ {
@@ -122,7 +132,32 @@ fn lost(lease: &Lease) -> KernelError {
     .with_reason(reason_codes::LEASE_LOST)
 }
 
+fn closed(lease: &Lease) -> KernelError {
+    KernelError::conflict(format!(
+        "The leases are closed to writes, so the write to {} is refused.",
+        lease.document
+    ))
+    .with_reason(reason_codes::LEASES_CLOSED)
+}
+
 type Now = Arc<dyn Fn() -> Moment + Send + Sync>;
+
+/// Whether a set of leases is closed to writes, and how many fenced writes are running.
+#[derive(Default)]
+struct Writes {
+    closed: bool,
+    running: usize,
+}
+
+/// One fenced write that is running, counted until it is dropped.
+struct Running<'a>(&'a Grants);
+
+impl Drop for Running<'_> {
+    fn drop(&mut self) {
+        locked(&self.0.writes).running -= 1;
+        self.0.ended.notify_all();
+    }
+}
 
 /// The grant standing on one document, if any.
 type Slot = Arc<Mutex<Option<Lease>>>;
@@ -138,6 +173,9 @@ struct Grants {
     /// How long a grant stands unless renewed, or `None` when grants never lapse.
     term: Option<Duration>,
     now: Now,
+    writes: Mutex<Writes>,
+    /// Told each time a fenced write ends.
+    ended: Condvar,
 }
 
 impl Grants {
@@ -146,7 +184,24 @@ impl Grants {
             slots: Mutex::new(HashMap::new()),
             term,
             now,
+            writes: Mutex::new(Writes::default()),
+            ended: Condvar::new(),
         }
+    }
+
+    fn close_to_writes(&self) {
+        let mut writes = locked(&self.writes);
+        writes.closed = true;
+        while writes.running > 0 {
+            writes = self
+                .ended
+                .wait(writes)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+
+    fn reopen_to_writes(&self) {
+        locked(&self.writes).closed = false;
     }
 
     fn slot(&self, document: &DocumentId) -> Slot {
@@ -230,6 +285,14 @@ impl Grants {
         lease: &Lease,
         write: &mut dyn FnMut() -> KernelResult<()>,
     ) -> KernelResult<()> {
+        let _running = {
+            let mut writes = locked(&self.writes);
+            if writes.closed {
+                return Err(closed(lease));
+            }
+            writes.running += 1;
+            Running(self)
+        };
         let slot = self.slot(&lease.document);
         let mut granted = locked(&slot);
         if self
@@ -316,6 +379,14 @@ macro_rules! grant_methods {
             write: &mut dyn FnMut() -> KernelResult<()>,
         ) -> KernelResult<()> {
             self.grants.fence(lease, write)
+        }
+
+        fn close_to_writes(&self) {
+            self.grants.close_to_writes();
+        }
+
+        fn reopen_to_writes(&self) {
+            self.grants.reopen_to_writes();
         }
     };
 }
@@ -495,6 +566,76 @@ mod tests {
             write(&*leases, &later).unwrap();
             leases.release(&stale).unwrap();
             write(&*leases, &later).unwrap();
+        }
+    }
+
+    fn is_closed(error: &KernelError) -> bool {
+        error.reason_code() == Some(reason_codes::LEASES_CLOSED)
+    }
+
+    /// Leases closed to writes refuse each write unrun and go on granting, renewing and
+    /// releasing, and reopened leases fence writes again under the leases that stood.
+    #[test]
+    fn leases_closed_to_writes_refuse_each_write_until_they_are_reopened() {
+        for (leases, _root) in adapters() {
+            let held = leases
+                .acquire(&document("held"), &engine("a"))
+                .unwrap()
+                .unwrap();
+            leases.close_to_writes();
+            leases.close_to_writes();
+            let mut ran = false;
+            let refused = leases.fenced(&held, || {
+                ran = true;
+                Ok::<_, KernelError>(())
+            });
+            assert!(is_closed(&refused.unwrap_err()));
+            assert!(!ran);
+            let granted = leases
+                .acquire(&document("granted"), &engine("a"))
+                .unwrap()
+                .unwrap();
+            assert!(is_closed(&write(&*leases, &granted).unwrap_err()));
+            assert!(leases.renew(&held).unwrap().is_some());
+            leases.release(&granted).unwrap();
+            leases.reopen_to_writes();
+            leases.reopen_to_writes();
+            write(&*leases, &held).unwrap();
+        }
+    }
+
+    /// Closing leases to writes returns only once a write that was running has returned.
+    #[test]
+    fn closing_leases_to_writes_waits_for_a_running_write() {
+        for (leases, _root) in adapters() {
+            let held = leases
+                .acquire(&document("held"), &engine("a"))
+                .unwrap()
+                .unwrap();
+            let order = Arc::new(Mutex::new(Vec::new()));
+            let (started, has_started) = mpsc::channel();
+            let (resume, resumed) = mpsc::channel::<()>();
+            std::thread::scope(|scope| {
+                let (leases, held, order) = (&leases, &held, &order);
+                scope.spawn(move || {
+                    leases
+                        .fenced(held, || {
+                            started.send(()).unwrap();
+                            resumed.recv().unwrap();
+                            locked(order).push("the write returned");
+                            Ok::<_, KernelError>(())
+                        })
+                        .unwrap();
+                });
+                has_started.recv().unwrap();
+                scope.spawn(move || {
+                    leases.close_to_writes();
+                    locked(order).push("the leases closed");
+                });
+                resume.send(()).unwrap();
+            });
+            assert_eq!(*locked(&order), ["the write returned", "the leases closed"]);
+            assert!(is_closed(&write(&*leases, &held).unwrap_err()));
         }
     }
 

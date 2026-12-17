@@ -26,7 +26,9 @@ const EVIDENCE: &str = "evidence/";
 ///
 /// As a [`WorkingStorage`], its identity is the identity the database was given when it was
 /// created, and its record is kept in the database, in a row no envelope or change-log entry
-/// shares.
+/// shares. Its replacement is a database beside its own, and an adoption replaces the log
+/// documents the database holds with the replacement database's, in the transaction that
+/// replaces its envelopes.
 #[derive(Debug, Clone)]
 pub struct SqliteCollaborationStorage {
     database: Database,
@@ -521,7 +523,13 @@ impl WorkingStorage for SqliteCollaborationStorage {
             if kept != 1 || end.cast_unsigned() != log_end {
                 return Ok(false);
             }
-            for table in ["envelope", "history_block", "change_log"] {
+            for table in [
+                "envelope",
+                "history_block",
+                "change_log",
+                "log_document",
+                "log_record",
+            ] {
                 adopting.execute_batch(&format!(
                     "DELETE FROM main.{table};
                      INSERT INTO main.{table} SELECT * FROM replacement.{table};"

@@ -51,7 +51,43 @@ struct Taken {
 /// The revision a store holds a document at, and the revision a target holds its copy at.
 type Pair = (Revision, Revision);
 
+/// Which of a store and its copy changed a document since a copy between them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LogChanged {
+    /// The store changed the document, and the copy holds it as the cursor names.
+    Store,
+    /// The copy changed the document, and the store holds it as the cursor names.
+    Copy,
+    /// Each changed the document, or the comparison was given no cursor that names it.
+    Both,
+}
+
+/// A document a store and its copy hold differently, and which of them changed it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DifferingLog {
+    pub document: DocumentId,
+    pub changed: LogChanged,
+}
+
 impl LogCursor {
+    /// This cursor as the cursor of a copy the other way: from the copy's target into the
+    /// store.
+    #[must_use]
+    pub fn reversed(&self) -> Self {
+        Self {
+            taken: self
+                .taken
+                .iter()
+                .cloned()
+                .map(|taken| Taken {
+                    revision: taken.copy,
+                    copy: taken.revision,
+                    ..taken
+                })
+                .collect(),
+        }
+    }
+
     fn of(taken: BTreeMap<DocumentId, Pair>) -> Self {
         Self {
             taken: taken
@@ -258,6 +294,60 @@ impl dyn LogStore + '_ {
             }
         }
         Ok(faults)
+    }
+
+    /// Each document this store and `copy` hold differently, by entity and then resource, and
+    /// which of them changed it since the copy `after` is the cursor of. A document is held
+    /// differently when one store lacks it or the two hold other content for it, whatever
+    /// revisions they hold it at.
+    ///
+    /// A store changed a document when it holds the document at another revision than
+    /// `after` names for it, holds a document `after` does not name, or lacks one `after`
+    /// names. A document neither store changed by that rule, and every document when `after`
+    /// is `None`, is reported as changed by both. A document either store cannot read is
+    /// refused with its fault.
+    pub fn compare(
+        &self,
+        copy: &dyn LogStore,
+        after: Option<&LogCursor>,
+    ) -> KernelResult<Vec<DifferingLog>> {
+        let held = revisions(self)?;
+        let kept = revisions(copy)?;
+        let pairs = after.map(LogCursor::pairs).unwrap_or_default();
+        let documents: std::collections::BTreeSet<&DocumentId> =
+            held.keys().chain(kept.keys()).collect();
+        let mut differing = Vec::new();
+        for document in documents {
+            let ours = whole(self, document)?.as_ref().map(Whole::digest);
+            let theirs = whole(copy, document)?.as_ref().map(Whole::digest);
+            if ours == theirs {
+                continue;
+            }
+            let named = pairs.get(document);
+            let store_changed = held.get(document) != named.map(|pair| &pair.0);
+            let copy_changed = kept.get(document) != named.map(|pair| &pair.1);
+            differing.push(DifferingLog {
+                document: document.clone(),
+                changed: match (after, store_changed, copy_changed) {
+                    (Some(_), true, false) => LogChanged::Store,
+                    (Some(_), false, true) => LogChanged::Copy,
+                    _ => LogChanged::Both,
+                },
+            });
+        }
+        Ok(differing)
+    }
+
+    /// Whether the store holds each document at the revision `cursor` names for the store,
+    /// and no document `cursor` does not name. A document the store cannot read is refused
+    /// with its fault.
+    pub fn stands_at(&self, cursor: &LogCursor) -> KernelResult<bool> {
+        let named: BTreeMap<DocumentId, Revision> = cursor
+            .pairs()
+            .into_iter()
+            .map(|(document, pair)| (document, pair.0))
+            .collect();
+        Ok(revisions(self)? == named)
     }
 
     /// Brings `target` to the log documents this store holds, and returns what the copy left.

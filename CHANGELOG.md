@@ -19,6 +19,8 @@
   `WorkspaceOps::contribution`; an application contributes the operations to Clapham through
   `clerkenwell_clapham::Contributor::unattributed`. `codes::category` returns
   `clerkenwell-operations`' `Category`.
+- `Leases` gains `close_to_writes` and `reopen_to_writes`. Leases closed to writes refuse each
+  fenced write with `leases_closed`, once each write that was running has returned.
 - `LogImage` carries the document's next position in `next`, which is past its last record, and
   `create` gives the document that position. `LogImage::past` gives the position one past a list
   of records. `LogStore` gains `entities`, which names each entity the store holds a document
@@ -99,7 +101,18 @@
   keeps them as `workspace.seal` and `workspace.mark` in the root of the workspace's files (#189,
   #190). `FileCollaborationStorage::held_existing` holds a root that exists and refuses one that
   does not. `working_storage_conformance!` and `seal_storage_conformance!` run the rules an
-  adapter of each port passes.
+  adapter of each port passes. A workspace carries its log documents and blobs with its store
+  (#189, #190): `Working` is what a workspace is edited in, with the working storage of its
+  documents, its log documents, its blobs and their leases, and `PortableFiles` names the log
+  store, the blob store and the leases of the files. The seal's digest covers the documents,
+  the log documents and the blobs. `write_files` copies all three, `open` compares the log
+  documents with the store's documents and rebuilds both in one adoption, and `prepare_close`
+  closes the working side's leases to writes. `SqliteWorking` of `clerkenwell-sqlite` is a
+  `Working` whose documents and log documents are held in one database.
+- A log store compares itself with a copy: `compare` reports each log document the two hold
+  differently as a `DifferingLog`, with which of them changed it since a `LogCursor`.
+  `LogCursor::reversed` gives the cursor of a copy the other way, and `stands_at` reports
+  whether a store holds what a cursor names.
 - `CollaborationStores::register_once` registers a store once a caller's preparation succeeds,
   and `unregistered` serves a copy of a store kept in another storage. `CollaborationService`
   gains `name`, `log_end` and `log_cursor`, `close_to_writes`, `reopen_to_writes` and `release`,

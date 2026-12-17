@@ -17,6 +17,7 @@ testing = []
 [dependencies]
 cap-std.workspace = true
 clerkenwell-fs-kernel = { path = "../clerkenwell-fs-kernel" }
+clerkenwell-fs-logs = { path = "../clerkenwell-fs-logs" }
 clerkenwell-store = { path = "../clerkenwell-store" }
 serde.workspace = true
 serde_json.workspace = true
