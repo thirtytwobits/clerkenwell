@@ -9,7 +9,7 @@ use crate::fault::{FaultKind, LogFault};
 use crate::reason_codes::LOG_HELD;
 use crate::types::{LogCommit, LogImage, Position, Revision, StoredRecord, WriteId};
 use crate::LogCursor;
-use clerkenwell_fs_kernel::leases::LeaseHolder;
+use clerkenwell_fs_kernel::leases::{LeaseHolder, Leases};
 use clerkenwell_fs_kernel::DocumentId;
 use serde_json::{json, Value};
 use std::collections::HashSet;
@@ -229,6 +229,66 @@ pub fn a_copy_refuses_a_document_another_holder_holds(from: &dyn Harness, to: &d
 
     copied(&origin, &copy, None);
     assert_same(&origin, &copy, &[&a], "under the holder's own name");
+}
+
+/// A copy that failed after it wrote a document is run again with the cursor it was given,
+/// and leaves the target holding nothing the store does not hold: a document the failed copy
+/// wrote, and the store removed before the copy ran again, is removed.
+pub fn a_copy_run_again_after_it_failed_leaves_nothing_the_store_does_not_hold(
+    from: &dyn Harness,
+    to: &dyn Harness,
+) {
+    let (origin, copy) = (Fixture::new(from), Fixture::new(to));
+    let [a, b] = ["a", "b"].map(document);
+    let at_b = origin.create(&b, &[stored(0, 0, origin.now())]);
+    let first = copied(&origin, &copy, None);
+
+    let at_a = origin.create(&a, &[stored(0, 0, origin.now())]);
+    origin.append(&b, &at_b, &[1]);
+    let other = LeaseHolder::new("other");
+    let held = copy.leases.acquire(&b, &other).unwrap().expect("a lease");
+    let refused = origin.store.copy_to(
+        copy.store.as_ref(),
+        copy.leases.as_ref(),
+        &holder(),
+        Some(&first),
+    );
+    assert_eq!(reason(&refused), Some(LOG_HELD), "{refused:?}");
+    assert_eq!(content(&copy, &a), content(&origin, &a));
+
+    origin
+        .store
+        .remove(&origin.lease(&a), &at_a, &WriteId::new("remove"))
+        .unwrap();
+    copy.leases.release(&held).unwrap();
+    copied(&origin, &copy, Some(&first));
+    assert_same(&origin, &copy, &[&a, &b], "after the copy ran again");
+    assert_eq!(content(&copy, &a), None);
+}
+
+/// A copy that follows a cursor brings back a document of the target that was changed or
+/// removed since the copy the cursor is of, though the store holds the document as it did.
+pub fn a_copy_restores_a_target_changed_since_the_copy_before(
+    from: &dyn Harness,
+    to: &dyn Harness,
+) {
+    let (origin, copy) = (Fixture::new(from), Fixture::new(to));
+    let [a, b, c] = ["a", "b", "c"].map(document);
+    for document in [&a, &b] {
+        origin.create(document, &[stored(0, 0, origin.now())]);
+    }
+    let first = copied(&origin, &copy, None);
+
+    let at = |document: &DocumentId| copy.store.head(document).unwrap().unwrap().revision;
+    copy.append(&a, &at(&a), &[1]);
+    copy.store
+        .remove(&copy.lease(&b), &at(&b), &WriteId::new("remove"))
+        .unwrap();
+    copy.create(&c, &[]);
+    let second = copied(&origin, &copy, Some(&first));
+    assert_same(&origin, &copy, &[&a, &b, &c], "after the second copy");
+    assert_eq!(content(&copy, &c), None);
+    assert_eq!(copied(&origin, &copy, Some(&second)), second);
 }
 
 /// Every change to what a store holds changes its digest: a creation, records, a head, a

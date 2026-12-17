@@ -18,9 +18,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-/// How many documents or records a read takes at once.
-const PAGE: usize = 256;
-
 /// A log document a store holds and cannot read, with why.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnreadableLog {
@@ -28,44 +25,51 @@ pub struct UnreadableLog {
     pub fault: LogFault,
 }
 
-/// The revision each document of a store was at when a copy took it. A copy given the cursor
-/// of the copy before it reads only the documents that are at another revision since.
+/// What a copy left: for each document, the revision the store held it at and the revision the
+/// copy's target then held it at. A copy given the cursor of the copy before it into the same
+/// target reads only the documents either store holds at another revision since.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct LogCursor {
     taken: Vec<Taken>,
 }
 
-/// One document a copy took, and the revision it was at.
+/// One document a copy took: the revision the store held it at, and the revision the target
+/// held the copy at.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Taken {
     entity: String,
     resource: String,
     revision: Revision,
+    copy: Revision,
 }
 
+/// The revision a store holds a document at, and the revision a target holds its copy at.
+type Pair = (Revision, Revision);
+
 impl LogCursor {
-    fn of(taken: BTreeMap<DocumentId, Revision>) -> Self {
+    fn of(taken: BTreeMap<DocumentId, Pair>) -> Self {
         Self {
             taken: taken
                 .into_iter()
-                .map(|(document, revision)| Taken {
+                .map(|(document, (revision, copy))| Taken {
                     entity: document.entity().to_owned(),
                     resource: document.resource().to_owned(),
                     revision,
+                    copy,
                 })
                 .collect(),
         }
     }
 
-    fn revisions(&self) -> BTreeMap<DocumentId, Revision> {
+    fn pairs(&self) -> BTreeMap<DocumentId, Pair> {
         self.taken
             .iter()
             .map(|taken| {
                 (
                     DocumentId::new(&taken.entity, &taken.resource),
-                    taken.revision.clone(),
+                    (taken.revision.clone(), taken.copy.clone()),
                 )
             })
             .collect()
@@ -148,27 +152,14 @@ fn canonical(value: &Value) -> Vec<u8> {
 /// `document` as `store` holds it at one revision, or `None` when the store holds none. A
 /// document that moves on between the read of its head and of its records is read again.
 fn whole(store: &dyn LogStore, document: &DocumentId) -> KernelResult<Option<Whole>> {
-    'document: loop {
+    loop {
         let Some(head) = store.head(document)? else {
             return Ok(None);
         };
-        let mut records = Vec::new();
-        let mut from = Position::FIRST;
-        loop {
-            let page = match store.records(document, &head.revision, from, PAGE) {
-                Ok(page) => page,
-                Err(error) if error.reason_code() == Some(reason_codes::LOG_STALE) => {
-                    continue 'document
-                }
-                Err(error) => return Err(error),
-            };
-            let last = page.last().map(|record| record.position);
-            let full = page.len() == PAGE;
-            records.extend(page);
-            match last {
-                Some(last) if full => from = last.next()?,
-                _ => return Ok(Some(Whole { head, records })),
-            }
+        match store.records(document, &head.revision, Position::FIRST, usize::MAX) {
+            Ok(records) => return Ok(Some(Whole { head, records })),
+            Err(error) if error.reason_code() == Some(reason_codes::LOG_STALE) => {}
+            Err(error) => return Err(error),
         }
     }
 }
@@ -177,16 +168,7 @@ fn whole(store: &dyn LogStore, document: &DocumentId) -> KernelResult<Option<Who
 fn listing(store: &dyn LogStore) -> KernelResult<Vec<Listed>> {
     let mut listed = Vec::new();
     for entity in store.entities()? {
-        let mut after: Option<String> = None;
-        loop {
-            let page = store.list(&entity, after.as_deref(), PAGE)?;
-            let full = page.len() == PAGE;
-            after = page.last().map(|last| last.document.resource().to_owned());
-            listed.extend(page);
-            if !full {
-                break;
-            }
-        }
+        listed.extend(store.list(&entity, None, usize::MAX)?);
     }
     Ok(listed)
 }
@@ -249,21 +231,23 @@ impl dyn LogStore + '_ {
         Ok(unreadable)
     }
 
-    /// Brings `target` to the log documents this store holds, and returns the revision each
-    /// document of this store was at when the copy took it.
+    /// Brings `target` to the log documents this store holds, and returns what the copy left.
     ///
-    /// Given the cursor an earlier copy into `target` returned, the copy reads the documents
-    /// that are at another revision since, and removes from `target` each document this store
-    /// held then and holds no longer. Given none, it reads every document, and removes from
-    /// `target` each document this store does not hold.
+    /// The copy reads each document that this store or `target` holds at a revision other than
+    /// the one `after` names for it, and removes from `target` each document this store does
+    /// not hold. Given no cursor, it reads every document. `after` is the cursor of the copy
+    /// before this one into `target`, or of an earlier one when a copy since has failed: a
+    /// document a failed copy wrote, or that anything else changed in `target`, is at
+    /// another revision there, and is read again.
     ///
     /// A document is written to `target` whole: its format, head and records with their
     /// positions, authors and times, and its next position. A document `target` already
-    /// holds as this store does is left unwritten. The copy writes each document under a lease
+    /// holds as this store does is left unwritten and settled, so what a failed write left
+    /// there is durable when the copy returns. The copy writes each document under a lease
     /// `leases` grants `holder`, and gives the lease back. `leases` are the leases that fence
     /// `target`'s writes. A document another holder holds is refused with `log_held`.
-    /// A document either store cannot read is refused with its fault. A copy that fails is run
-    /// again with the cursor it was given. `target` has no other writer while the copy runs.
+    /// A document either store cannot read is refused with its fault. `target` has no other
+    /// writer while the copy runs.
     pub fn copy_to(
         &self,
         target: &dyn LogStore,
@@ -272,24 +256,24 @@ impl dyn LogStore + '_ {
         after: Option<&LogCursor>,
     ) -> KernelResult<LogCursor> {
         let held = revisions(self)?;
-        let mut taken = after.map(LogCursor::revisions).unwrap_or_default();
-        let mut changed: Vec<DocumentId> = held
+        let kept = revisions(target)?;
+        let mut taken = after.map(LogCursor::pairs).unwrap_or_default();
+        taken.retain(|document, _| held.contains_key(document));
+        let changed: Vec<DocumentId> = held
             .iter()
-            .filter(|(document, revision)| taken.get(document) != Some(revision))
-            .map(|(document, _)| document.clone())
+            .filter(
+                |(document, revision)| match (taken.get(*document), kept.get(*document)) {
+                    (Some((left, copy)), Some(kept)) => left != *revision || copy != kept,
+                    _ => true,
+                },
+            )
+            .map(|(document, _)| document)
+            .chain(kept.keys().filter(|document| !held.contains_key(document)))
+            .cloned()
             .collect();
-        let removed = match after {
-            Some(_) => taken.keys().cloned().collect(),
-            None => revisions(target)?.into_keys().collect::<Vec<_>>(),
-        };
-        changed.extend(
-            removed
-                .into_iter()
-                .filter(|document| !held.contains_key(document)),
-        );
         for document in changed {
             match copy_document(self, target, leases, holder, &document)? {
-                Some(revision) => taken.insert(document, revision),
+                Some(pair) => taken.insert(document, pair),
                 None => taken.remove(&document),
             };
         }
@@ -298,19 +282,22 @@ impl dyn LogStore + '_ {
 }
 
 /// Brings `document` in `target` to what `source` holds for it, and returns the revision
-/// `source` held it at, or `None` when `source` holds none.
+/// each holds it at, or `None` when `source` holds none.
 fn copy_document(
     source: &dyn LogStore,
     target: &dyn LogStore,
     leases: &dyn Leases,
     holder: &LeaseHolder,
     document: &DocumentId,
-) -> KernelResult<Option<Revision>> {
+) -> KernelResult<Option<Pair>> {
     let from = whole(source, document)?;
     let to = whole(target, document)?;
     let digest = from.as_ref().map(Whole::digest);
     if digest == to.as_ref().map(Whole::digest) {
-        return Ok(from.map(|from| from.head.revision));
+        target.settle(document)?;
+        return Ok(from
+            .zip(to)
+            .map(|(from, to)| (from.head.revision, to.head.revision)));
     }
     let lease = leases.acquire(document, holder)?.ok_or_else(|| {
         KernelError::conflict(format!(
@@ -318,32 +305,31 @@ fn copy_document(
         ))
         .with_reason(reason_codes::LOG_HELD)
     })?;
-    let written: KernelResult<()> = (|| {
+    let written: KernelResult<Option<Revision>> = (|| {
         let image = from
             .as_ref()
             .zip(digest.as_ref())
             .map(|(from, digest)| from.image(WriteId::new(format!("copy {digest}"))));
-        match (image, &to) {
-            (None, None) => {}
-            (Some(image), None) => {
-                target.create(&lease, &image)?;
-            }
+        Ok(match (image, &to) {
+            (None, None) => None,
+            (Some(image), None) => Some(target.create(&lease, &image)?),
             // A replacement keeps a next position beyond the image's, so a document that
             // is ahead of the image is removed and created.
             (Some(image), Some(to)) if to.head.next <= image.next => {
-                target.replace(&lease, &to.head.revision, &image)?;
+                Some(target.replace(&lease, &to.head.revision, &image)?)
             }
             (image, Some(to)) => {
                 let id = WriteId::new(format!("copy over {}", to.head.revision));
                 target.remove(&lease, &to.head.revision, &id)?;
-                if let Some(image) = image {
-                    target.create(&lease, &image)?;
+                match image {
+                    Some(image) => Some(target.create(&lease, &image)?),
+                    None => None,
                 }
             }
-        }
-        Ok(())
+        })
     })();
     let released = leases.release(&lease);
-    written.and(released)?;
-    Ok(from.map(|from| from.head.revision))
+    let copy = written?;
+    released?;
+    Ok(from.map(|from| from.head.revision).zip(copy))
 }

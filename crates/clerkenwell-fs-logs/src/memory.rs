@@ -340,6 +340,10 @@ impl LogStore for MemoryLogStore {
             .collect())
     }
 
+    fn settle(&self, _document: &DocumentId) -> KernelResult<()> {
+        Ok(())
+    }
+
     fn entities(&self) -> KernelResult<Vec<String>> {
         let mut entities: Vec<String> = locked(&self.slots)
             .iter()

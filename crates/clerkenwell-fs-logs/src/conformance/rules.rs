@@ -851,6 +851,26 @@ pub fn reads_change_nothing(harness: &dyn Harness) {
     fixture.append(&document, &revision, &[3]);
 }
 
+/// Settling a document changes nothing the store holds: the document stays at the revision a
+/// write names, and a document the store does not hold stays absent.
+pub fn settling_a_document_changes_nothing(harness: &dyn Harness) {
+    let fixture = Fixture::new(harness);
+    let (document, revision) = with_one_record(&fixture, "a");
+    let before = fixture.snapshot(&document);
+    let absent = super::document("absent");
+    for _ in 0..2 {
+        fixture.store.settle(&document).unwrap();
+        fixture.store.settle(&absent).unwrap();
+        fixture
+            .store
+            .settle(&DocumentId::new("Unknown", "a"))
+            .unwrap();
+    }
+    assert_eq!(fixture.snapshot(&document), before);
+    assert_eq!(fixture.store.head(&absent).unwrap(), None);
+    fixture.append(&document, &revision, &[1]);
+}
+
 /// The store returns a record's blob references as they were written, and never consults a
 /// blob store.
 pub fn blob_references_are_returned_as_stored(harness: &dyn Harness) {

@@ -216,14 +216,19 @@ A log store reports three things over all its documents:
   keeps them. A document the store cannot read is refused with its fault.
 - `unreadable` reads every document whole and reports each the store cannot read, with its fault.
 - `copy_to` brings another log store to the documents this store holds, and returns a `LogCursor`:
-  the revision each document was at when the copy took it. A copy given the cursor of the copy
-  before it reads the documents that are at another revision since, and removes from the target
-  each document the store held then and holds no longer. A copy given none reads every document
-  and removes from the target each the store does not hold. A document is written whole, with its
-  records' positions, authors and times and its next position, under a lease the target's leases
-  grant the copy's holder. A document another holder holds is refused with `log_held`, and a
-  document either store cannot read with its fault. The target has no other writer while the copy
-  runs.
+  for each document, the revision the store held it at and the revision the target then held its
+  copy at. A copy given a cursor reads the documents either store holds at another revision since,
+  so it brings back a document that anything changed in the target, and one that a copy that
+  failed wrote. A copy given none reads every document. Every copy removes from the target each
+  document the store does not hold. A document is written whole, with its records' positions,
+  authors and times and its next position, under a lease the target's leases grant the copy's
+  holder. A document the target already holds as the store does is settled. A document another
+  holder holds is refused with `log_held`, and a document either store cannot read with its fault.
+  The target has no other writer while the copy runs.
+
+`settle` makes durable what a store holds for a document and changes nothing the store holds.
+`FileLogStore` syncs the document's files and directory, and refuses a document a write left for
+recovery to finish.
 
 `MemoryLogStore` keeps log documents in memory, `FileLogStore` as files people can read and
 edit, and `SqliteLogStore`, of `clerkenwell-sqlite`, as rows of a SQLite database. Every adapter

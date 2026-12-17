@@ -1052,6 +1052,36 @@ mod files {
         assert_eq!(setup.payloads(&document), payloads(&[1, 2, 3]));
     }
 
+    /// A copy does not report a target document as copied while a write left the document for
+    /// recovery to finish: the copy is refused until the store is opened again, though the
+    /// target's files hold what the store holds.
+    #[test]
+    fn a_copy_is_refused_while_a_target_document_awaits_recovery() {
+        let mut setup = Setup::new();
+        let origin = MemoryLogStore::new(setup.leases.clone(), Setup::clock(&setup.wall));
+        let document = document("a");
+        let image = LogImage {
+            id: WriteId::new("create"),
+            format: 1,
+            head: Value::Null,
+            records: Vec::new(),
+            next: Position::FIRST,
+        };
+        origin.create(&setup.lease(&document), &image).unwrap();
+        let origin: &dyn LogStore = &origin;
+        let holder = LeaseHolder::new("test");
+        let copy = |setup: &Setup| {
+            let target: &dyn LogStore = &setup.store;
+            origin.copy_to(target, setup.leases.as_ref(), &holder, None)
+        };
+        let first = copy(&setup).unwrap();
+
+        locked(&setup.store.stopped).insert(document.clone());
+        assert_eq!(copy(&setup).unwrap_err().code, "internal_error");
+        setup.reopen();
+        assert_eq!(copy(&setup).unwrap(), first);
+    }
+
     /// `entities` finds a document by the entries of its directory. It reads no log file, names
     /// the entity of a document that lacks its head file, and passes over a document directory
     /// that holds neither file.

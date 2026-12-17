@@ -607,6 +607,10 @@ impl LogStore for SqliteLogStore {
         records(&reading, held.incarnation, from, limit).map_err(|fault| fault.error(document))
     }
 
+    fn settle(&self, _document: &DocumentId) -> KernelResult<()> {
+        Ok(())
+    }
+
     fn entities(&self) -> KernelResult<Vec<String>> {
         self.database
             .connection()

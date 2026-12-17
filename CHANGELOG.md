@@ -22,7 +22,7 @@
 - `LogImage` carries the document's next position in `next`, which is past its last record, and
   `create` gives the document that position. `LogImage::past` gives the position one past a list
   of records. `LogStore` gains `entities`, which names each entity the store holds a document
-  of. The conformance rule `an_image_sets_the_next_position_one_past_its_highest` is
+  of, and `settle`, which makes durable what the store holds for a document. The conformance rule `an_image_sets_the_next_position_one_past_its_highest` is
   `an_image_sets_the_next_position`.
 - `CollaborationStoragePort` gains `entities`, which names each entity the port keeps an
   envelope of, and `settle`, which makes durable what the port holds for a document. An
@@ -50,7 +50,8 @@
 - A log store reports `digest`, one value for the log documents it holds, and `unreadable`, each
   document it cannot read. `copy_to` brings another log store to the documents the store holds,
   from memory, files or a SQLite database into any of them, and returns the `LogCursor` the next
-  copy follows. `log_copy_conformance!` runs the rules of the three over a pair of adapters, and
+  copy follows. A copy brings back a document that anything changed in its target since the copy
+  before it. `log_copy_conformance!` runs the rules of the three over a pair of adapters, and
   `conformance::MemoryHarness` builds a `MemoryLogStore` for the pair (#189, #190).
 - `CollaborationService::verify_storage` reports each document a store's storage holds that is
   not whole (#231): an envelope or a tombstone the store does not read, or a journal that names

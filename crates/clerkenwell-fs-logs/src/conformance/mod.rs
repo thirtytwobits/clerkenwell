@@ -91,6 +91,7 @@ macro_rules! log_store_conformance {
             list_pages_an_entitys_documents_in_resource_order,
             an_empty_page_is_invalid,
             reads_change_nothing,
+            settling_a_document_changes_nothing,
             blob_references_are_returned_as_stored,
         );
         #[test]
@@ -131,6 +132,8 @@ macro_rules! log_copy_conformance {
             a_copy_brings_back_a_document_that_is_ahead_of_the_stores,
             a_copy_without_a_cursor_removes_what_the_store_does_not_hold,
             a_copy_refuses_a_document_another_holder_holds,
+            a_copy_run_again_after_it_failed_leaves_nothing_the_store_does_not_hold,
+            a_copy_restores_a_target_changed_since_the_copy_before,
             every_change_to_what_a_store_holds_changes_its_digest,
         );
     };
@@ -378,6 +381,10 @@ mod tests {
 
         fn entities(&self) -> KernelResult<Vec<String>> {
             self.inner.entities()
+        }
+
+        fn settle(&self, document: &DocumentId) -> KernelResult<()> {
+            self.inner.settle(document)
         }
 
         fn list(
