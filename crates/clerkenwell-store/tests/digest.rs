@@ -8,9 +8,14 @@ use std::collections::HashSet;
 use std::num::NonZeroUsize;
 
 use clerkenwell_events::{ActorKind, Principal};
+use clerkenwell_schema::GeneratedCollaborationEntitySpec;
 use clerkenwell_store::testing::MemoryStorage;
-use clerkenwell_store::{CollaborationService, ProposalDraft, StoreDigest};
+use clerkenwell_store::{
+    CollaborationDocumentId, CollaborationService, CollaborationStoragePort, ProposalDraft,
+    StoreDigest,
+};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use support::{
     accept, create, edit, key, note, open, operator, rewrite, Renamed, NOTE_PLAN, PLANS, POLICY,
 };
@@ -248,5 +253,131 @@ fn an_envelope_that_names_no_document_is_reported() {
         let refusal = refused.expect_err("a damaged envelope is reported");
         let code = refusal.data.as_ref().and_then(|data| data["code"].as_str());
         assert_eq!(code, Some("collaboration_state_corrupt"), "{refusal:?}");
+    }
+}
+
+/// A second entity, whose documents are laid out as notes are.
+static TASK_PLAN: GeneratedCollaborationEntitySpec = GeneratedCollaborationEntitySpec {
+    name: "Task",
+    id_field: NOTE_PLAN.id_field,
+    schema_version: NOTE_PLAN.schema_version,
+    authoring_projection: "tasks.authoringState",
+    authoring_document: None,
+    authoring_store_params: &[],
+    import_mutation: "task.importUpdate",
+    root_container: NOTE_PLAN.root_container,
+    fields: NOTE_PLAN.fields,
+};
+
+static NOTES_AND_TASKS: &[GeneratedCollaborationEntitySpec] = &[NOTE_PLAN, TASK_PLAN];
+
+/// Which of a document's names a list of documents gives, and whether each
+/// name follows its length.
+#[derive(Clone, Copy)]
+struct Form {
+    entity: bool,
+    resource_id: bool,
+    lengths: bool,
+}
+
+/// The documented form of a document's part of the list.
+const DOCUMENTED: Form = Form {
+    entity: true,
+    resource_id: true,
+    lengths: true,
+};
+
+/// The SHA-256, in lowercase hex, of the list of `documents` in the order
+/// given: for each, the names `form` gives and the SHA-256 of the envelope
+/// `storage` holds of it.
+fn listed(storage: &MemoryStorage, documents: &[&CollaborationDocumentId], form: Form) -> String {
+    let mut list = Vec::new();
+    for document in documents {
+        let names = [
+            (form.entity, document.entity.as_str()),
+            (form.resource_id, document.resource_id.as_str()),
+        ];
+        for (_, name) in names.into_iter().filter(|(given, _)| *given) {
+            if form.lengths {
+                list.extend((name.len() as u64).to_le_bytes());
+            }
+            list.extend(name.as_bytes());
+        }
+        let stored = storage
+            .read(&storage.source(document))
+            .unwrap()
+            .expect("the document's envelope");
+        list.extend(Sha256::digest(&stored.bytes));
+    }
+    Sha256::digest(&list)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+/// A store's digest has the form `digest_of_storage` documents: the SHA-256,
+/// in lowercase hex, of a list of the store's documents in order of entity
+/// and then resource id, where a document's part of the list is its entity,
+/// its resource id and the SHA-256 of its stored envelope, each name after
+/// its length in bytes as a little-endian `u64`.
+///
+/// The test computes that value from the envelopes the storage holds, and
+/// requires the digest computed from storage and the digest the service
+/// keeps to equal it. The documents are created in another order than the
+/// documented one, and the order by entity and then resource id differs
+/// from the order by resource id and then entity. The test also requires
+/// the digest to differ from the value of each list that leaves out the
+/// entity, the resource id or the lengths, and of each list in another
+/// order.
+#[test]
+fn a_digest_has_its_documented_form() {
+    let storage = MemoryStorage::default();
+    let service = CollaborationService::new(
+        storage.clone(),
+        NOTES_AND_TASKS,
+        POLICY,
+        key(),
+        clerkenwell_store::WallClock::new(|| std::time::UNIX_EPOCH),
+        "notes",
+    );
+    let task = CollaborationDocumentId::new("Task", "a");
+    service
+        .bootstrap(
+            &TASK_PLAN,
+            &task,
+            &json!({ "note_id": "a", "body": "Seeded.", "etag": "" }),
+            accept,
+        )
+        .expect("bootstrap");
+    create(&service, "b");
+    create(&service, "a");
+    let (first, second) = (note("a"), note("b"));
+    let documented = [&first, &second, &task];
+
+    let digest = service.digest_of_storage().expect("a digest");
+
+    assert_eq!(digest, listed(&storage, &documented, DOCUMENTED));
+    assert_eq!(kept(&service), digest);
+    let partial = [
+        Form {
+            entity: false,
+            ..DOCUMENTED
+        },
+        Form {
+            resource_id: false,
+            ..DOCUMENTED
+        },
+        Form {
+            lengths: false,
+            ..DOCUMENTED
+        },
+    ];
+    for form in partial {
+        assert_ne!(digest, listed(&storage, &documented, form));
+    }
+    let created = [&task, &second, &first];
+    let by_resource_id = [&first, &task, &second];
+    for order in [created, by_resource_id] {
+        assert_ne!(digest, listed(&storage, &order, DOCUMENTED));
     }
 }
