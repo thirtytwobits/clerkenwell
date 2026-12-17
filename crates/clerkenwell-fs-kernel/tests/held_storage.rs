@@ -74,3 +74,20 @@ fn a_hold_adds_no_file_to_the_root() {
     let read = held.read(&held.source(&document)).unwrap();
     assert_eq!(read.expect("the envelope").bytes, b"kept");
 }
+
+/// A hold that takes only a root that exists refuses a root that does not exist and leaves it
+/// absent, and holds a root that exists against a second hold.
+#[test]
+fn a_hold_of_an_existing_root_does_not_make_the_root() {
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path().join("store");
+
+    assert!(storage(&root).held_existing().is_err());
+    assert!(!root.exists());
+
+    std::fs::create_dir(&root).unwrap();
+    let held = storage(&root).held_existing().unwrap();
+    let refused = storage(&root).held().unwrap_err();
+    assert!(is_held(&refused), "{refused:#}");
+    drop(held);
+}

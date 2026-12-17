@@ -416,7 +416,7 @@ fn a_writer_override_requires_review_and_acceptance_preserves_the_field_conflict
     );
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn the_proposals_projection_observes_changes_after_its_snapshot_and_ends_at_recreation() {
     use std::time::Duration;
     let (_, s, doc) = seeded();

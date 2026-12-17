@@ -1495,7 +1495,7 @@ fn shifting_a_positional_list_attributes_changes_to_the_selected_descendant() {
     }
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_resumed_watch_reads_a_long_backlog_in_bounded_batches() {
     let storage = MemoryStorage::default();
     let (writer, doc, ..) = initialise(&storage);

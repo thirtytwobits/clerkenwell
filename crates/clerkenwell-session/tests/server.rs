@@ -2,8 +2,9 @@
 
 use std::future::Future;
 use std::pin::pin;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Waker};
+use std::time::Duration;
 
 use clerkenwell_events::{ActorKind, Principal};
 use clerkenwell_schema::{
@@ -21,8 +22,8 @@ use clerkenwell_session::transport::{
 use clerkenwell_session::{
     command_reply, decode_request, deliver_announcement, publish, publish_command, resync_all,
     run_command, serve, serve_request, Accepted, Announced, Caller, ConnectionId, Held,
-    ModificationCounter, Modified, NumberedSnapshot, ProjectionFailure, ProjectionHost,
-    ProjectionRefusal, ProjectionRegistry, ProjectionReply, ProjectionRequest,
+    ModificationCounter, Modified, MonotonicClock, NumberedSnapshot, ProjectionFailure,
+    ProjectionHost, ProjectionRefusal, ProjectionRegistry, ProjectionReply, ProjectionRequest,
     ProjectionSubscription, ProjectionSubscriptions, RanCommand,
 };
 use serde_json::{json, Value};
@@ -140,6 +141,11 @@ struct Notes {
     subscriptions: Mutex<ProjectionSubscriptions<Value, Held<String>>>,
     title: Mutex<String>,
     modifications: ModificationCounter,
+    /// The time the host's clock reads.
+    now: Arc<Mutex<Duration>>,
+    clock: MonotonicClock,
+    /// How long the next mutation takes on the host's clock.
+    mutation_takes: Mutex<Duration>,
     refusal: Option<ProjectionRefusal>,
     mutations_run: Mutex<usize>,
     /// The principal each mutation was made as, in order.
@@ -164,10 +170,15 @@ fn connection(id: &str) -> Mutex<ProjectionSubscriptions<Value, Held<String>>> {
 
 impl Notes {
     fn new() -> Self {
+        let now = Arc::new(Mutex::new(Duration::ZERO));
+        let read = Arc::clone(&now);
         Self {
             subscriptions: connection("reader"),
             title: Mutex::new("Shopping".to_owned()),
             modifications: ModificationCounter::default(),
+            now,
+            clock: MonotonicClock::new(move || *read.lock().expect("the time")),
+            mutation_takes: Mutex::new(Duration::ZERO),
             refusal: None,
             mutations_run: Mutex::new(0),
             mutated_by: Mutex::new(Vec::new()),
@@ -231,6 +242,10 @@ impl ProjectionHost for Notes {
         &self.modifications
     }
 
+    fn clock(&self) -> &MonotonicClock {
+        &self.clock
+    }
+
     fn snapshot(
         &self,
         _caller: &Caller,
@@ -264,6 +279,7 @@ impl ProjectionHost for Notes {
         params: Value,
     ) -> impl Future<Output = Result<Modified<Value>, Failure>> + Send {
         let principal = caller.principal();
+        *self.now.lock().expect("the time") += *self.mutation_takes.lock().expect("a duration");
         *self.mutations_run.lock().expect("count") += 1;
         self.mutated_by
             .lock()
@@ -890,6 +906,33 @@ fn a_method_is_served_as_the_request_it_names() {
         .expect("subscriptions")
         .get(accepted.subscription_id)
         .is_some());
+}
+
+/// A mutation is recorded as taking the time that passes on the host's clock
+/// while the session serves it.
+#[test]
+fn a_mutation_is_recorded_as_taking_the_time_that_passes_on_the_hosts_clock() {
+    let host = Notes::new();
+    let (longer, shorter) = (Duration::from_millis(7), Duration::from_micros(3_500));
+
+    *host.mutation_takes.lock().expect("a duration") = longer;
+    rename(&host, "Errands");
+    *host.mutation_takes.lock().expect("a duration") = shorter;
+    rename(&host, "Chores");
+
+    let diagnostics = host
+        .subscriptions
+        .lock()
+        .expect("subscriptions")
+        .diagnostics();
+    assert_eq!(
+        Duration::from_micros(diagnostics.mutation_latency_micros_total),
+        longer + shorter
+    );
+    assert_eq!(
+        Duration::from_micros(diagnostics.mutation_latency_micros_max),
+        longer
+    );
 }
 
 #[test]

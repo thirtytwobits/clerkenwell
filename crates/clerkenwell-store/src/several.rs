@@ -272,7 +272,7 @@ impl CollaborationStoragePort for ChangeStorage {
         &self,
         document: &CollaborationDocumentId,
         digest: [u8; 32],
-    ) -> StoreResult<Vec<u8>> {
+    ) -> StoreResult<Option<Vec<u8>>> {
         let writes = self.writes();
         if let Some(place) = writes.places.get(&self.storage.source(document)) {
             if let Some((_, bytes)) = writes.written[*place]
@@ -280,12 +280,12 @@ impl CollaborationStoragePort for ChangeStorage {
                 .iter()
                 .find(|(key, _)| *key == digest)
             {
-                return Ok(bytes.clone());
+                return Ok(Some(bytes.clone()));
             }
         }
         drop(writes);
         if let Some(bytes) = self.history.get(&(document.clone(), digest)) {
-            return Ok(bytes.clone());
+            return Ok(Some(bytes.clone()));
         }
         self.storage.history_block(document, digest)
     }
@@ -346,6 +346,7 @@ impl CollaborationService {
         documents: &[CollaborationDocumentId],
         work: impl Fn(&CollaborationService) -> Result<T, E>,
     ) -> Result<T, E> {
+        let _admitted = self.admission.admit()?;
         let sources: Vec<_> = documents
             .iter()
             .map(|doc| self.storage.source(doc))

@@ -16,7 +16,7 @@ use clerkenwell_axum::RpcFailure;
 use clerkenwell_events::{ActorKind, ChangeEvent, Principal};
 use clerkenwell_session::transport::ProjectionErrorCode;
 use clerkenwell_session::{
-    AuthoringStates, Caller, Held, ModificationCounter, Modified, NumberedSnapshot,
+    AuthoringStates, Caller, Held, ModificationCounter, Modified, MonotonicClock, NumberedSnapshot,
     ProjectionFailure, ProjectionHost, ProjectionRefusal, ProjectionRegistry,
     ProjectionSubscription,
 };
@@ -69,12 +69,14 @@ pub struct NotesServer {
     service: CollaborationService,
     authoring: AuthoringStates,
     modifications: Arc<ModificationCounter>,
+    clock: MonotonicClock,
     created: AtomicU64,
 }
 
 impl NotesServer {
-    /// Notes kept in a new store, which reads the time from `clock`.
-    pub fn new(clock: WallClock) -> Self {
+    /// Notes kept in a new store, which reads the time from `clock`. A session
+    /// measures how long each mutation takes by `monotonic`.
+    pub fn new(clock: WallClock, monotonic: MonotonicClock) -> Self {
         let stores = CollaborationStores::new(
             GENERATED_COLLABORATION_SPECS,
             COMMIT_POLICY,
@@ -91,6 +93,7 @@ impl NotesServer {
                 Some(NOTES_STORE.to_owned())
             }),
             modifications,
+            clock: monotonic,
             created: AtomicU64::new(1),
         }
     }
@@ -211,6 +214,10 @@ impl ProjectionHost for NotesServer {
 
     fn modifications(&self) -> &ModificationCounter {
         &self.modifications
+    }
+
+    fn clock(&self) -> &MonotonicClock {
+        &self.clock
     }
 
     fn describe_stored(&self, event: &ChangeEvent) -> Option<(&'static [&'static str], ())> {

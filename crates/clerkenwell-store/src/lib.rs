@@ -30,13 +30,14 @@
 
 mod change_log;
 pub mod clock;
-pub use clock::WallClock;
+pub use clock::{Pause, WallClock};
 mod copy;
 mod digest;
 pub use digest::StoreDigest;
 #[cfg(any(test, feature = "conformance"))]
 pub mod conformance;
 pub use change_log::{StoreChange, StoreWatch};
+mod admission;
 mod envelope;
 mod history;
 pub use history::{ChangePage, DocumentWatch};
@@ -51,7 +52,8 @@ mod error;
 mod peers;
 mod portable;
 pub use portable::{
-    PortableAgreement, PortableStatus, PortableStorage, PortableStore, WorkingStorage,
+    PortableAgreement, PortableCloseFailure, PortableRefusal, PortableStatus, PortableStorage,
+    PortableStore, PreparedClose, WorkingStorage,
 };
 mod proposals;
 pub use proposals::{
@@ -60,7 +62,9 @@ pub use proposals::{
 mod residency;
 mod revert;
 mod several;
+mod soundness;
 pub use revert::CollaborationRevert;
+pub use soundness::{DocumentFault, JournalBlock, UnsoundDocument};
 mod version;
 
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
@@ -800,14 +804,18 @@ pub trait CollaborationStoragePort: std::fmt::Debug + Send + Sync {
         sources.iter().map(|source| self.read(source)).collect()
     }
 
-    /// The immutable blocks in request order. Every block must exist.
+    /// The immutable blocks in request order. A request for a block the
+    /// port does not hold is an error.
     fn history_blocks(
         &self,
         requests: &[(&CollaborationDocumentId, [u8; 32])],
     ) -> StoreResult<Vec<Vec<u8>>> {
         requests
             .iter()
-            .map(|(doc, digest)| self.history_block(doc, *digest))
+            .map(|(doc, digest)| {
+                self.history_block(doc, *digest)?
+                    .ok_or_else(|| missing_block(doc))
+            })
             .collect()
     }
 
@@ -874,13 +882,14 @@ pub trait CollaborationStoragePort: std::fmt::Debug + Send + Sync {
         bytes: &[u8],
     ) -> StoreResult<()>;
 
-    /// Reads an immutable journal block staged for `document`, reachable
-    /// from a published head. A block that was never staged is an error.
+    /// The immutable journal block staged for `document` under `digest`, or
+    /// `None` when the port holds no such block. An error is a failure to
+    /// read, which says nothing of whether the port holds the block.
     fn history_block(
         &self,
         document: &CollaborationDocumentId,
         digest: [u8; 32],
-    ) -> StoreResult<Vec<u8>>;
+    ) -> StoreResult<Option<Vec<u8>>>;
 
     /// Keeps `bytes`, read as `document`'s envelope, as evidence under
     /// `label`, and returns where, as the port names places.
@@ -952,7 +961,7 @@ pub struct CommitPolicy {
     /// Commits an import attempts before it is refused as contended.
     pub attempts: NonZeroU32,
     /// The bound on the pause before an import's second attempt. Each later
-    /// bound doubles, and each pause is a random fraction of its bound.
+    /// bound doubles, and the service's [`Pause`] waits within each bound.
     pub backoff: Duration,
     /// The proposal policy of a document the service creates. The document
     /// keeps the policy until `set_proposal_policy` gives it another.
@@ -970,6 +979,9 @@ pub struct CollaborationService {
     policy: CommitPolicy,
     key: PeerKey,
     clock: WallClock,
+    pause: Pause,
+    /// Whether the store admits writes, shared by every clone.
+    admission: Arc<admission::Admission>,
     counters: Arc<CollaborationRuntimeCounters>,
     changes: Arc<ChangeFeed>,
     source: Arc<str>,
@@ -995,6 +1007,7 @@ pub struct CollaborationStores {
     policy: CommitPolicy,
     key: PeerKey,
     clock: WallClock,
+    pause: Pause,
     counters: Arc<CollaborationRuntimeCounters>,
     changes: Arc<ChangeFeed>,
     stores: Arc<RwLock<BTreeMap<String, CollaborationService>>>,
@@ -1032,10 +1045,17 @@ impl CollaborationStores {
             policy,
             key,
             clock,
+            pause: Pause::default(),
             counters: Arc::new(CollaborationRuntimeCounters::default()),
             changes: Arc::new(ChangeFeed::default()),
             stores: Arc::default(),
         }
+    }
+
+    /// The set, whose stores registered from now on wait by `pause` before
+    /// they try a contended commit again.
+    pub fn with_pause(self, pause: Pause) -> Self {
+        Self { pause, ..self }
     }
 
     /// Registers `storage` as the store named `name`, and refuses a name the
@@ -1054,25 +1074,25 @@ impl CollaborationStores {
         name: &str,
         storage: Arc<dyn CollaborationStoragePort>,
     ) -> StoreResult<CollaborationService> {
-        self.register_once(name, storage, || Ok(()))
+        self.register_once(name, storage, || Ok::<_, StoreError>(()))
     }
 
     /// Registers `storage` as the store `name` once `prepared` has succeeded,
     /// and refuses a name the set already holds without running `prepared`.
     /// The set gives the name to no other store, and the store to no caller,
     /// until `prepared` has returned. `prepared` does not use the set.
-    fn register_once(
+    fn register_once<E: From<StoreError>>(
         &self,
         name: &str,
         storage: Arc<dyn CollaborationStoragePort>,
-        prepared: impl FnOnce() -> StoreResult<()>,
-    ) -> StoreResult<CollaborationService> {
+        prepared: impl FnOnce() -> Result<(), E>,
+    ) -> Result<CollaborationService, E> {
         let mut stores = self
             .stores
             .write()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         if stores.contains_key(name) {
-            return Err(registered(name));
+            return Err(registered(name).into());
         }
         prepared()?;
         let service = self.service(name, storage);
@@ -1117,6 +1137,7 @@ impl CollaborationStores {
             },
             name.to_string(),
         )
+        .with_pause(self.pause.clone())
     }
 
     /// The store registered as `name`.
@@ -1199,6 +1220,8 @@ impl CollaborationService {
             policy,
             key,
             clock,
+            pause: Pause::default(),
+            admission: Arc::default(),
             journal_wake: tokio::sync::watch::channel(()).0,
             digests: Default::default(),
             presence: Default::default(),
@@ -1242,6 +1265,12 @@ impl CollaborationService {
         &self.changes
     }
 
+    /// The service, waiting by `pause` before it tries a contended commit
+    /// again.
+    pub fn with_pause(self, pause: Pause) -> Self {
+        Self { pause, ..self }
+    }
+
     /// Binds the calling request's trace context to writes through this handle.
     pub fn with_traceparent(&self, traceparent: impl Into<String>) -> Self {
         Self {
@@ -1262,7 +1291,7 @@ impl CollaborationService {
             Uuid::new_v4().to_string(),
             self.source.as_ref(),
             kind,
-            format!("{:.3}", jiff::Timestamp::now()),
+            format!("{:.3}", self.clock.utc()),
             generation,
             actor,
             ChangeData {
@@ -1332,6 +1361,7 @@ impl CollaborationService {
 
     /// Starts history at an existing document's accepted generation. Earlier attribution is unknown.
     pub fn initialise_history(&self, doc: &CollaborationDocumentId) -> StoreResult<()> {
+        let _admitted = self.admission.admit()?;
         loop {
             let read = self.read_envelope(doc)?.ok_or_else(|| missing_state(doc))?;
             if read.envelope.history.is_some() {
@@ -1542,6 +1572,7 @@ impl CollaborationService {
         &self,
         envelope: DurableCollaborationEnvelope,
     ) -> StoreResult<DurableCollaborationEnvelope> {
+        let _admitted = self.admission.admit()?;
         let document =
             CollaborationDocumentId::new(envelope.entity.clone(), envelope.resource_id.clone());
         loop {
@@ -1624,14 +1655,7 @@ impl CollaborationService {
         document: &CollaborationDocumentId,
         envelope: &DurableCollaborationEnvelope,
     ) -> StoreResult<BTreeMap<u64, u64>> {
-        if let Some(node) = &envelope.history {
-            self.validate_live_head(
-                document,
-                node,
-                Some((&envelope.incarnation, envelope.generation)),
-            )?;
-        }
-        validate_checkpoint(document, envelope)
+        self.journals().validate_envelope(document, envelope)
     }
 
     /// The replica of the document `resident` holds, built once.
@@ -1670,6 +1694,7 @@ impl CollaborationService {
         journalled: &[JournalPosition],
         blocks: &[HistoryBlock],
     ) -> StoreResult<Option<Arc<Resident>>> {
+        let _admitted = self.admission.admit()?;
         let peers = self.validate_envelope(document, envelope)?;
         let bytes = encode_envelope(envelope)?;
         let Some(version) = write_one(
@@ -1692,6 +1717,7 @@ impl CollaborationService {
     /// Removes `document`'s envelope if its stored version is still
     /// `expected`, and stops holding it.
     fn remove(&self, document: &CollaborationDocumentId, expected: &str) -> StoreResult<bool> {
+        let _admitted = self.admission.admit()?;
         let removed = self.storage.compare_and_remove(document, expected)?;
         if removed {
             self.residency.forget(&self.storage.source(document));
@@ -2066,6 +2092,7 @@ impl CollaborationService {
         request: CollaborationImportRequest,
         validate: impl Fn(&CollaborationCandidate<'_>) -> Result<(), E>,
     ) -> Result<CollaborationImportResult, E> {
+        let _admitted = self.admission.admit()?;
         self.import_recognising(plan, request, Retried::ByUpdate, validate)
     }
 
@@ -2082,6 +2109,7 @@ impl CollaborationService {
         update: impl Into<CollaborationImportUpdate>,
         validate: impl Fn(&CollaborationCandidate<'_>) -> Result<(), E>,
     ) -> Result<CollaborationImportResult, E> {
+        let _admitted = self.admission.admit()?;
         let mut update = update.into();
         let Ok(schema_version) = u32::try_from(update.collaboration_schema_version) else {
             let error = unsupported_schema_version(
@@ -2228,6 +2256,7 @@ impl CollaborationService {
         creation: CollaborationDocumentCreation,
         validate: impl Fn(&CollaborationCandidate<'_>) -> Result<(), E>,
     ) -> Result<CollaborationImportResult, E> {
+        let _admitted = self.admission.admit()?;
         let mut request = CollaborationImportRequest {
             document: creation.document,
             schema_version: plan.schema_version,
@@ -2283,6 +2312,7 @@ impl CollaborationService {
         edit: CollaborationDocumentEdit,
         validate: impl Fn(&CollaborationCandidate<'_>) -> Result<(), E>,
     ) -> Result<CollaborationImportResult, E> {
+        let _admitted = self.admission.admit()?;
         let mut request = CollaborationImportRequest {
             document: edit.document,
             schema_version: plan.schema_version,
@@ -2344,6 +2374,7 @@ impl CollaborationService {
         edit: CollaborationTextEdit,
         validate: impl Fn(&CollaborationCandidate<'_>) -> Result<(), E>,
     ) -> Result<CollaborationImportResult, E> {
+        let _admitted = self.admission.admit()?;
         let mut request = CollaborationImportRequest {
             document: edit.document,
             schema_version: plan.schema_version,
@@ -2878,15 +2909,15 @@ impl CollaborationService {
         }))
     }
 
-    /// Sleeps a random fraction of the bound before commit `attempt`, which
-    /// doubles from the policy's backoff with each attempt after the second.
+    /// Waits by the service's pause before commit `attempt`, within a bound
+    /// that doubles from the policy's backoff with each attempt after the
+    /// second.
     fn pause_before_attempt(&self, attempt: u32) {
-        let bound = self
-            .policy
-            .backoff
-            .saturating_mul(1 << (attempt - 1).min(16));
-        let (random, _) = Uuid::new_v4().as_u64_pair();
-        std::thread::sleep(bound.mul_f64(random as f64 / u64::MAX as f64));
+        self.pause.wait(
+            self.policy
+                .backoff
+                .saturating_mul(1 << (attempt - 1).min(16)),
+        );
     }
 
     /// Removes `document`'s envelope, whatever it holds, as `actor` asked,
@@ -2898,6 +2929,7 @@ impl CollaborationService {
         actor: &Principal,
         document: &CollaborationDocumentId,
     ) -> StoreResult<Option<CollaborationDeletion>> {
+        let _admitted = self.admission.admit()?;
         let deletion = Deletion {
             actor,
             operation_id: None,
@@ -2915,6 +2947,7 @@ impl CollaborationService {
         &self,
         deletion: CollaborationDocumentDeletion,
     ) -> StoreResult<Option<CollaborationDeletion>> {
+        let _admitted = self.admission.admit()?;
         if deletion.operation_id.trim().is_empty() {
             return Err(StoreError::invalid_request(
                 "A deletion requires a stable non-empty operation_id.",
@@ -3134,10 +3167,7 @@ impl CollaborationService {
                     .storage
                     .source(&CollaborationDocumentId::new(&entity_name, resource_id));
                 if let Some(stored) = self.storage.read(&source)? {
-                    if self.has_valid_tombstone(&source, &stored.bytes) {
-                        continue;
-                    }
-                    inspections.push(self.inspect_stored(
+                    inspections.extend(self.inspect_stored(
                         &entity_name,
                         Some(resource_id),
                         &source,
@@ -3161,88 +3191,84 @@ impl CollaborationService {
         let mut inspections = Vec::new();
         for (entity_name, source) in sources {
             if let Some(stored) = self.storage.read(&source)? {
-                if self.has_valid_tombstone(&source, &stored.bytes) {
+                let Some(inspection) =
+                    self.inspect_stored(&entity_name, None, &source, &stored.bytes)
+                else {
                     continue;
-                }
+                };
                 if inspections.len() == limit {
                     truncated = true;
                     break;
                 }
-                inspections.push(self.inspect_stored(&entity_name, None, &source, &stored.bytes));
+                inspections.push(inspection);
             }
         }
         sort(&mut inspections);
         Ok((inspections, truncated))
     }
 
+    /// The inspection of the bytes kept at `source`, or `None` when they
+    /// are the tombstone of a deleted document whose journal is whole.
     fn inspect_stored(
         &self,
         entity: &str,
         requested_resource_id: Option<&str>,
         source: &str,
         bytes: &[u8],
-    ) -> CollaborationDocumentInspection {
-        let envelope =
-            match decode_envelope(bytes) {
-                Ok(envelope) => envelope,
-                Err(fault) => {
-                    return CollaborationDocumentInspection {
-                        entity: entity.to_string(),
-                        resource_id: requested_resource_id.map(str::to_string).unwrap_or_else(
-                            || format!("storage:{}", &sha256_hex(source.as_bytes())[..16]),
-                        ),
-                        schema_version: 0,
-                        generation: 0,
-                        checkpoint_sequence: 0,
-                        compacted_through_sequence: 0,
-                        retained_operation_count: 0,
-                        checkpoint_bytes: bytes.len(),
-                        retained_operation_bytes: 0,
-                        migration_required: false,
-                        valid: false,
-                        failure_code: Some(fault.inspection_code().to_string()),
-                    }
-                }
-            };
+    ) -> Option<CollaborationDocumentInspection> {
+        let unread = |resource_id: Option<&str>, failure_code: &str| {
+            let resource_id = resource_id
+                .map(str::to_string)
+                .unwrap_or_else(|| soundness::unnamed(source));
+            let mut inspection = uninspected(entity, resource_id, failure_code);
+            inspection.checkpoint_bytes = bytes.len();
+            Some(inspection)
+        };
+        if let Ok(Some(head)) = self.deleted_head(source, bytes) {
+            let data = &head.event.data;
+            let document = CollaborationDocumentId::new(&data.entity, &data.resource_id);
+            let fault = self.journals().journal_fault(&document, &head)?;
+            return unread(Some(&document.resource_id), fault.inspection_code());
+        }
+        let envelope = match decode_envelope(bytes) {
+            Ok(envelope) => envelope,
+            Err(fault) => return unread(requested_resource_id, fault.inspection_code()),
+        };
         let document =
             CollaborationDocumentId::new(envelope.entity.clone(), envelope.resource_id.clone());
         let failure_code = self
-            .validate_envelope(&document, &envelope)
-            .err()
-            .map(|_| "collaboration_state_corrupt");
-        inspection_from_envelope(
+            .journals()
+            .envelope_fault(&document, &envelope)
+            .map(|fault| fault.inspection_code());
+        Some(inspection_from_envelope(
             self.plans,
             envelope,
             failure_code.is_none(),
             failure_code.map(str::to_string),
-        )
+        ))
     }
 
+    /// The inspection of `document`'s stored bytes. A document the storage
+    /// holds no envelope of, a deleted document included, is inspected as
+    /// unreadable.
     pub fn verify(&self, document: &CollaborationDocumentId) -> CollaborationDocumentInspection {
         let source = self.storage.source(document);
-        match self.storage.read(&source) {
-            Ok(Some(stored)) if !self.has_valid_tombstone(&source, &stored.bytes) => self
-                .inspect_stored(
-                    &document.entity,
-                    Some(&document.resource_id),
-                    &source,
-                    &stored.bytes,
-                ),
-            Ok(_) | Err(_) => CollaborationDocumentInspection {
-                entity: document.entity.clone(),
-                resource_id: document.resource_id.clone(),
-                schema_version: 0,
-                generation: 0,
-                checkpoint_sequence: 0,
-                compacted_through_sequence: 0,
-                retained_operation_count: 0,
-                checkpoint_bytes: 0,
-                retained_operation_bytes: 0,
-                migration_required: false,
-                valid: false,
-                failure_code: Some("collaboration_state_unreadable".to_string()),
-            },
-        }
+        let inspected = match self.storage.read(&source) {
+            Ok(Some(stored)) => self.inspect_stored(
+                &document.entity,
+                Some(&document.resource_id),
+                &source,
+                &stored.bytes,
+            ),
+            Ok(None) | Err(_) => None,
+        };
+        inspected.unwrap_or_else(|| {
+            uninspected(
+                &document.entity,
+                document.resource_id.clone(),
+                "collaboration_state_unreadable",
+            )
+        })
     }
 
     pub fn counters(&self) -> CollaborationRuntimeCountersSnapshot {
@@ -3267,6 +3293,7 @@ impl CollaborationService {
         actor: &Principal,
         document: &CollaborationDocumentId,
     ) -> StoreResult<Vec<u8>> {
+        let _admitted = self.admission.admit()?;
         self.audit_recovery_request(
             actor,
             CollaborationRecoveryAction::Export,
@@ -3283,6 +3310,7 @@ impl CollaborationService {
         document: &CollaborationDocumentId,
         reason: &str,
     ) -> StoreResult<String> {
+        let _admitted = self.admission.admit()?;
         self.audit_recovery_request(
             actor,
             CollaborationRecoveryAction::Quarantine,
@@ -3303,6 +3331,7 @@ impl CollaborationService {
         document: &CollaborationDocumentId,
         reason: &str,
     ) -> StoreResult<String> {
+        let _admitted = self.admission.admit()?;
         self.audit_recovery_request(
             actor,
             CollaborationRecoveryAction::Repair,
@@ -3384,6 +3413,7 @@ impl CollaborationService {
 
     /// Re-reads every stored document and fingerprints the redacted catalogue.
     pub fn reindex(&self, actor: &Principal) -> StoreResult<(usize, String)> {
+        let _admitted = self.admission.admit()?;
         self.audit_recovery_request(
             actor,
             CollaborationRecoveryAction::Reindex,
@@ -3408,10 +3438,12 @@ impl CollaborationService {
     /// Discards every audit record from before `cutoff`, as the application's
     /// retention decides, and returns how many it discarded.
     pub fn discard_audit_before(&self, cutoff: SystemTime) -> StoreResult<usize> {
+        let _admitted = self.admission.admit()?;
         self.storage.discard_audit_before(unix_ms(cutoff)?)
     }
 
     pub fn reset(&self, actor: &Principal, document: &CollaborationDocumentId) -> StoreResult<()> {
+        let _admitted = self.admission.admit()?;
         self.audit_recovery_request(
             actor,
             CollaborationRecoveryAction::Reset,
@@ -3448,6 +3480,7 @@ impl CollaborationService {
         document: &CollaborationDocumentId,
         event: CollaborationAuditEvent,
     ) -> StoreResult<()> {
+        let _admitted = self.admission.admit()?;
         self.storage.append_audit(&CollaborationAuditRecord {
             timestamp_unix_ms: unix_ms(self.clock.now())?,
             actor: actor.clone(),
@@ -3481,6 +3514,7 @@ impl CollaborationService {
         seed: &Value,
         validate: impl Fn(&CollaborationCandidate<'_>) -> Result<(), E>,
     ) -> Result<CollaborationDocumentSummary, E> {
+        let _admitted = self.admission.admit()?;
         if let Some(current) = self.read_envelope(document)? {
             return Ok(CollaborationDocumentSummary::of(&current));
         }
@@ -3518,6 +3552,7 @@ impl CollaborationService {
         incarnation: Option<&str>,
         validate: impl Fn(&CollaborationCandidate<'_>) -> Result<(), E>,
     ) -> Result<CollaborationDocumentSummary, E> {
+        let _admitted = self.admission.admit()?;
         if let Some(current) = self.read_envelope(document)? {
             return Ok(CollaborationDocumentSummary::of(&current));
         }
@@ -3566,6 +3601,7 @@ impl CollaborationService {
         migrated_update_base64: &str,
         validate: impl Fn(&CollaborationCandidate<'_>) -> Result<(), E>,
     ) -> Result<CollaborationDocumentSummary, E> {
+        let _admitted = self.admission.admit()?;
         let migrated = CollaborationReplica::from_versioned_update_base64(
             plan,
             plan.schema_version,
@@ -3981,6 +4017,29 @@ fn replica_error(
     }
 }
 
+/// The inspection of a document whose stored bytes give no envelope to
+/// inspect, with why.
+fn uninspected(
+    entity: &str,
+    resource_id: String,
+    failure_code: &str,
+) -> CollaborationDocumentInspection {
+    CollaborationDocumentInspection {
+        entity: entity.to_string(),
+        resource_id,
+        schema_version: 0,
+        generation: 0,
+        checkpoint_sequence: 0,
+        compacted_through_sequence: 0,
+        retained_operation_count: 0,
+        checkpoint_bytes: 0,
+        retained_operation_bytes: 0,
+        migration_required: false,
+        valid: false,
+        failure_code: Some(failure_code.to_string()),
+    }
+}
+
 fn inspection_from_envelope(
     plans: &[GeneratedCollaborationEntitySpec],
     envelope: DurableCollaborationEnvelope,
@@ -4151,6 +4210,12 @@ fn validate_checkpoint(
         ));
     }
     Ok(accepted)
+}
+
+/// The failure of a read that needs a journal block `document`'s storage
+/// does not hold.
+pub fn missing_block(document: &CollaborationDocumentId) -> StoreError {
+    corrupt_state(document, "missing history block")
 }
 
 fn corrupt_state(document: &CollaborationDocumentId, message: impl Into<String>) -> StoreError {

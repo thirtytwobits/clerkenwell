@@ -159,12 +159,12 @@ impl CollaborationStoragePort for MemoryStorage {
         Ok(())
     }
 
-    fn history_block(&self, _: &CollaborationDocumentId, digest: [u8; 32]) -> StoreResult<Vec<u8>> {
-        self.kept()
-            .blocks
-            .get(&digest)
-            .cloned()
-            .ok_or_else(|| StoreError::internal("Missing history block."))
+    fn history_block(
+        &self,
+        _: &CollaborationDocumentId,
+        digest: [u8; 32],
+    ) -> StoreResult<Option<Vec<u8>>> {
+        Ok(self.kept().blocks.get(&digest).cloned())
     }
 
     fn preserve(

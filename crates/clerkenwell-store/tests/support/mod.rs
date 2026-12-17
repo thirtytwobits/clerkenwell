@@ -384,7 +384,7 @@ impl CollaborationStoragePort for Renamed {
         &self,
         document: &CollaborationDocumentId,
         digest: [u8; 32],
-    ) -> StoreResult<Vec<u8>> {
+    ) -> StoreResult<Option<Vec<u8>>> {
         self.0.history_block(document, digest)
     }
     fn preserve(

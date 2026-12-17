@@ -25,23 +25,62 @@
   to settle. `copy_to` settles each document its target already holds as the store does, so
   an envelope that a failed write left in a file target without syncing its directory is durable
   when the copy reports its cursor.
+- `CollaborationStoragePort::history_block` returns `None` for a block the port does not hold,
+  and an error only when it fails to read. `history_blocks` still fails on a block the port does
+  not hold, and `missing_block` gives an adapter that failure. The conformance rule
+  `a_history_block_never_staged_is_an_error` is `a_history_block_never_staged_reads_as_none`.
+- `CollaborationService::verify` and `inspect` read every block a document's journal reaches. A
+  document whose journal names a block the storage does not hold is inspected as invalid, with
+  the failure code `collaboration_history_missing`. So is a deleted document, which `inspect`
+  otherwise leaves out.
 - A `clerkenwell-sqlite` database is in format 2, which holds the identity the database is given
   when it is created and the record of a portable store. `Database::open` refuses a database in
   format 1.
 
+- `ProjectionHost` gains `clock`, which gives the `MonotonicClock` the session measures how long
+  each mutation takes by. `MonotonicClock::default()` reads the system's monotonic clock.
+
 ### Added
 
+- `CollaborationService::verify_storage` reports each document a store's storage holds that is
+  not whole (#231): an envelope or a tombstone the store does not read, or a journal that names
+  a block the storage does not hold, fails to read, or holds other bytes for. It reads every
+  document of every entity the storage keeps, deleted documents included, and writes nothing.
+  `collaboration_soundness_conformance!` runs its rules over an adapter.
+- `Pause` of `clerkenwell-store` is how a store waits before it tries a contended commit again.
+  `CollaborationService::with_pause` and `CollaborationStores::with_pause` give a store its
+  pause, and `Pause::default()` blocks the calling thread for a random fraction of the bound the
+  commit policy's `backoff` sets.
+- `useCollaborativeAutosync` of `@clerkenwell/react` takes the `timers` it schedules each sync by.
 - `PortableStore` of `clerkenwell-store` keeps one store in a working storage and in portable files
   (#232). `create` takes storage that holds no envelope of any entity, registers the working storage
   in a `CollaborationStores` and seals the files at the store's first state. `write_files` copies
   the working storage's changes into the files from the position the files reached, after checking
   that the files hold the seal last agreed and no mark of another writer, and that sealed files hold
   the state their seal names. `status` reports the files as `Sealed`, `Current`, `Behind` or
-  `Changed`, and why the last write failed. `WorkingStorage` and `PortableStorage` are the ports of
+  `Changed`, and why the last write failed. `open` opens the store that sealed files hold (#233):
+  it rebuilds an unused working storage from the files, replaces a working storage that holds
+  nothing the files lack when the files hold later changes, and keeps a working storage that holds
+  later changes when the files hold the seal it last agreed. It refuses, with a
+  `PortableRefusal` that carries each document that differs, files without a seal, metadata in
+  another format, files of another store, files that are not whole, a working storage that holds
+  documents and no record or a document that is not whole with changes the files lack, changes on
+  both sides, a working storage another writer changed during the open, and files under the mark
+  of another working storage. A proposal the working storage holds and the files lack counts as a
+  change. `take_over` opens files under such a mark and gives them the mark of the working
+  storage it is given. `prepare_close` stops the store's writes, brings the files to what the
+  working storage holds, verifies them and seals them (#234). Every clone of the store's service
+  is refused a write as `collaboration_store_closing` from then, each write operation that began
+  before ends first, and a refused operation writes nothing. It returns a `PreparedClose`, which
+  `resume` turns back into the store and `release` gives up with both storages and the store's
+  name, or a `PortableCloseFailure` with the store and the error. A clone of a released store's
+  service is refused a write as `collaboration_store_released`. `WorkingStorage` and
+  `PortableStorage` are the ports of
   the two storages: `SqliteCollaborationStorage` is a `WorkingStorage`, and
   `FileCollaborationStorage` is a `PortableStorage` that keeps the seal and the mark as `store.seal`
-  and `store.mark` in its root. `working_storage_conformance!` and `portable_storage_conformance!`
-  run the rules an adapter of each port passes.
+  and `store.mark` in its root. `FileCollaborationStorage::held_existing` holds a root that
+  exists and refuses one that does not. `working_storage_conformance!` and
+  `portable_storage_conformance!` run the rules an adapter of each port passes.
 - `clerkenwell-operations` holds Clerkenwell's document, history, proposal, reversal, recovery and
   generated operations without a dependency on Clapham, for a front end to offer. An `Operation`
   gives an operation's name, description, input and result schemas, scope and refusal codes.
@@ -63,6 +102,10 @@
 - `clerkenwell_clapham::Contributor` is a `Visit` that contributes the operations it is given to
   Clapham under one namespace, each called as the caller a `GrantHost` maps the grant to, or by no
   principal.
+
+### Fixed
+
+- A change event's `time` is the time on its store's `WallClock`.
 
 ### Documentation
 

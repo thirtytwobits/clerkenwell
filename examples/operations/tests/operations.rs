@@ -3,7 +3,6 @@
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use clapham::{
     Bounds, Cancellation, Category, ComposeOptions, ComposedSet, CompositionCode, Configuration,
@@ -45,9 +44,14 @@ fn clock() -> WallClock {
     WallClock::new(|| std::time::UNIX_EPOCH)
 }
 
+/// A monotonic clock fixed at its origin.
+fn monotonic() -> clerkenwell_session::MonotonicClock {
+    clerkenwell_session::MonotonicClock::new(|| std::time::Duration::ZERO)
+}
+
 /// A server of freshly seeded tasks, whose store reads the fixed clock.
 fn server() -> Arc<ProjectionServer<Tasks>> {
-    operations::server(clock())
+    operations::server(clock(), monotonic())
 }
 
 fn person() -> OAuthContext {
@@ -1009,7 +1013,7 @@ async fn a_recovery_operation_is_refused_to_a_grant_without_its_scope() {
 
 #[tokio::test]
 async fn a_held_workspace_is_recovered_without_a_server() {
-    let tasks = Tasks::seeded(&[("task-1", "Write the report")], clock());
+    let tasks = Tasks::seeded(&[("task-1", "Write the report")], clock(), monotonic());
     let authoring = clerkenwell_session::ProjectionHost::authoring_states(&tasks)
         .expect("the tasks' authoring states")
         .clone();
@@ -1081,9 +1085,10 @@ fn frames(message: &str) -> Vec<Value> {
 /// The next frame `socket` receives, taking the frames of a batch in turn.
 async fn next(socket: &mut Socket) -> Value {
     while socket.pending.is_empty() {
-        let message = tokio::time::timeout(Duration::from_secs(5), socket.stream.next())
+        let message = socket
+            .stream
+            .next()
             .await
-            .expect("a message in time")
             .expect("an open connection")
             .expect("a message");
         if let Message::Text(text) = message {
@@ -1101,10 +1106,7 @@ async fn session_frames(
 ) -> Vec<Value> {
     let mut taken = Vec::new();
     while taken.len() < count {
-        let message = tokio::time::timeout(Duration::from_secs(5), rx.next())
-            .await
-            .expect("a message in time")
-            .expect("an open session");
+        let message = rx.next().await.expect("an open session");
         taken.extend(frames(&message));
     }
     assert_eq!(taken.len(), count, "{taken:?}");

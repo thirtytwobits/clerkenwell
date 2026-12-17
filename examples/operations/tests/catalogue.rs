@@ -21,7 +21,10 @@ use serde_json::{json, Map, Value};
 /// The catalogue of a server of freshly seeded tasks.
 /// The tasks' server, on a clock fixed at one moment.
 fn server() -> Arc<ProjectionServer<Tasks>> {
-    operations::server(WallClock::new(|| std::time::UNIX_EPOCH))
+    operations::server(
+        WallClock::new(|| std::time::UNIX_EPOCH),
+        clerkenwell_session::MonotonicClock::new(|| std::time::Duration::ZERO),
+    )
 }
 
 fn tasks() -> Catalogue {

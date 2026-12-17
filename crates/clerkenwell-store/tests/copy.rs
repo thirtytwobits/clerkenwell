@@ -354,7 +354,7 @@ impl CollaborationStoragePort for Stopping {
         &self,
         document: &CollaborationDocumentId,
         digest: [u8; 32],
-    ) -> StoreResult<Vec<u8>> {
+    ) -> StoreResult<Option<Vec<u8>>> {
         self.kept.history_block(document, digest)
     }
 
@@ -548,7 +548,7 @@ fn body_edit(
 /// a proposal. The watch is opened after the journal's first change and read
 /// only for the changes the journal holds after it, so the test waits for
 /// nothing.
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_service_opened_on_a_copy_serves_what_the_store_serves() {
     let (origin, copy) = (MemoryStorage::default(), MemoryStorage::default());
     let service = open(&origin);

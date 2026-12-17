@@ -4,7 +4,6 @@
 use std::collections::VecDeque;
 use std::num::NonZeroUsize;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use axum::http::request::Parts;
 use clerkenwell_axum::ProjectionServer;
@@ -19,7 +18,8 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 #[path = "support/protocol.rs"]
 mod protocol;
 use protocol::{
-    begin_shutting_down, closed, connect, increment, next, reset_at_gate, start, Counters,
+    begin_shutting_down, begin_shutting_down_and_wait, closed, connect, increment, next,
+    reset_at_gate, start, Counters,
 };
 
 type Endpoint = String;
@@ -162,19 +162,11 @@ async fn an_upgrade_accepted_before_shutting_down_is_closed_before_the_shutdown_
 
     let connecting = tokio::spawn(async move { connect(&url).await });
     authenticated.recv().await.expect("an upgrade");
-    let mut shutting_down = begin_shutting_down(&server).await;
-    assert!(
-        tokio::time::timeout(Duration::from_millis(200), &mut shutting_down)
-            .await
-            .is_err(),
-        "the shutdown waits for an accepted upgrade"
-    );
+    let (shutting_down, waits) = begin_shutting_down_and_wait(&server).await;
+    assert!(waits, "the shutdown waits for an accepted upgrade");
 
     release.send(()).expect("the upgrade");
     let mut socket = connecting.await.expect("the connection");
     assert!(closed(&mut socket).await, "the accepted upgrade is closed");
-    tokio::time::timeout(Duration::from_secs(5), shutting_down)
-        .await
-        .expect("the shutdown in time")
-        .expect("the shutdown");
+    shutting_down.await.expect("the shutdown");
 }

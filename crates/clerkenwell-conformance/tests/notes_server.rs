@@ -14,7 +14,10 @@ use serde_json::Value;
 /// A fresh notes server's address, and the server.
 async fn serve() -> (String, Arc<ProjectionServer<NotesServer>>) {
     let server = ProjectionServer::new(
-        NotesServer::new(WallClock::new(|| std::time::UNIX_EPOCH)),
+        NotesServer::new(
+            WallClock::new(|| std::time::UNIX_EPOCH),
+            clerkenwell_session::MonotonicClock::new(|| std::time::Duration::ZERO),
+        ),
         PUBLICATION_WINDOW,
         COMMAND_LIMIT,
     );
@@ -54,10 +57,7 @@ async fn run_script(script: &str, url: &str, arguments: &[&str]) -> Vec<Value> {
         .args(arguments)
         .current_dir(&workspace)
         .output();
-    let output = tokio::time::timeout(std::time::Duration::from_secs(60), run)
-        .await
-        .expect("the clients finish in time")
-        .expect("the clients run under node");
+    let output = run.await.expect("the clients run under node");
 
     assert!(
         output.status.success(),

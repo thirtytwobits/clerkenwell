@@ -165,6 +165,14 @@ the same envelopes, whatever adapters keep them. A service keeps the digest by f
 change log, and `digest_of_storage` computes it from every stored envelope. Each refuses an
 envelope that does not name its document.
 
+The digest covers envelopes, and an envelope names its journal's blocks without holding them, so
+two storages of one digest can differ in the blocks they hold. `verify_storage` reads every
+envelope and tombstone of every entity the storage keeps and every block each journal reaches,
+and reports each document that is not whole: one whose stored bytes the store does not read, or
+whose journal names a block the storage does not hold, fails to read, or holds other bytes for.
+`verify` and `inspect` apply the same check to the documents they inspect. The check writes
+nothing.
+
 `PortableStore` keeps one store in a working storage, where it is edited, and in portable files,
 which hold a copy that alone recovers the store. The files hold a seal, which names a verified
 state of the store by its digest and names the seal before it, and, while a working storage
@@ -183,9 +191,64 @@ storage holds changes the files lack, `Current` once the files hold every change
 and `Sealed` while they hold the sealed state, with the failure of the last write until a write
 succeeds. From a write refused as `portable_files_changed` until a write succeeds, it reports
 `Changed`. The caller chooses the name and both storages, and chooses when `write_files` runs.
-`SqliteCollaborationStorage` is a working storage. `FileCollaborationStorage` is a portable
-storage: it keeps the seal and the mark as files of its root, and its hold excludes a second
-process that asks for the hold on the directory.
+
+`PortableStore::open` opens the store that files hold, and registers the working storage once
+the two storages agree. The files must hold a seal of the store's name in a format the release
+reads, every document whole, and, when they hold no mark, the state their seal names. `open`
+then compares the working storage with the files, document by document, and decides by which
+side holds changes the other lacks; it reads no time. A proposal, or the decision of a proposal,
+that the working storage holds and the files lack is a change the files lack.
+
+| The working storage | The files | `open` |
+|---|---|---|
+| holds nothing, and no record | sealed, without a mark | builds the store from the files |
+| holds nothing the files lack | hold later changes | replaces the working storage with the files' state |
+| agrees with the files | any seal that follows the store's | records the seal the files hold |
+| holds later changes | hold the seal last agreed, and nothing the working storage lacks | keeps the working storage; the next `write_files` compares every document |
+| holds later changes | hold later changes | refuses with `portable_diverged` |
+
+A working storage is built or replaced apart from what it holds: `open` copies the files into
+the working storage's replacement, verifies the copy, reads the files again, and the working
+storage then takes the replacement and its record in one step. That step is refused as
+`portable_working_changed` when the working storage's change log has grown since `open` first
+read it, and a record that `open` writes names that first position, so a change another writer
+keeps during an open is neither replaced nor skipped by the next `write_files`. A failure before
+that step leaves the working storage as it was, and a working storage that is replaced keeps its
+identity. A working storage that holds a document that is not whole is replaced when the files
+hold everything it holds, and is otherwise refused as `portable_working_damaged`.
+`open` also refuses files that hold no seal, which a directory that does not exist is
+(`portable_files_unsealed`), metadata in another format (`portable_format_unsupported`), files
+of another store (`portable_files_replaced`), files that are not whole
+(`portable_files_incomplete`), a working storage that holds documents and no record
+(`portable_working_damaged`), and files under the mark of another working storage
+(`portable_files_marked`). A refusal is a `PortableRefusal`, which carries each document that
+differs when the refusal compared the two storages, and it registers no store and changes no
+document of either storage. `PortableStore::take_over` opens files under another working
+storage's mark and replaces that mark with the mark of the working storage it is given; it
+refuses changes on both sides as `open` does.
+
+`PortableStore::prepare_close` takes the store and seals its files. From the call, every clone
+of the store's service is refused a write as `collaboration_store_closing`; a write operation
+that began before the call ends first, and a refused operation writes nothing. The files are
+then brought to what the working storage holds, as `write_files` brings them, and verified:
+every document whole and the digest the working storage's. Files under the store's mark take a
+seal that names the state and follows the seal before it, the mark is removed, and the working
+storage records the seal. Files that were sealed and hold every change keep their seal. The
+result is a `PreparedClose`. `resume` returns the store, which accepts writes from the sealed
+state. `release` gives up both storages and the store's name in its set and writes to neither
+storage; a clone of the released store's service is refused a write as
+`collaboration_store_released`, including after the name is opened again. Dropping a
+`PreparedClose` resumes the store's writes and drops the store. A preparation that fails returns
+the store with the error, and `status` reports the error. After a failure before the seal is
+published the store accepts writes. After a failure once the seal is published the store refuses
+writes until `prepare_close` succeeds, which then records the seal the files hold as `open` does.
+A host that closes several stores prepares each and releases them once all are prepared.
+
+`SqliteCollaborationStorage` is a working storage, and builds its replacement in a database
+beside its own. `FileCollaborationStorage` is a portable storage: it keeps the seal and the mark
+as files of its root, and its hold excludes a second process that asks for the hold on the
+directory. `held` creates a root that does not exist, and `held_existing` refuses one, so a
+store is opened without creating its directory.
 
 A session host grants access to a document's history through `ProjectionHost::history_store`.
 The `document.watch` reply identifies the subscription and starting cursor. Each

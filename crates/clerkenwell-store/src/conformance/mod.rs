@@ -14,6 +14,10 @@
 //! stores stamp each change with the time it is made, and no rule's outcome
 //! depends on the time.
 //!
+//! [`collaboration_soundness_conformance!`](crate::collaboration_soundness_conformance)`(harness = ...)`
+//! runs [`soundness`]: the check that a storage holds each of its documents
+//! whole, over storages the harness builds.
+//!
 //! [`working_storage_conformance!`](crate::working_storage_conformance)`(harness = ...)` and
 //! [`portable_storage_conformance!`](crate::portable_storage_conformance)`(harness = ...)`
 //! run [`portable`]: the rules of the two storages a
@@ -24,6 +28,7 @@ mod model;
 pub mod portable;
 pub mod property;
 pub mod rules;
+pub mod soundness;
 
 use crate::{
     CollaborationAuditEvent, CollaborationAuditQuery, CollaborationAuditRecord,
@@ -70,7 +75,7 @@ macro_rules! collaboration_storage_conformance {
             a_staged_history_block_is_read_by_its_digest,
             a_batch_keeps_history_with_its_heads,
             a_refused_batch_stages_no_history,
-            a_history_block_never_staged_is_an_error,
+            a_history_block_never_staged_reads_as_none,
             a_history_block_whose_bytes_are_not_its_digests_is_refused,
             preserved_evidence_is_kept_apart_from_the_envelopes,
             evidence_preserved_twice_is_kept_twice,
@@ -135,6 +140,37 @@ macro_rules! collaboration_merge_conformance {
     };
 }
 
+/// Runs the rules of the check that a storage holds each document whole as
+/// one test per rule.
+///
+/// `collaboration_soundness_conformance!(harness = expr)` runs every rule of
+/// [`soundness`](crate::conformance::soundness) over the [`Harness`] `expr`.
+/// Each test evaluates `expr` afresh.
+#[macro_export]
+macro_rules! collaboration_soundness_conformance {
+    (harness = $harness:expr) => {
+        $crate::collaboration_soundness_conformance!(@rules $harness;
+            a_copy_is_whole_and_a_store_made_from_it_holds_every_change,
+            a_block_withheld_restored_and_replaced_fails_passes_and_fails,
+            a_deleted_document_that_lacks_a_block_of_its_journal_is_not_whole,
+            a_block_no_journal_names_leaves_a_storage_whole,
+            bytes_that_are_no_envelope_of_their_document_are_reported,
+            an_inspection_reports_a_document_that_lacks_a_block_as_invalid,
+            an_inspection_reports_a_deleted_document_that_lacks_a_block_as_invalid,
+            a_skip_link_that_names_another_block_is_reported_by_the_digest_it_names,
+            a_check_changes_nothing_the_storage_holds,
+        );
+    };
+    (@rules $harness:expr; $($rule:ident),* $(,)?) => {
+        $(
+            #[test]
+            fn $rule() {
+                $crate::conformance::soundness::$rule(&$harness);
+            }
+        )*
+    };
+}
+
 /// Runs the rules of [`WorkingStorage`](crate::WorkingStorage) as one test
 /// per rule, over the [`portable::WorkingHarness`] `expr`. Each test
 /// evaluates `expr` afresh.
@@ -146,6 +182,11 @@ macro_rules! working_storage_conformance {
             each_working_storage_keeps_one_identity_of_its_own,
             a_record_is_kept_only_over_the_record_the_writer_read,
             the_record_is_kept_apart_from_the_envelopes,
+            a_replacement_holds_nothing_and_is_kept_apart,
+            adopting_replaces_the_documents_and_keeps_the_identity,
+            adopting_over_another_record_changes_nothing,
+            adopting_over_a_change_log_that_moved_changes_nothing,
+            a_version_given_before_an_adoption_keeps_no_write_after_it,
         );
     };
     (@rules $harness:expr; $($rule:ident),* $(,)?) => {
@@ -168,6 +209,7 @@ macro_rules! portable_storage_conformance {
             a_portable_storage_given_nothing_keeps_no_seal_and_no_mark,
             a_seal_is_kept_only_over_the_seal_the_writer_read,
             a_mark_is_kept_only_over_the_mark_the_writer_read,
+            a_mark_is_removed_only_when_it_is_the_mark_expected,
             the_seal_and_the_mark_are_kept_apart_from_each_other_and_the_envelopes,
         );
     };
