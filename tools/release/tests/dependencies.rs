@@ -7,8 +7,7 @@ type Policy = (
     &'static [&'static str],
 );
 
-/// Dependency policies for the filesystem crates, and for the crate that adapts their ports to
-/// other storage.
+/// Dependency policies for the filesystem crates, and for the crates that build on their ports.
 const CRATES: &[Policy] = &[
     ("clerkenwell-fs-kernel", &[], &[]),
     ("clerkenwell-fs-logs", &["clerkenwell-fs-kernel"], &[]),
@@ -23,6 +22,7 @@ const CRATES: &[Policy] = &[
         ],
         &["clapham"],
     ),
+    ("clerkenwell-portable", &["clerkenwell-fs-kernel"], &[]),
     (
         "clerkenwell-sqlite",
         &["clerkenwell-fs-kernel", "clerkenwell-fs-logs"],

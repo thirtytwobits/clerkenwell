@@ -70,8 +70,8 @@
   pause, and `Pause::default()` blocks the calling thread for a random fraction of the bound the
   commit policy's `backoff` sets.
 - `useCollaborativeAutosync` of `@clerkenwell/react` takes the `timers` it schedules each sync by.
-- `PortableStore` of `clerkenwell-store` keeps one store in a working storage and in portable files
-  (#232). `create` takes storage that holds no envelope of any entity, registers the working storage
+- `PortableWorkspace` of `clerkenwell-portable` keeps one store in a working storage and in
+  portable files (#232). `create` takes storage that holds no envelope of any entity, registers the working storage
   in a `CollaborationStores` and seals the files at the store's first state. `write_files` copies
   the working storage's changes into the files from the position the files reached, after checking
   that the files hold the seal last agreed and no mark of another writer, and that sealed files hold
@@ -92,13 +92,19 @@
   before ends first, and a refused operation writes nothing. It returns a `PreparedClose`, which
   `resume` turns back into the store and `release` gives up with both storages and the store's
   name, or a `PortableCloseFailure` with the store and the error. A clone of a released store's
-  service is refused a write as `collaboration_store_released`. `WorkingStorage` and
-  `PortableStorage` are the ports of
-  the two storages: `SqliteCollaborationStorage` is a `WorkingStorage`, and
-  `FileCollaborationStorage` is a `PortableStorage` that keeps the seal and the mark as `store.seal`
-  and `store.mark` in its root. `FileCollaborationStorage::held_existing` holds a root that
-  exists and refuses one that does not. `working_storage_conformance!` and
-  `portable_storage_conformance!` run the rules an adapter of each port passes.
+  service is refused a write as `collaboration_store_released`. `WorkingStorage` of
+  `clerkenwell-store` is the port of the working storage, which `SqliteCollaborationStorage`
+  implements. `PortableFiles` names the storage the store's documents are copied into and the
+  `SealStorage` of the seal and the mark, which are kept apart from every document: `FileSeals`
+  keeps them as `workspace.seal` and `workspace.mark` in the root of the workspace's files (#189,
+  #190). `FileCollaborationStorage::held_existing` holds a root that exists and refuses one that
+  does not. `working_storage_conformance!` and `seal_storage_conformance!` run the rules an
+  adapter of each port passes.
+- `CollaborationStores::register_once` registers a store once a caller's preparation succeeds,
+  and `unregistered` serves a copy of a store kept in another storage. `CollaborationService`
+  gains `name`, `log_end` and `log_cursor`, `close_to_writes`, `reopen_to_writes` and `release`,
+  which stop, resume and end the store's writes, and `proposals_ahead_of`, which reports whether
+  the store holds a proposal or a decision that a copy lacks.
 - `clerkenwell-operations` holds Clerkenwell's document, history, proposal, reversal, recovery and
   generated operations without a dependency on Clapham, for a front end to offer. An `Operation`
   gives an operation's name, description, input and result schemas, scope and refusal codes.

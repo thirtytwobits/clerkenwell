@@ -7,8 +7,8 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     CollaborationAuditQuery, CollaborationAuditRecord, CollaborationDocumentId,
-    CollaborationStoragePort, EnvelopeWrite, JournalPosition, LoggedChange, PortableStorage,
-    StoreError, StoreResult, StoredEnvelope, WorkingStorage,
+    CollaborationStoragePort, EnvelopeWrite, JournalPosition, LoggedChange, StoreError,
+    StoreResult, StoredEnvelope, WorkingStorage,
 };
 
 #[derive(Debug, Default)]
@@ -34,9 +34,6 @@ struct MemoryState {
     identity: Option<String>,
     /// The record the port keeps as a working storage.
     record: Option<Vec<u8>>,
-    /// The seal and the mark the port keeps as a portable storage.
-    seal: Option<Vec<u8>>,
-    mark: Option<Vec<u8>>,
     /// The storage a replacement of this port's contents is built in.
     replacement: Option<MemoryStorage>,
 }
@@ -357,33 +354,6 @@ impl WorkingStorage for MemoryStorage {
     }
 }
 
-impl PortableStorage for MemoryStorage {
-    fn seal(&self) -> StoreResult<Option<Vec<u8>>> {
-        Ok(self.state().seal.clone())
-    }
-
-    fn compare_and_seal(&self, expected: Option<&[u8]>, bytes: &[u8]) -> StoreResult<bool> {
-        Ok(swap(&mut self.state().seal, expected, bytes))
-    }
-
-    fn mark(&self) -> StoreResult<Option<Vec<u8>>> {
-        Ok(self.state().mark.clone())
-    }
-
-    fn compare_and_mark(&self, expected: Option<&[u8]>, bytes: &[u8]) -> StoreResult<bool> {
-        Ok(swap(&mut self.state().mark, expected, bytes))
-    }
-
-    fn clear_mark(&self, expected: &[u8]) -> StoreResult<bool> {
-        let mut state = self.state();
-        let stands = state.mark.as_deref() == Some(expected);
-        if stands {
-            state.mark = None;
-        }
-        Ok(stands)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -411,20 +381,13 @@ mod tests {
         }
     }
 
-    impl crate::conformance::portable::WorkingHarness for MemoryHarness {
+    impl crate::conformance::working::WorkingHarness for MemoryHarness {
         fn working(&self) -> Box<dyn WorkingStorage> {
             Box::new(MemoryStorage::default())
         }
     }
 
-    impl crate::conformance::portable::PortableHarness for MemoryHarness {
-        fn portable(&self) -> Box<dyn PortableStorage> {
-            Box::new(MemoryStorage::default())
-        }
-    }
-
     crate::working_storage_conformance!(harness = MemoryHarness::default());
-    crate::portable_storage_conformance!(harness = MemoryHarness::default());
     crate::collaboration_storage_conformance!(harness = MemoryHarness::default());
     crate::collaboration_merge_conformance!(harness = MemoryHarness::default());
     crate::collaboration_soundness_conformance!(harness = MemoryHarness::default());

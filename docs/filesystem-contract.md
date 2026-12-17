@@ -411,9 +411,11 @@ An envelope is kept at `<root>/<entity directory>/<sha-256 of the resource id>.j
   directory when one is given. The root of a store with a records directory holds the entity
   directories, and each entity directory its `entity` file, its envelopes and its history
   blocks.
-- The root of a portable store's files also holds `store.seal` and `store.mark`, each written
-  under `changes.lock` by a rename over the bytes its writer read. `store.mark` is removed
-  under the same lock when it holds the bytes its writer read.
+
+`FileSeals` of `clerkenwell-portable` keeps a workspace's seal and mark as `workspace.seal` and
+`workspace.mark` in the root of the workspace's files. Each is written by a rename over the bytes
+its writer read, and `workspace.mark` is removed when it holds the bytes its writer read. A read
+of a root that does not exist finds neither and leaves the root absent.
 
 Each operation opens the root and the records directory as `cap-std` directories and reaches
 every file under them through those handles, so a path or a link that would leave either fails.

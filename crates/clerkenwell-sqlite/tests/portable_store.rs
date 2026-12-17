@@ -6,11 +6,14 @@
 use clerkenwell_fs_kernel::collaboration_storage::FileCollaborationStorage;
 use clerkenwell_fs_kernel::durability::WriteDurability;
 use clerkenwell_notebook::{GENERATED_COLLABORATION_SPECS, NOTE_COLLABORATION_SPEC as NOTE};
+use clerkenwell_portable::{
+    FileSeals, PortableAgreement, PortableFiles, PortableRefusal, PortableWorkspace,
+};
 use clerkenwell_sqlite::{Database, SqliteCollaborationStorage};
 use clerkenwell_store::{
     CollaborationCandidate, CollaborationDocumentEdit, CollaborationDocumentId,
-    CollaborationService, CollaborationStores, CommitPolicy, PeerKey, PortableAgreement,
-    PortableRefusal, PortableStore, ProposalPolicy, StoreError, StoreResult, WallClock,
+    CollaborationService, CollaborationStores, CommitPolicy, PeerKey, ProposalPolicy, StoreError,
+    StoreResult, WallClock,
 };
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -78,15 +81,15 @@ impl Places {
     }
 
     /// Creates the store "notes" in this machine's database and its held directory.
-    fn created(&self) -> PortableStore {
+    fn created(&self) -> PortableWorkspace {
         let held = self.directory().held().unwrap();
-        PortableStore::create(&stores(), "notes", self.working(), held).unwrap()
+        PortableWorkspace::create(&stores(), "notes", self.working(), self.portable(held)).unwrap()
     }
 
     /// Opens the store "notes" from the held directory with this machine's database.
-    fn opened(&self) -> Result<PortableStore, PortableRefusal> {
+    fn opened(&self) -> Result<PortableWorkspace, PortableRefusal> {
         let held = self.directory().held_existing().unwrap();
-        PortableStore::open(&stores(), "notes", self.working(), held)
+        PortableWorkspace::open(&stores(), "notes", self.working(), self.portable(held))
     }
 
     fn working(&self) -> SqliteCollaborationStorage {
@@ -95,12 +98,25 @@ impl Places {
         )
     }
 
-    /// The file storage of the directory, without the hold.
+    /// The portable files of the directory: `documents`, and the seal and the mark of the
+    /// directory.
+    fn portable(&self, documents: FileCollaborationStorage) -> PortableFiles {
+        PortableFiles::new(
+            documents,
+            FileSeals::new(&self.files, WriteDurability::System),
+        )
+    }
+
+    /// The file storage of the directory's documents, without the hold.
     fn directory(&self) -> FileCollaborationStorage {
-        FileCollaborationStorage::new(&self.files, WriteDurability::System, clock())
-            .unwrap()
-            .with_records_at(&self.records)
-            .unwrap()
+        FileCollaborationStorage::new(
+            &self.files.join("documents"),
+            WriteDurability::System,
+            clock(),
+        )
+        .unwrap()
+        .with_records_at(&self.records)
+        .unwrap()
     }
 
     /// A service that reads the directory alone, as the store `name`.
@@ -195,11 +211,11 @@ fn notes_edited_in_a_database_are_served_from_the_directory_after_a_write() {
     let scratch = tempfile::tempdir().unwrap();
     let places = Places::under(scratch.path());
     let stores = stores();
-    let store = PortableStore::create(
+    let store = PortableWorkspace::create(
         &stores,
         "notes",
         places.working(),
-        places.directory().held().unwrap(),
+        places.portable(places.directory().held().unwrap()),
     )
     .unwrap();
     assert_eq!(store.status().unwrap().agreement, PortableAgreement::Sealed);
@@ -249,11 +265,11 @@ fn notes_edited_in_a_database_are_served_from_the_directory_after_a_write() {
 fn a_portable_store_holds_its_directory_while_it_lives() {
     let scratch = tempfile::tempdir().unwrap();
     let places = Places::under(scratch.path());
-    let store = PortableStore::create(
+    let store = PortableWorkspace::create(
         &stores(),
         "notes",
         places.working(),
-        places.directory().held().unwrap(),
+        places.portable(places.directory().held().unwrap()),
     )
     .unwrap();
 
@@ -269,11 +285,11 @@ fn a_portable_store_holds_its_directory_while_it_lives() {
 fn creation_over_a_directory_that_holds_a_store_is_refused_and_leaves_its_files() {
     let scratch = tempfile::tempdir().unwrap();
     let places = Places::under(scratch.path());
-    let first = PortableStore::create(
+    let first = PortableWorkspace::create(
         &stores(),
         "notes",
         places.working(),
-        places.directory().held().unwrap(),
+        places.portable(places.directory().held().unwrap()),
     )
     .unwrap();
     create(first.service(), "a");
@@ -285,11 +301,11 @@ fn creation_over_a_directory_that_holds_a_store_is_refused_and_leaves_its_files(
         ..Places::under(scratch.path())
     };
 
-    let refused = PortableStore::create(
+    let refused = PortableWorkspace::create(
         &stores(),
         "notes",
         elsewhere.working(),
-        elsewhere.directory().held().unwrap(),
+        elsewhere.portable(elsewhere.directory().held().unwrap()),
     )
     .expect_err("a directory in use");
 
@@ -363,8 +379,13 @@ fn a_missing_directory_is_refused_and_stays_absent() {
     let places = Places::under(scratch.path());
 
     assert!(places.directory().held_existing().is_err());
-    let refusal = PortableStore::open(&stores(), "notes", places.working(), places.directory())
-        .expect_err("a missing directory");
+    let refusal = PortableWorkspace::open(
+        &stores(),
+        "notes",
+        places.working(),
+        places.portable(places.directory()),
+    )
+    .expect_err("a missing directory");
 
     assert_eq!(code(&refusal.error), Some("portable_files_unsealed"));
     assert!(!places.files.exists());
@@ -469,11 +490,11 @@ fn a_marked_directory_is_taken_over_by_a_new_database() {
     let refusal = second.opened().expect_err("a marked directory");
     assert_eq!(code(&refusal.error), Some("portable_files_marked"));
 
-    let taken = PortableStore::take_over(
+    let taken = PortableWorkspace::take_over(
         &stores(),
         "notes",
         second.working(),
-        second.directory().held_existing().unwrap(),
+        second.portable(second.directory().held_existing().unwrap()),
     )
     .unwrap();
     retitle(taken.service(), "a", "Taken over");

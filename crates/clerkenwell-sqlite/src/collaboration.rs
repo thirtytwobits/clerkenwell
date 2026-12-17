@@ -546,7 +546,7 @@ impl WorkingStorage for SqliteCollaborationStorage {
 mod tests {
     use super::*;
     use clerkenwell_fs_kernel::durability::WriteDurability;
-    use clerkenwell_store::conformance::portable::WorkingHarness;
+    use clerkenwell_store::conformance::working::WorkingHarness;
     use clerkenwell_store::conformance::Harness;
     use std::sync::{Mutex, PoisonError};
 
