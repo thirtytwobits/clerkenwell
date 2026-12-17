@@ -1,5 +1,5 @@
 # The public API of clerkenwell_sqlite. Written by `cargo run -p clerkenwell-public-api`.
-# Types named from: clerkenwell_fs_kernel, clerkenwell_fs_logs, clerkenwell_store
+# Types named from: clerkenwell_fs_kernel, clerkenwell_fs_logs, clerkenwell_portable, clerkenwell_store
 
 struct clerkenwell_sqlite::Database { .. }
 derive clerkenwell_sqlite::Database: Clone
@@ -15,3 +15,7 @@ struct clerkenwell_sqlite::SqliteLogStore { .. }
 impl LogStore for clerkenwell_sqlite::SqliteLogStore
 impl fmt::Debug for clerkenwell_sqlite::SqliteLogStore
 fn clerkenwell_sqlite::SqliteLogStore::new(database: Database, leases: Arc<dyn Leases>, clock: WallClock) -> Self
+struct clerkenwell_sqlite::SqliteWorking { .. }
+derive clerkenwell_sqlite::SqliteWorking: Clone, Debug
+impl Working for clerkenwell_sqlite::SqliteWorking
+fn clerkenwell_sqlite::SqliteWorking::new(database: Database, blobs: Arc<dyn BlobStore>, leases: Arc<dyn Leases>, clock: WallClock) -> Self

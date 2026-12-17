@@ -9,7 +9,7 @@ use crate::blobs::{BlobStore, BrokenBlob, MemoryBlobStore};
 use crate::fault::{BlobFault, FaultKind, LogFault};
 use crate::reason_codes::LOG_HELD;
 use crate::types::{BlobRef, LogCommit, LogImage, Position, Revision, StoredRecord, WriteId};
-use crate::LogCursor;
+use crate::{LogChanged, LogCursor};
 use clerkenwell_fs_kernel::leases::{LeaseHolder, Leases};
 use clerkenwell_fs_kernel::DocumentId;
 use serde_json::{json, Value};
@@ -290,6 +290,110 @@ pub fn a_copy_restores_a_target_changed_since_the_copy_before(
     assert_same(&origin, &copy, &[&a, &b, &c], "after the second copy");
     assert_eq!(content(&copy, &c), None);
     assert_eq!(copied(&origin, &copy, Some(&second)), second);
+}
+
+/// A comparison reports each document two stores hold differently and which changed it since
+/// the copy between them: the store, the copy, or both. Documents the two hold alike are not
+/// reported, whatever revisions they are held at. Without a cursor each difference is reported
+/// as changed by both, and the reversed cursor serves the comparison the other way.
+pub fn a_comparison_names_the_store_that_changed_each_document(
+    from: &dyn Harness,
+    to: &dyn Harness,
+) {
+    let (origin, copy) = (Fixture::new(from), Fixture::new(to));
+    let earlier = origin.now();
+    let [same, here, there, both, gone, new] =
+        ["same", "here", "there", "both", "gone", "new"].map(document);
+    let mut at = std::collections::BTreeMap::new();
+    for document in [&same, &here, &there, &both, &gone] {
+        at.insert(
+            document.clone(),
+            origin.create(document, &[stored(0, 0, earlier)]),
+        );
+    }
+    let cursor = copied(&origin, &copy, None);
+    let compared = |after: Option<&LogCursor>| -> Vec<(DocumentId, LogChanged)> {
+        origin
+            .store
+            .compare(copy.store.as_ref(), after)
+            .expect("a comparison")
+            .into_iter()
+            .map(|differing| (differing.document, differing.changed))
+            .collect()
+    };
+    assert_eq!(compared(Some(&cursor)), []);
+    assert_eq!(compared(None), []);
+
+    let copy_head = |document: &DocumentId| copy.store.head(document).unwrap().unwrap().revision;
+    origin.append(&here, &at[&here], &[1]);
+    origin.append(&both, &at[&both], &[1]);
+    copy.append(&there, &copy_head(&there), &[1]);
+    copy.append(&both, &copy_head(&both), &[2]);
+    origin
+        .store
+        .remove(&origin.lease(&gone), &at[&gone], &WriteId::new("remove"))
+        .unwrap();
+    copy.create(&new, &[stored(0, 0, earlier)]);
+
+    let mut expected = vec![
+        (both.clone(), LogChanged::Both),
+        (gone.clone(), LogChanged::Store),
+        (here.clone(), LogChanged::Store),
+        (new.clone(), LogChanged::Copy),
+        (there.clone(), LogChanged::Copy),
+    ];
+    assert_eq!(compared(Some(&cursor)), expected);
+    for (_, changed) in &mut expected {
+        *changed = LogChanged::Both;
+    }
+    assert_eq!(compared(None), expected);
+
+    let back: Vec<(DocumentId, LogChanged)> = copy
+        .store
+        .compare(origin.store.as_ref(), Some(&cursor.reversed()))
+        .unwrap()
+        .into_iter()
+        .map(|differing| (differing.document, differing.changed))
+        .collect();
+    assert_eq!(
+        back,
+        [
+            (both, LogChanged::Both),
+            (gone, LogChanged::Copy),
+            (here, LogChanged::Copy),
+            (new, LogChanged::Store),
+            (there, LogChanged::Store),
+        ]
+    );
+}
+
+/// A store stands at the cursor of a copy from it until it changes a document, creates one or
+/// removes one, and the copy's target stands at the reversed cursor.
+pub fn a_store_stands_at_a_cursor_until_it_changes(from: &dyn Harness, to: &dyn Harness) {
+    let (origin, copy) = (Fixture::new(from), Fixture::new(to));
+    let earlier = origin.now();
+    let [a, b] = ["a", "b"].map(document);
+    assert!(origin.store.stands_at(&LogCursor::default()).unwrap());
+    let at_a = origin.create(&a, &[stored(0, 0, earlier)]);
+    assert!(!origin.store.stands_at(&LogCursor::default()).unwrap());
+    let first = copied(&origin, &copy, None);
+    assert!(origin.store.stands_at(&first).unwrap());
+    assert!(copy.store.stands_at(&first.reversed()).unwrap());
+
+    let at_a = origin.append(&a, &at_a, &[1]);
+    assert!(!origin.store.stands_at(&first).unwrap());
+    let second = copied(&origin, &copy, Some(&first));
+    assert!(origin.store.stands_at(&second).unwrap());
+
+    origin.create(&b, &[]);
+    assert!(!origin.store.stands_at(&second).unwrap());
+    let third = copied(&origin, &copy, Some(&second));
+    origin
+        .store
+        .remove(&origin.lease(&a), &at_a, &WriteId::new("remove"))
+        .unwrap();
+    assert!(!origin.store.stands_at(&third).unwrap());
+    assert!(copy.store.stands_at(&third.reversed()).unwrap());
 }
 
 /// A blob that a record names and a blob store lacks is reported once for its document, and a

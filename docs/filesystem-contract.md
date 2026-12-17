@@ -142,6 +142,10 @@ A fenced write runs while its lease stands, and holds the document against every
 it returns. A write under a lease that was released, has lapsed or was granted by another set of
 leases is refused with `lease_lost`, unrun.
 
+Leases are closed to writes and reopened. Closing returns once every fenced write that was running
+has returned, and from then each fenced write is refused with `leases_closed`, unrun, until the
+leases are reopened. Grants, renewals and releases go on while the leases are closed.
+
 `FileLeases` grant leases that never lapse. `MemoryLeases` grant leases that lapse a term after
 their grant or last renewal, on the clock they are given.
 
@@ -208,7 +212,7 @@ Reads:
   never rebuilt from another copy.
 - A record's blob references are returned as stored. A log read never consults a blob store.
 
-A log store reports three things over all its documents:
+A log store reports five things over all its documents:
 
 - `digest` is one value for what the store holds. It covers each document's entity, resource,
   format, head, next position and records, and neither its revision nor its incarnation, which a
@@ -225,6 +229,13 @@ A log store reports three things over all its documents:
   holder. A document the target already holds as the store does is settled. A document another
   holder holds is refused with `log_held`, and a document either store cannot read with its fault.
   The target has no other writer while the copy runs.
+- `compare` reports each document the store and a copy hold differently, whatever revisions they
+  hold it at, and which of them changed it since the copy a `LogCursor` is of: the one that holds
+  it at another revision than the cursor names. A document neither changed by that rule, and every
+  document when the comparison is given no cursor, is reported as changed by both.
+  `LogCursor::reversed` is the cursor of a copy the other way.
+- `stands_at` reports whether the store holds each document at the revision a cursor names for
+  it, and no other document.
 
 `settle` makes durable what a store holds for a document and changes nothing the store holds.
 `FileLogStore` syncs the document's files and directory, and refuses a document a write left for

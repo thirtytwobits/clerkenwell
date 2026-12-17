@@ -22,7 +22,11 @@ const CRATES: &[Policy] = &[
         ],
         &["clapham"],
     ),
-    ("clerkenwell-portable", &["clerkenwell-fs-kernel"], &[]),
+    (
+        "clerkenwell-portable",
+        &["clerkenwell-fs-kernel", "clerkenwell-fs-logs"],
+        &[],
+    ),
     (
         "clerkenwell-sqlite",
         &["clerkenwell-fs-kernel", "clerkenwell-fs-logs"],

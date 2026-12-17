@@ -22,7 +22,7 @@
 | `clerkenwell-fs-upgrades` | journalled workspace upgrades and recovery |
 | `clerkenwell-fs-ops` | workspace, upgrade, journal and recovery operations, as `clerkenwell-operations` describes an operation, for a front end to offer |
 | `clerkenwell-portable` | a workspace kept in agreement between a working storage and portable files under one seal |
-| `clerkenwell-sqlite` | a store held in one SQLite database: collaboration storage and log documents as rows |
+| `clerkenwell-sqlite` | a store held in one SQLite database: collaboration storage and log documents as rows, and the working side of a portable workspace |
 
 The filesystem crates implement the [filesystem contract](filesystem-contract.md).
 
@@ -174,9 +174,14 @@ whose journal names a block the storage does not hold, fails to read, or holds o
 `verify` and `inspect` apply the same check to the documents they inspect. The check writes
 nothing.
 
-`PortableWorkspace` of `clerkenwell-portable` keeps one store in a working storage, where it is
-edited, and in portable files,
-which hold a copy that alone recovers the store. The files hold a seal, which names a verified
+`PortableWorkspace` of `clerkenwell-portable` keeps one store, its log documents and its blobs
+in a working side, where they are edited, and in portable files, which hold a copy that alone
+recovers them. A `Working` is the working side: the working storage of the store's documents, a
+log store, a blob store and the leases that fence the last two. The seal's digest covers the
+documents, the log documents and the blobs. A write of the files copies all three, an open
+compares the log documents with the store's documents and replaces both in one adoption, and
+`prepare_close` closes the working side's leases to writes, so each write of a log document or a
+blob is refused as `leases_closed` until the workspace is resumed or opened again. The files hold a seal, which names a verified
 state of the store by its digest and names the seal before it, and, while a working storage
 writes changes after that state, a mark, which names the working storage and the seal it started
 from. The working storage holds its own identity and a record of the seal it last agreed and the
@@ -247,8 +252,10 @@ writes until `prepare_close` succeeds, which then records the seal the files hol
 A host that closes several stores prepares each and releases them once all are prepared.
 
 `SqliteCollaborationStorage` is a working storage, and builds its replacement in a database
-beside its own. `PortableFiles` names the storage the store's documents are copied into
-and the `SealStorage` of the seal and the mark. `FileSeals` keeps the seal and the mark as files of
+beside its own. `SqliteWorking` is a `Working` whose documents and log documents are held in one
+database, which an adoption replaces in one transaction. `PortableFiles` names the storage the
+store's documents are copied into, the `SealStorage` of the seal and the mark, and the log
+store, the blob store and the leases of the files. `FileSeals` keeps the seal and the mark as files of
 the root of the workspace's files, apart from every document. The hold of
 `FileCollaborationStorage` excludes a second process that asks for the hold on the directory. `held` creates a root that does not exist, and `held_existing` refuses one, so a
 store is opened without creating its directory.

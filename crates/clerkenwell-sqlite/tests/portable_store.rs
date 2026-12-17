@@ -3,13 +3,21 @@
 //! A portable store of notes, edited in a SQLite database and copied into a held directory, and
 //! opened again from the directory on the same machine and on another.
 
+use clerkenwell_fs_kernel::clock::Moment;
 use clerkenwell_fs_kernel::collaboration_storage::FileCollaborationStorage;
 use clerkenwell_fs_kernel::durability::WriteDurability;
+use clerkenwell_fs_kernel::leases::{LeaseHolder, Leases, MemoryLeases};
+use clerkenwell_fs_kernel::DocumentId;
+use clerkenwell_fs_logs::{
+    BlobKind, BlobKinds, BlobRef, BlobStore, LogCommit, LogImage, LogStore, MemoryBlobStore,
+    MemoryLogStore, NewRecord, Position, WriteId,
+};
 use clerkenwell_notebook::{GENERATED_COLLABORATION_SPECS, NOTE_COLLABORATION_SPEC as NOTE};
+use clerkenwell_portable::Working;
 use clerkenwell_portable::{
     FileSeals, PortableAgreement, PortableFiles, PortableRefusal, PortableWorkspace,
 };
-use clerkenwell_sqlite::{Database, SqliteCollaborationStorage};
+use clerkenwell_sqlite::{Database, SqliteCollaborationStorage, SqliteWorking};
 use clerkenwell_store::{
     CollaborationCandidate, CollaborationDocumentEdit, CollaborationDocumentId,
     CollaborationService, CollaborationStores, CommitPolicy, PeerKey, ProposalPolicy, StoreError,
@@ -20,6 +28,7 @@ use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};
 
 const POLICY: CommitPolicy = CommitPolicy {
@@ -53,29 +62,64 @@ fn note(resource_id: &str) -> CollaborationDocumentId {
     CollaborationDocumentId::new(NOTE.name, resource_id)
 }
 
-/// Where one machine keeps a store of notes: a database, the directory of portable files, and
-/// the records of the file storage, which stay on the machine.
+/// Leases that never lapse: their clock stands still.
+fn leases() -> Arc<dyn Leases> {
+    Arc::new(MemoryLeases::new(Duration::from_secs(1), || Moment::ORIGIN))
+}
+
+fn blobs(leases: &Arc<dyn Leases>) -> Arc<dyn BlobStore> {
+    let kinds = BlobKinds::new([BlobKind::new("text", "txt").unwrap()]).unwrap();
+    Arc::new(MemoryBlobStore::new(leases.clone(), kinds))
+}
+
+/// The log documents and blobs of the portable files, which are carried with the directory.
+#[derive(Clone)]
+struct Carried {
+    logs: Arc<dyn LogStore>,
+    blobs: Arc<dyn BlobStore>,
+    leases: Arc<dyn Leases>,
+}
+
+/// Where one machine keeps a store of notes: a database, its blobs, the directory of portable
+/// files with the log documents and blobs carried with it, and the records of the file storage,
+/// which stay on the machine.
 struct Places {
     database: PathBuf,
+    blobs: Arc<dyn BlobStore>,
+    leases: Arc<dyn Leases>,
     files: PathBuf,
+    carried: Carried,
     records: PathBuf,
 }
 
 impl Places {
     fn under(scratch: &Path) -> Self {
+        let (local, carried) = (leases(), leases());
         Self {
             database: scratch.join("notes.sqlite"),
+            blobs: blobs(&local),
+            leases: local,
             files: scratch.join("notes"),
+            carried: Carried {
+                logs: Arc::new(MemoryLogStore::new(carried.clone(), clock())),
+                blobs: blobs(&carried),
+                leases: carried,
+            },
             records: scratch.join("records"),
         }
     }
 
-    /// Another machine that the directory was carried to: a database and records of its own.
+    /// Another machine that the directory was carried to: a database, blobs and records of
+    /// its own.
     fn carried_to(&self, machine: &str) -> Self {
         let scratch = self.files.parent().unwrap();
+        let local = leases();
         Self {
             database: scratch.join(format!("{machine}.sqlite")),
+            blobs: blobs(&local),
+            leases: local,
             files: self.files.clone(),
+            carried: self.carried.clone(),
             records: scratch.join(format!("{machine}-records")),
         }
     }
@@ -92,18 +136,24 @@ impl Places {
         PortableWorkspace::open(&stores(), "notes", self.working(), self.portable(held))
     }
 
-    fn working(&self) -> SqliteCollaborationStorage {
-        SqliteCollaborationStorage::new(
+    fn working(&self) -> SqliteWorking {
+        SqliteWorking::new(
             Database::open(&self.database, WriteDurability::System).unwrap(),
+            self.blobs.clone(),
+            self.leases.clone(),
+            clock(),
         )
     }
 
-    /// The portable files of the directory: `documents`, and the seal and the mark of the
-    /// directory.
+    /// The portable files of the directory: `documents`, the seal and the mark of the
+    /// directory, and the log documents and blobs carried with it.
     fn portable(&self, documents: FileCollaborationStorage) -> PortableFiles {
         PortableFiles::new(
             documents,
             FileSeals::new(&self.files, WriteDurability::System),
+            self.carried.logs.clone(),
+            self.carried.blobs.clone(),
+            self.carried.leases.clone(),
         )
     }
 
@@ -435,15 +485,12 @@ fn a_directory_another_machine_advanced_replaces_or_refuses_the_database() {
         elsewhere.prepare_close().unwrap().release();
     };
     advance("Elsewhere");
-    let identity = clerkenwell_store::WorkingStorage::identity(&first.working()).unwrap();
+    let identity = first.working().documents().identity().unwrap();
 
     let returned = first.opened().unwrap();
 
     assert_eq!(title(returned.service(), "a").as_deref(), Some("Elsewhere"));
-    assert_eq!(
-        clerkenwell_store::WorkingStorage::identity(&first.working()).unwrap(),
-        identity
-    );
+    assert_eq!(first.working().documents().identity().unwrap(), identity);
     assert!(!first
         .database
         .with_file_name("notes.sqlite-replacement")
@@ -465,7 +512,9 @@ fn a_directory_another_machine_advanced_replaces_or_refuses_the_database() {
     assert_eq!(differing, [note("a")]);
     assert_eq!(first.listed(), held);
     let kept = CollaborationService::new(
-        first.working(),
+        SqliteCollaborationStorage::new(
+            Database::open(&first.database, WriteDurability::System).unwrap(),
+        ),
         GENERATED_COLLABORATION_SPECS,
         POLICY,
         key(),
@@ -534,4 +583,140 @@ fn a_released_store_gives_up_its_directory_while_a_clone_of_its_service_lives() 
         .expect_err("a released store");
     assert_eq!(code(&refused), Some("collaboration_store_released"));
     assert!(title(opened.service(), "a").is_some());
+}
+
+fn session(resource: &str) -> DocumentId {
+    DocumentId::new("Session", resource)
+}
+
+/// Appends a record that holds `payload` and names `blobs` to the log document `resource` of
+/// `working`, which is created when the database holds none.
+fn append(working: &SqliteWorking, resource: &str, payload: &str, blobs: &[BlobRef]) {
+    let document = session(resource);
+    let (logs, leases) = (working.logs(), working.leases());
+    let lease = leases
+        .acquire(&document, &LeaseHolder::new("application"))
+        .unwrap()
+        .unwrap();
+    let base = match logs.head(&document).unwrap() {
+        Some(head) => head.revision,
+        None => logs
+            .create(
+                &lease,
+                &LogImage {
+                    id: WriteId::new(format!("create {resource}")),
+                    format: 1,
+                    head: serde_json::json!({ "title": resource }),
+                    records: Vec::new(),
+                    next: Position::FIRST,
+                },
+            )
+            .unwrap(),
+    };
+    logs.commit(
+        &lease,
+        &base,
+        &LogCommit {
+            id: WriteId::new(format!("append {payload}")),
+            head: None,
+            records: vec![NewRecord {
+                author: clerkenwell_events::Principal::new(
+                    "writer",
+                    clerkenwell_events::ActorKind::Human,
+                ),
+                blobs: blobs.to_vec(),
+                payload: Value::from(payload),
+            }],
+        },
+    )
+    .unwrap();
+    leases.release(&lease).unwrap();
+}
+
+/// The payload of each record of the log document `resource`, or `None` when `logs` hold no
+/// such document.
+fn records(logs: &dyn LogStore, resource: &str) -> Option<Vec<Value>> {
+    let document = session(resource);
+    let head = logs.head(&document).unwrap()?;
+    Some(
+        logs.records(&document, &head.revision, Position::FIRST, usize::MAX)
+            .unwrap()
+            .into_iter()
+            .map(|record| record.payload)
+            .collect(),
+    )
+}
+
+/// A database takes the log documents and blobs of the files with the store's documents: a
+/// machine that opens sealed files holds them in its own database, a second process on that
+/// machine reads them there, and a machine that returns to files sealed elsewhere has its log
+/// documents replaced with the files', the ones it held and the files lack included.
+#[test]
+fn a_database_takes_the_log_documents_and_blobs_of_the_files() {
+    let scratch = tempfile::tempdir().unwrap();
+    let first = Places::under(scratch.path());
+    let created = first.created();
+    let working = first.working();
+    let lease = working
+        .leases()
+        .acquire(&session("one"), &LeaseHolder::new("application"))
+        .unwrap()
+        .unwrap();
+    let attached = working.blobs().put(&lease, "text", b"attached").unwrap();
+    working.leases().release(&lease).unwrap();
+    append(&working, "one", "first", std::slice::from_ref(&attached));
+    append(
+        &working,
+        "dropped",
+        "kept only until the second machine removes it",
+        &[],
+    );
+    drop(working);
+    created.prepare_close().unwrap().release();
+
+    let second = first.carried_to("second");
+    let elsewhere = second.opened().unwrap();
+    assert_eq!(
+        elsewhere.status().unwrap().agreement,
+        PortableAgreement::Sealed
+    );
+    let working = second.working();
+    assert_eq!(
+        records(working.logs().as_ref(), "one"),
+        Some(vec![Value::from("first")])
+    );
+    assert_eq!(
+        working
+            .blobs()
+            .get(&session("one"), &attached)
+            .unwrap()
+            .as_deref(),
+        Some(&b"attached"[..])
+    );
+    append(&working, "one", "second", &[]);
+    let lease = working
+        .leases()
+        .acquire(&session("dropped"), &LeaseHolder::new("application"))
+        .unwrap()
+        .unwrap();
+    let head = working.logs().head(&session("dropped")).unwrap().unwrap();
+    working
+        .logs()
+        .remove(&lease, &head.revision, &WriteId::new("remove"))
+        .unwrap();
+    working.leases().release(&lease).unwrap();
+    drop(working);
+    elsewhere.prepare_close().unwrap().release();
+
+    let returning = first.opened().unwrap();
+    assert_eq!(
+        returning.status().unwrap().agreement,
+        PortableAgreement::Sealed
+    );
+    let working = first.working();
+    assert_eq!(
+        records(working.logs().as_ref(), "one"),
+        Some(vec![Value::from("first"), Value::from("second")])
+    );
+    assert_eq!(records(working.logs().as_ref(), "dropped"), None);
 }

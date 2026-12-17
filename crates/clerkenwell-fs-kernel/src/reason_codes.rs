@@ -9,6 +9,9 @@ pub const WORKSPACE_HELD: &str = "workspace_held";
 /// A write was made under a lease that has been released or has lapsed.
 pub const LEASE_LOST: &str = "lease_lost";
 
+/// A write was made under leases that are closed to writes.
+pub const LEASES_CLOSED: &str = "leases_closed";
+
 /// A file a publication replaces no longer holds what was read when it was staged.
 pub const PUBLICATION_STALE: &str = "publication_stale";
 

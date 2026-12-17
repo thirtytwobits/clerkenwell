@@ -12,6 +12,7 @@ publish = false
 clerkenwell-events = { path = "../clerkenwell-events" }
 clerkenwell-fs-kernel = { path = "../clerkenwell-fs-kernel" }
 clerkenwell-fs-logs = { path = "../clerkenwell-fs-logs" }
+clerkenwell-portable = { path = "../clerkenwell-portable" }
 clerkenwell-store = { path = "../clerkenwell-store" }
 jiff.workspace = true
 rusqlite.workspace = true
@@ -21,7 +22,6 @@ uuid.workspace = true
 [dev-dependencies]
 clerkenwell-notebook = { path = "../clerkenwell-notebook" }
 clerkenwell-fs-logs = { path = "../clerkenwell-fs-logs", features = ["conformance"] }
-clerkenwell-portable = { path = "../clerkenwell-portable" }
 clerkenwell-store = { path = "../clerkenwell-store", features = ["conformance"] }
 rusqlite = { workspace = true, features = ["limits"] }
 tempfile.workspace = true

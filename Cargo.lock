@@ -1035,6 +1035,7 @@ dependencies = [
  "clerkenwell-doc",
  "clerkenwell-events",
  "clerkenwell-fs-kernel",
+ "clerkenwell-fs-logs",
  "clerkenwell-portable",
  "clerkenwell-schema",
  "clerkenwell-store",

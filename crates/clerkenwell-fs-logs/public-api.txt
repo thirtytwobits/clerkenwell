@@ -40,6 +40,10 @@ derive clerkenwell_fs_logs::BrokenBlob: Clone, Debug, Eq, PartialEq
 field clerkenwell_fs_logs::BrokenBlob::document: DocumentId
 field clerkenwell_fs_logs::BrokenBlob::fault: BlobFault
 const clerkenwell_fs_logs::CHUNK: usize
+struct clerkenwell_fs_logs::DifferingLog
+derive clerkenwell_fs_logs::DifferingLog: Clone, Debug, Eq, PartialEq
+field clerkenwell_fs_logs::DifferingLog::changed: LogChanged
+field clerkenwell_fs_logs::DifferingLog::document: DocumentId
 struct clerkenwell_fs_logs::DocumentLayout { .. }
 derive clerkenwell_fs_logs::DocumentLayout: Debug
 fn clerkenwell_fs_logs::DocumentLayout::create_document_dir(&self, durability: WriteDurability, document: &DocumentId) -> KernelResult<DocumentDir>
@@ -77,6 +81,11 @@ struct clerkenwell_fs_logs::Listed
 derive clerkenwell_fs_logs::Listed: Clone, Debug, Eq, PartialEq
 field clerkenwell_fs_logs::Listed::document: DocumentId
 field clerkenwell_fs_logs::Listed::state: Result<Revision, LogFault>
+enum clerkenwell_fs_logs::LogChanged
+derive clerkenwell_fs_logs::LogChanged: Clone, Copy, Debug, Eq, PartialEq
+variant clerkenwell_fs_logs::LogChanged::Both
+variant clerkenwell_fs_logs::LogChanged::Copy
+variant clerkenwell_fs_logs::LogChanged::Store
 struct clerkenwell_fs_logs::LogCommit
 derive clerkenwell_fs_logs::LogCommit: Clone, Debug, Eq, PartialEq
 field clerkenwell_fs_logs::LogCommit::head: Option<Value>
@@ -84,6 +93,7 @@ field clerkenwell_fs_logs::LogCommit::id: WriteId
 field clerkenwell_fs_logs::LogCommit::records: Vec<NewRecord>
 struct clerkenwell_fs_logs::LogCursor { .. }
 derive clerkenwell_fs_logs::LogCursor: Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize
+fn clerkenwell_fs_logs::LogCursor::reversed(&self) -> Self
 enum clerkenwell_fs_logs::LogFault
 derive clerkenwell_fs_logs::LogFault: Clone, Debug, Eq, PartialEq
 variant clerkenwell_fs_logs::LogFault::Inaccessible { detail: String }
@@ -242,6 +252,7 @@ fn clerkenwell_fs_logs::blobs::read_error(document: &DocumentId, blob: &BlobRef,
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::blobs::size_gives_a_blobs_size_and_none_for_an_absent_blob(harness: &dyn BlobHarness)
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::blobs::the_same_bytes_under_two_kinds_are_two_blobs(harness: &dyn BlobHarness)
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::copy::a_blob_a_record_names_and_a_blob_store_lacks_is_reported(from: &dyn Harness, _to: &dyn Harness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::copy::a_comparison_names_the_store_that_changed_each_document(from: &dyn Harness, to: &dyn Harness)
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::copy::a_copy_brings_back_a_document_that_is_ahead_of_the_stores(from: &dyn Harness, to: &dyn Harness)
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::copy::a_copy_holds_what_the_store_holds_at_each_cursor(from: &dyn Harness, to: &dyn Harness)
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::copy::a_copy_of_a_shortened_document_gives_no_position_twice(from: &dyn Harness, to: &dyn Harness)
@@ -250,6 +261,7 @@ fn clerkenwell_fs_logs::blobs::read_error(document: &DocumentId, blob: &BlobRef,
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::copy::a_copy_run_again_after_it_failed_leaves_nothing_the_store_does_not_hold(from: &dyn Harness, to: &dyn Harness)
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::copy::a_copy_without_a_cursor_removes_what_the_store_does_not_hold(from: &dyn Harness, to: &dyn Harness)
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::copy::a_document_a_store_cannot_read_is_reported_and_never_copied(from: &dyn Breaker, to: &dyn Harness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::copy::a_store_stands_at_a_cursor_until_it_changes(from: &dyn Harness, to: &dyn Harness)
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::copy::every_change_to_what_a_store_holds_changes_its_digest(from: &dyn Harness, to: &dyn Harness)
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::property::the_store_agrees_with_the_reference_model(harness: &dyn Harness)
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::rules::a_broken_document_is_listed_with_its_fault(breaker: &dyn Breaker)
