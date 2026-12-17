@@ -490,14 +490,20 @@ impl FileLogStore {
             let document = lease.document();
             let lock = self.lock(document);
             let _writing = lock.write().unwrap_or_else(PoisonError::into_inner);
-            if locked(&self.stopped).contains(document) {
-                return Err(KernelError::internal(format!(
-                    "A write to the log document {document} left a publication authorised. Open \
-                     the store again to recover it."
-                )));
-            }
+            self.refuse_stopped(document)?;
             write(document)
         })
+    }
+
+    /// Refuses a document a write left a publication authorised for.
+    fn refuse_stopped(&self, document: &DocumentId) -> KernelResult<()> {
+        if locked(&self.stopped).contains(document) {
+            return Err(KernelError::internal(format!(
+                "A write to the log document {document} left a publication authorised. Open \
+                 the store again to recover it."
+            )));
+        }
+        Ok(())
     }
 
     /// What the last write gave, when a write of `id` over `base` under `lease` repeats it.
@@ -942,6 +948,16 @@ impl LogStore for FileLogStore {
             .records
             .partition_point(|record| record.position < from);
         Ok(found.records[start..].iter().take(limit).cloned().collect())
+    }
+
+    fn settle(&self, document: &DocumentId) -> KernelResult<()> {
+        if !self.files.contains_key(document.entity()) {
+            return Ok(());
+        }
+        let lock = self.lock(document);
+        let _writing = lock.write().unwrap_or_else(PoisonError::into_inner);
+        self.refuse_stopped(document)?;
+        self.make_durable(document)
     }
 
     fn entities(&self) -> KernelResult<Vec<String>> {

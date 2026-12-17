@@ -16,6 +16,7 @@
 //! The tests take their clocks from the suite and never sleep.
 
 pub mod blobs;
+pub mod copy;
 mod model;
 pub mod property;
 pub mod rules;
@@ -36,6 +37,16 @@ use std::time::{Duration, SystemTime};
 pub trait Harness {
     /// An empty store whose writes `leases` fence and whose records are recorded on `clock`.
     fn store(&self, leases: Arc<dyn Leases>, clock: WallClock) -> Box<dyn LogStore>;
+}
+
+/// Builds a [`MemoryLogStore`](crate::MemoryLogStore), for an adapter to copy to and from.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct MemoryHarness;
+
+impl Harness for MemoryHarness {
+    fn store(&self, leases: Arc<dyn Leases>, clock: WallClock) -> Box<dyn LogStore> {
+        Box::new(crate::MemoryLogStore::new(leases, clock))
+    }
 }
 
 /// Breaks a document from outside the adapter under test.
@@ -80,6 +91,7 @@ macro_rules! log_store_conformance {
             list_pages_an_entitys_documents_in_resource_order,
             an_empty_page_is_invalid,
             reads_change_nothing,
+            settling_a_document_changes_nothing,
             blob_references_are_returned_as_stored,
         );
         #[test]
@@ -100,6 +112,41 @@ macro_rules! log_store_conformance {
             #[test]
             fn $rule() {
                 $crate::conformance::rules::$rule(&$harness);
+            }
+        )*
+    };
+}
+
+/// Runs the rules of a copy and of the digest as one test per rule.
+///
+/// `log_copy_conformance!(from = expr, to = expr)` copies from a store of the first
+/// [`Harness`] into a store of the second. `log_copy_conformance!(broken = expr, to = expr)`
+/// runs the rules of a document the first, a [`Breaker`], cannot read. Each test evaluates each
+/// `expr` afresh.
+#[macro_export]
+macro_rules! log_copy_conformance {
+    (from = $from:expr, to = $to:expr) => {
+        $crate::log_copy_conformance!(@rules $from, $to;
+            a_copy_holds_what_the_store_holds_at_each_cursor,
+            a_copy_of_a_shortened_document_gives_no_position_twice,
+            a_copy_brings_back_a_document_that_is_ahead_of_the_stores,
+            a_copy_without_a_cursor_removes_what_the_store_does_not_hold,
+            a_copy_refuses_a_document_another_holder_holds,
+            a_copy_run_again_after_it_failed_leaves_nothing_the_store_does_not_hold,
+            a_copy_restores_a_target_changed_since_the_copy_before,
+            every_change_to_what_a_store_holds_changes_its_digest,
+        );
+    };
+    (broken = $from:expr, to = $to:expr) => {
+        $crate::log_copy_conformance!(@rules $from, $to;
+            a_document_a_store_cannot_read_is_reported_and_never_copied,
+        );
+    };
+    (@rules $from:expr, $to:expr; $($rule:ident),* $(,)?) => {
+        $(
+            #[test]
+            fn $rule() {
+                $crate::conformance::copy::$rule(&$from, &$to);
             }
         )*
     };
@@ -334,6 +381,10 @@ mod tests {
 
         fn entities(&self) -> KernelResult<Vec<String>> {
             self.inner.entities()
+        }
+
+        fn settle(&self, document: &DocumentId) -> KernelResult<()> {
+            self.inner.settle(document)
         }
 
         fn list(

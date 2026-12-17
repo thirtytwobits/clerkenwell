@@ -77,6 +77,8 @@ derive clerkenwell_fs_logs::LogCommit: Clone, Debug, Eq, PartialEq
 field clerkenwell_fs_logs::LogCommit::head: Option<Value>
 field clerkenwell_fs_logs::LogCommit::id: WriteId
 field clerkenwell_fs_logs::LogCommit::records: Vec<NewRecord>
+struct clerkenwell_fs_logs::LogCursor { .. }
+derive clerkenwell_fs_logs::LogCursor: Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize
 enum clerkenwell_fs_logs::LogFault
 derive clerkenwell_fs_logs::LogFault: Clone, Debug, Eq, PartialEq
 variant clerkenwell_fs_logs::LogFault::Inaccessible { detail: String }
@@ -114,6 +116,7 @@ fn clerkenwell_fs_logs::LogStore::records(&self, document: &DocumentId, revision
 fn clerkenwell_fs_logs::LogStore::remove(&self, lease: &Lease, base: &Revision, id: &WriteId) -> KernelResult<()>
 fn clerkenwell_fs_logs::LogStore::replace(&self, lease: &Lease, base: &Revision, image: &LogImage) -> KernelResult<Revision>
 fn clerkenwell_fs_logs::LogStore::rewind(&self, lease: &Lease, base: &Revision, from: Position, commit: &LogCommit) -> KernelResult<Revision>
+fn clerkenwell_fs_logs::LogStore::settle(&self, document: &DocumentId) -> KernelResult<()>
 struct clerkenwell_fs_logs::MemoryBlobStore { .. }
 impl BlobStore for clerkenwell_fs_logs::MemoryBlobStore
 impl fmt::Debug for clerkenwell_fs_logs::MemoryBlobStore
@@ -156,6 +159,10 @@ field clerkenwell_fs_logs::StoredRecord::blobs: Vec<BlobRef>
 field clerkenwell_fs_logs::StoredRecord::payload: Value
 field clerkenwell_fs_logs::StoredRecord::position: Position
 field clerkenwell_fs_logs::StoredRecord::recorded: Timestamp
+struct clerkenwell_fs_logs::UnreadableLog
+derive clerkenwell_fs_logs::UnreadableLog: Clone, Debug, Eq, PartialEq
+field clerkenwell_fs_logs::UnreadableLog::document: DocumentId
+field clerkenwell_fs_logs::UnreadableLog::fault: LogFault
 struct clerkenwell_fs_logs::WriteId { .. }
 derive clerkenwell_fs_logs::WriteId: Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize
 impl fmt::Display for clerkenwell_fs_logs::WriteId
@@ -183,6 +190,9 @@ fn clerkenwell_fs_logs::blobs::read_error(document: &DocumentId, blob: &BlobRef,
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::Breaker::break_document(&self, document: &DocumentId, kind: FaultKind)
 #[cfg(any(test, feature = "conformance"))] trait clerkenwell_fs_logs::conformance::Harness
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::Harness::store(&self, leases: Arc<dyn Leases>, clock: WallClock) -> Box<dyn LogStore>
+#[cfg(any(test, feature = "conformance"))] struct clerkenwell_fs_logs::conformance::MemoryHarness
+#[cfg(any(test, feature = "conformance"))] derive clerkenwell_fs_logs::conformance::MemoryHarness: Clone, Copy, Debug, Default
+#[cfg(any(test, feature = "conformance"))] impl Harness for clerkenwell_fs_logs::conformance::MemoryHarness
 #[cfg(any(test, feature = "conformance"))] trait clerkenwell_fs_logs::conformance::blobs::BlobBreaker: BlobHarness
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::blobs::BlobBreaker::corrupt(&self, document: &DocumentId, blob: &BlobRef)
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::blobs::BlobBreaker::delete(&self, document: &DocumentId, blob: &BlobRef)
@@ -210,6 +220,15 @@ fn clerkenwell_fs_logs::blobs::read_error(document: &DocumentId, blob: &BlobRef,
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::blobs::reads_change_nothing(harness: &dyn BlobHarness)
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::blobs::size_gives_a_blobs_size_and_none_for_an_absent_blob(harness: &dyn BlobHarness)
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::blobs::the_same_bytes_under_two_kinds_are_two_blobs(harness: &dyn BlobHarness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::copy::a_copy_brings_back_a_document_that_is_ahead_of_the_stores(from: &dyn Harness, to: &dyn Harness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::copy::a_copy_holds_what_the_store_holds_at_each_cursor(from: &dyn Harness, to: &dyn Harness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::copy::a_copy_of_a_shortened_document_gives_no_position_twice(from: &dyn Harness, to: &dyn Harness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::copy::a_copy_refuses_a_document_another_holder_holds(from: &dyn Harness, to: &dyn Harness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::copy::a_copy_restores_a_target_changed_since_the_copy_before(from: &dyn Harness, to: &dyn Harness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::copy::a_copy_run_again_after_it_failed_leaves_nothing_the_store_does_not_hold(from: &dyn Harness, to: &dyn Harness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::copy::a_copy_without_a_cursor_removes_what_the_store_does_not_hold(from: &dyn Harness, to: &dyn Harness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::copy::a_document_a_store_cannot_read_is_reported_and_never_copied(from: &dyn Breaker, to: &dyn Harness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::copy::every_change_to_what_a_store_holds_changes_its_digest(from: &dyn Harness, to: &dyn Harness)
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::property::the_store_agrees_with_the_reference_model(harness: &dyn Harness)
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::rules::a_broken_document_is_listed_with_its_fault(breaker: &dyn Breaker)
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::rules::a_commit_carrying_nothing_is_invalid(harness: &dyn Harness)
@@ -240,6 +259,7 @@ fn clerkenwell_fs_logs::blobs::read_error(document: &DocumentId, blob: &BlobRef,
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::rules::reads_change_nothing(harness: &dyn Harness)
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::rules::records_are_stale_once_the_document_moves_on(harness: &dyn Harness)
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::rules::records_page_from_a_position(harness: &dyn Harness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::rules::settling_a_document_changes_nothing(harness: &dyn Harness)
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::rules::the_store_gives_positions_and_records_on_its_clock(harness: &dyn Harness)
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_fs_logs::conformance::rules::the_store_names_each_entity_it_holds_a_document_of(harness: &dyn Harness)
 enum clerkenwell_fs_logs::fault::BlobFault
@@ -281,11 +301,13 @@ derive clerkenwell_fs_logs::layout::DocumentLayout: Debug
 fn clerkenwell_fs_logs::layout::entity_directory_name(entity: &str) -> KernelResult<String>
 fn clerkenwell_fs_logs::layout::resource_directory_name(resource: &str) -> KernelResult<String>
 fn clerkenwell_fs_logs::layout::resource_of(name: &str) -> Option<String>
+#[cfg(any(test, feature = "conformance"))] macro clerkenwell_fs_logs::log_copy_conformance!
 #[cfg(any(test, feature = "conformance"))] macro clerkenwell_fs_logs::log_store_conformance!
 struct clerkenwell_fs_logs::memory::MemoryLogStore { .. }
 fn clerkenwell_fs_logs::read_error(document: &DocumentId, blob: &BlobRef, error: io::Error) -> KernelError
 const clerkenwell_fs_logs::reason_codes::BLOB_CORRUPT: &str
 const clerkenwell_fs_logs::reason_codes::BLOB_MISSING: &str
+const clerkenwell_fs_logs::reason_codes::LOG_HELD: &str
 const clerkenwell_fs_logs::reason_codes::LOG_INACCESSIBLE: &str
 const clerkenwell_fs_logs::reason_codes::LOG_INVALID: &str
 const clerkenwell_fs_logs::reason_codes::LOG_MISSING: &str
@@ -300,6 +322,7 @@ fn clerkenwell_fs_logs::store::LogStore::records(&self, document: &DocumentId, r
 fn clerkenwell_fs_logs::store::LogStore::remove(&self, lease: &Lease, base: &Revision, id: &WriteId) -> KernelResult<()>
 fn clerkenwell_fs_logs::store::LogStore::replace(&self, lease: &Lease, base: &Revision, image: &LogImage) -> KernelResult<Revision>
 fn clerkenwell_fs_logs::store::LogStore::rewind(&self, lease: &Lease, base: &Revision, from: Position, commit: &LogCommit) -> KernelResult<Revision>
+fn clerkenwell_fs_logs::store::LogStore::settle(&self, document: &DocumentId) -> KernelResult<()>
 struct clerkenwell_fs_logs::types::BlobKind { .. }
 derive clerkenwell_fs_logs::types::BlobKind: Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd
 use clerkenwell_fs_logs::types::BlobRef = clerkenwell_schema::BlobRef

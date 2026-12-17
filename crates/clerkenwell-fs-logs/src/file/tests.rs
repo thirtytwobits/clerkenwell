@@ -109,6 +109,21 @@ impl Breaker for FileHarness {
 crate::log_store_conformance!(harness = FileHarness::new());
 crate::log_store_conformance!(broken = FileHarness::new());
 
+mod copied_to_memory {
+    use super::FileHarness;
+    use crate::conformance::MemoryHarness;
+
+    crate::log_copy_conformance!(from = FileHarness::new(), to = MemoryHarness);
+    crate::log_copy_conformance!(broken = FileHarness::new(), to = MemoryHarness);
+}
+
+mod copied_from_memory {
+    use super::FileHarness;
+    use crate::conformance::MemoryHarness;
+
+    crate::log_copy_conformance!(from = MemoryHarness, to = FileHarness::new());
+}
+
 /// The settled age the tests' stores are opened with.
 const SETTLED: Duration = Duration::from_secs(2);
 
@@ -1035,6 +1050,36 @@ mod files {
         setup.reopen_without_local_records();
         assert_eq!(setup.revision(&document), committed);
         assert_eq!(setup.payloads(&document), payloads(&[1, 2, 3]));
+    }
+
+    /// A copy does not report a target document as copied while a write left the document for
+    /// recovery to finish: the copy is refused until the store is opened again, though the
+    /// target's files hold what the store holds.
+    #[test]
+    fn a_copy_is_refused_while_a_target_document_awaits_recovery() {
+        let mut setup = Setup::new();
+        let origin = MemoryLogStore::new(setup.leases.clone(), Setup::clock(&setup.wall));
+        let document = document("a");
+        let image = LogImage {
+            id: WriteId::new("create"),
+            format: 1,
+            head: Value::Null,
+            records: Vec::new(),
+            next: Position::FIRST,
+        };
+        origin.create(&setup.lease(&document), &image).unwrap();
+        let origin: &dyn LogStore = &origin;
+        let holder = LeaseHolder::new("test");
+        let copy = |setup: &Setup| {
+            let target: &dyn LogStore = &setup.store;
+            origin.copy_to(target, setup.leases.as_ref(), &holder, None)
+        };
+        let first = copy(&setup).unwrap();
+
+        locked(&setup.store.stopped).insert(document.clone());
+        assert_eq!(copy(&setup).unwrap_err().code, "internal_error");
+        setup.reopen();
+        assert_eq!(copy(&setup).unwrap(), first);
     }
 
     /// `entities` finds a document by the entries of its directory. It reads no log file, names

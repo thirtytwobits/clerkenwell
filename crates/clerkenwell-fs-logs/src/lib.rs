@@ -12,6 +12,7 @@
 pub mod blobs;
 #[cfg(any(test, feature = "conformance"))]
 pub mod conformance;
+mod copy;
 pub mod fault;
 pub mod file;
 pub mod layout;
@@ -23,6 +24,7 @@ pub mod types;
 pub use blobs::{
     read_error, BlobKinds, BlobReader, BlobStore, FileBlobStore, MemoryBlobStore, CHUNK,
 };
+pub use copy::{LogCursor, UnreadableLog};
 pub use fault::{BlobFault, FaultKind, LogFault};
 pub use file::{FileLogConfig, FileLogStore, LogFiles, LogRecovery};
 pub use layout::DocumentLayout;

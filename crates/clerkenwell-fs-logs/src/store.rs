@@ -69,4 +69,9 @@ pub trait LogStore: Send + Sync + fmt::Debug {
     /// Each entity the store holds a document of, in order. An entity whose documents are all
     /// broken is named.
     fn entities(&self) -> KernelResult<Vec<String>>;
+
+    /// Makes durable what the store holds for `document`, and changes nothing the store holds.
+    /// A store whose failed write changes nothing has nothing to settle. Refused while a write
+    /// left the document for recovery to finish.
+    fn settle(&self, document: &DocumentId) -> KernelResult<()>;
 }

@@ -208,6 +208,28 @@ Reads:
   never rebuilt from another copy.
 - A record's blob references are returned as stored. A log read never consults a blob store.
 
+A log store reports three things over all its documents:
+
+- `digest` is one value for what the store holds. It covers each document's entity, resource,
+  format, head, next position and records, and neither its revision nor its incarnation, which a
+  store chooses. Two stores report one digest exactly when they hold the same documents, whatever
+  keeps them. A document the store cannot read is refused with its fault.
+- `unreadable` reads every document whole and reports each the store cannot read, with its fault.
+- `copy_to` brings another log store to the documents this store holds, and returns a `LogCursor`:
+  for each document, the revision the store held it at and the revision the target then held its
+  copy at. A copy given a cursor reads the documents either store holds at another revision since,
+  so it brings back a document that anything changed in the target, and one that a copy that
+  failed wrote. A copy given none reads every document. Every copy removes from the target each
+  document the store does not hold. A document is written whole, with its records' positions,
+  authors and times and its next position, under a lease the target's leases grant the copy's
+  holder. A document the target already holds as the store does is settled. A document another
+  holder holds is refused with `log_held`, and a document either store cannot read with its fault.
+  The target has no other writer while the copy runs.
+
+`settle` makes durable what a store holds for a document and changes nothing the store holds.
+`FileLogStore` syncs the document's files and directory, and refuses a document a write left for
+recovery to finish.
+
 `MemoryLogStore` keeps log documents in memory, `FileLogStore` as files people can read and
 edit, and `SqliteLogStore`, of `clerkenwell-sqlite`, as rows of a SQLite database. Every adapter
 passes `clerkenwell_fs_logs::conformance`, behind the `conformance` feature.
