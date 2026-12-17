@@ -170,6 +170,13 @@ struct Found {
     revision: Revision,
 }
 
+/// Where a document's files are.
+enum Located<'a> {
+    Absent,
+    Broken(LogFault),
+    Present(&'a LogFiles, DocumentDir),
+}
+
 /// What a read of a document found.
 enum Held {
     Absent,
@@ -306,20 +313,20 @@ impl FileLogStore {
             .clone()
     }
 
-    /// What `document`'s files hold, taken in as `reading` asks. An entity this store keeps no
-    /// files for has no documents.
-    fn read(&self, document: &DocumentId, reading: Reading) -> KernelResult<Held> {
+    /// Where `document`'s files are, found from the entries of its directory alone: no file is
+    /// opened. An entity this store keeps no files for has no documents.
+    fn locate(&self, document: &DocumentId) -> KernelResult<Located<'_>> {
         let Some(files) = self.files.get(document.entity()) else {
-            return Ok(Held::Absent);
+            return Ok(Located::Absent);
         };
         // A resource that cannot name a directory is refused; storage that refuses the directory
         // is the document's fault.
         self.layout.document_path(document)?;
         let dir = match self.layout.document_dir(document) {
             Ok(Some(dir)) => dir,
-            Ok(None) => return Ok(Held::Absent),
+            Ok(None) => return Ok(Located::Absent),
             Err(error) => {
-                return Ok(Held::Broken(LogFault::Inaccessible {
+                return Ok(Located::Broken(LogFault::Inaccessible {
                     detail: error.message,
                 }))
             }
@@ -327,17 +334,26 @@ impl FileLogStore {
         let present = regular(&dir.dir, files.head())
             .and_then(|head| Ok((head, regular(&dir.dir, files.log())?)));
         let missing = |name: &str| {
-            Ok(Held::Broken(LogFault::Missing {
+            Located::Broken(LogFault::Missing {
                 parts: vec![name.to_owned()],
-            }))
+            })
         };
-        match present {
-            Err(fault) => return Ok(Held::Broken(fault)),
-            Ok((false, false)) => return Ok(Held::Absent),
-            Ok((false, true)) => return missing(files.head()),
-            Ok((true, false)) => return missing(files.log()),
-            Ok((true, true)) => {}
-        }
+        Ok(match present {
+            Err(fault) => Located::Broken(fault),
+            Ok((false, false)) => Located::Absent,
+            Ok((false, true)) => missing(files.head()),
+            Ok((true, false)) => missing(files.log()),
+            Ok((true, true)) => Located::Present(files, dir),
+        })
+    }
+
+    /// What `document`'s files hold, taken in as `reading` asks.
+    fn read(&self, document: &DocumentId, reading: Reading) -> KernelResult<Held> {
+        let (files, dir) = match self.locate(document)? {
+            Located::Absent => return Ok(Held::Absent),
+            Located::Broken(fault) => return Ok(Held::Broken(fault)),
+            Located::Present(files, dir) => (files, dir),
+        };
         Ok(match self.read_files(document, files, dir, reading) {
             Ok(found) => Held::Found(Box::new(found)),
             Err(fault) => Held::Broken(fault),
@@ -931,8 +947,16 @@ impl LogStore for FileLogStore {
     fn entities(&self) -> KernelResult<Vec<String>> {
         let mut entities = Vec::new();
         for entity in self.files.keys() {
-            if !self.list(entity, None, 1)?.is_empty() {
-                entities.push(entity.clone());
+            for resource in self.resources(entity)? {
+                let document = DocumentId::new(entity, resource);
+                let lock = self.lock(&document);
+                let _reading = lock.read().unwrap_or_else(PoisonError::into_inner);
+                // A document whose directory the layout refuses is listed with that fault.
+                let located = self.locate(&document);
+                if !matches!(located, Ok(Located::Absent)) {
+                    entities.push(entity.clone());
+                    break;
+                }
             }
         }
         Ok(entities)
