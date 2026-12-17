@@ -6,17 +6,20 @@
 
 mod support;
 
-use clerkenwell_fs_kernel::leases::{LeaseHolder, Leases};
+use clerkenwell_fs_kernel::leases::{Lease, LeaseHolder, Leases};
 use clerkenwell_fs_kernel::{DocumentId, KernelResult};
 use clerkenwell_fs_logs::{
-    BlobKind, BlobKinds, BlobRef, BlobStore, LogChanged, LogCommit, LogImage, LogStore, NewRecord,
-    Position, WriteId,
+    BlobKind, BlobKinds, BlobRef, BlobStore, Listed, LogChanged, LogCommit, LogFault, LogImage,
+    LogStore, NewRecord, Position, Revision, StoredHead, StoredRecord, WriteId,
 };
 use clerkenwell_portable::testing::{memory_files, MemorySeals, MemoryWorking};
-use clerkenwell_portable::{PortableAgreement, PortableFiles, PortableWorkspace, Working};
+use clerkenwell_portable::{
+    PortableAgreement, PortableFiles, PortableWorkspace, Replacement, Working,
+};
 use clerkenwell_store::testing::MemoryStorage;
-use clerkenwell_store::{CollaborationStores, StoreError};
+use clerkenwell_store::{CollaborationStores, StoreError, StoreResult, WorkingStorage};
 use serde_json::{json, Value};
+use std::sync::Arc;
 use support::{create, key, writer, PLANS, POLICY};
 
 fn stores() -> CollaborationStores {
@@ -485,4 +488,186 @@ fn creation_is_refused_in_storage_that_holds_log_documents_or_blobs() {
         assert!(stores.store("notes").is_none(), "{what}");
         assert_eq!(files.seals.seal().unwrap(), None, "{what}");
     }
+}
+
+/// A log store that cannot read one of the documents it holds: a read of
+/// the document's records is refused with a fault.
+#[derive(Debug)]
+struct Unreadable {
+    inner: Arc<dyn LogStore>,
+    document: DocumentId,
+}
+
+impl LogStore for Unreadable {
+    fn create(&self, lease: &Lease, image: &LogImage) -> KernelResult<Revision> {
+        self.inner.create(lease, image)
+    }
+
+    fn commit(&self, lease: &Lease, base: &Revision, commit: &LogCommit) -> KernelResult<Revision> {
+        self.inner.commit(lease, base, commit)
+    }
+
+    fn rewind(
+        &self,
+        lease: &Lease,
+        base: &Revision,
+        from: Position,
+        commit: &LogCommit,
+    ) -> KernelResult<Revision> {
+        self.inner.rewind(lease, base, from, commit)
+    }
+
+    fn replace(&self, lease: &Lease, base: &Revision, image: &LogImage) -> KernelResult<Revision> {
+        self.inner.replace(lease, base, image)
+    }
+
+    fn remove(&self, lease: &Lease, base: &Revision, id: &WriteId) -> KernelResult<()> {
+        self.inner.remove(lease, base, id)
+    }
+
+    fn head(&self, document: &DocumentId) -> KernelResult<Option<StoredHead>> {
+        self.inner.head(document)
+    }
+
+    fn records(
+        &self,
+        document: &DocumentId,
+        revision: &Revision,
+        from: Position,
+        limit: usize,
+    ) -> KernelResult<Vec<StoredRecord>> {
+        if *document == self.document {
+            let fault = LogFault::Invalid {
+                detail: "a line that is not a record".into(),
+            };
+            return Err(fault.error(document));
+        }
+        self.inner.records(document, revision, from, limit)
+    }
+
+    fn list(&self, entity: &str, after: Option<&str>, limit: usize) -> KernelResult<Vec<Listed>> {
+        self.inner.list(entity, after, limit)
+    }
+
+    fn entities(&self) -> KernelResult<Vec<String>> {
+        self.inner.entities()
+    }
+
+    fn settle(&self, document: &DocumentId) -> KernelResult<()> {
+        self.inner.settle(document)
+    }
+}
+
+/// A working side that cannot read one of its log documents.
+#[derive(Debug)]
+struct Damaged {
+    inner: MemoryWorking,
+    document: DocumentId,
+}
+
+impl Working for Damaged {
+    fn documents(&self) -> Arc<dyn WorkingStorage> {
+        self.inner.documents()
+    }
+
+    fn logs(&self) -> Arc<dyn LogStore> {
+        Arc::new(Unreadable {
+            inner: self.inner.logs(),
+            document: self.document.clone(),
+        })
+    }
+
+    fn blobs(&self) -> Arc<dyn BlobStore> {
+        self.inner.blobs()
+    }
+
+    fn leases(&self) -> Arc<dyn Leases> {
+        self.inner.leases()
+    }
+
+    fn replacement(&self) -> StoreResult<Replacement> {
+        self.inner.replacement()
+    }
+
+    fn adopt(&self, expected: Option<&[u8]>, log_end: u64, record: &[u8]) -> StoreResult<bool> {
+        self.inner.adopt(expected, log_end, record)
+    }
+}
+
+/// A working side that cannot read one of its log documents is refused as
+/// damaged, and neither side is written: the working side may hold records
+/// the files lack, which a copy of the files would discard.
+#[test]
+fn a_working_side_with_an_unreadable_log_document_is_refused() {
+    let (working, files, _) = closed();
+    let seal = files.seals.seal().unwrap();
+    let damaged = Damaged {
+        inner: working.clone(),
+        document: session("one"),
+    };
+
+    let refusal = PortableWorkspace::open(&stores(), "notes", damaged, files.clone())
+        .expect_err("a log document the working side cannot read");
+
+    assert_eq!(code(&refusal.error), Some("portable_working_damaged"));
+    assert_eq!(files.seals.seal().unwrap(), seal);
+    assert_eq!(files.seals.mark().unwrap(), None);
+    assert_eq!(
+        records(working.logs().as_ref(), "one"),
+        Some(vec![Value::from("first")])
+    );
+    assert_eq!(
+        records(files.logs.as_ref(), "one"),
+        Some(vec![Value::from("first")])
+    );
+}
+
+/// A write of the files that stopped after it copied a log document and
+/// before it recorded the copy leaves the files holding the document at a
+/// revision the working side's record does not name. The working side then
+/// appends to the document and stops. Both sides hold the document at
+/// another revision than the record names, the files hold the seal last
+/// agreed and this working side's mark, and so the document's changes are
+/// the working side's: an open keeps the working side, and the next write
+/// carries its records.
+///
+/// The stopped write is the copy of the log documents alone, made through
+/// the log store as a write of the files makes it.
+#[test]
+fn a_log_document_a_stopped_write_copied_is_the_working_sides() {
+    let (working, files) = (machine(), files());
+    let workspace = PortableWorkspace::create(&stores(), "notes", working.clone(), files.clone())
+        .expect("a workspace in unused storage");
+    say(&working, "one", "first");
+    workspace.write_files().expect("a write");
+    say(&working, "one", "second");
+    working
+        .logs()
+        .copy_to(
+            files.logs.as_ref(),
+            files.leases.as_ref(),
+            &LeaseHolder::new("a stopped write"),
+            None,
+        )
+        .expect("a copy of the log documents");
+    say(&working, "one", "third");
+    drop(workspace);
+    let held = Some(vec![
+        Value::from("first"),
+        Value::from("second"),
+        Value::from("third"),
+    ]);
+
+    let opened = PortableWorkspace::open(&stores(), "notes", working.clone(), files.clone())
+        .expect("files that hold the agreed seal and this working side's mark");
+
+    assert_eq!(agreement(&opened), PortableAgreement::Behind);
+    assert_eq!(records(working.logs().as_ref(), "one"), held);
+    assert_eq!(
+        records(files.logs.as_ref(), "one"),
+        Some(vec![Value::from("first"), Value::from("second")])
+    );
+    opened.write_files().expect("a write");
+    assert_eq!(agreement(&opened), PortableAgreement::Current);
+    assert_eq!(records(files.logs.as_ref(), "one"), held);
 }
