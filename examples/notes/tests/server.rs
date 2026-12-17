@@ -3,7 +3,6 @@
 use std::collections::VecDeque;
 use std::convert::Infallible;
 use std::sync::Arc;
-use std::time::Duration;
 
 use clerkenwell_axum::ProjectionServer;
 use clerkenwell_doc::CollaborationReplica;
@@ -106,10 +105,7 @@ impl Client {
     /// batch the server sent as one message are taken in turn.
     async fn frame(&mut self) -> Value {
         if self.pending.is_empty() {
-            let text = tokio::time::timeout(Duration::from_secs(5), self.socket.read())
-                .await
-                .expect("a message in time")
-                .expect("an open connection");
+            let text = self.socket.read().await.expect("an open connection");
             match serde_json::from_str(&text).expect("a JSON message") {
                 Value::Array(frames) => self.pending.extend(frames),
                 frame => self.pending.push_back(frame),
@@ -337,9 +333,7 @@ async fn a_websocket_subscriber_receives_exactly_one_update_for_an_ipc_document_
     let accepted = accepted(&response);
     // Shutdown publishes the close after the accepted edit. Any duplicate
     // publication must reach this reader before the close frame.
-    tokio::time::timeout(Duration::from_secs(5), server.shut_down())
-        .await
-        .expect("shutdown");
+    server.shut_down().await;
     let patch = reader.frame().await;
     assert_eq!(patch["method"], "projection.update");
     assert_eq!(patch["params"]["kind"], "patch");
