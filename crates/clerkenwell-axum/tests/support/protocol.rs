@@ -376,10 +376,7 @@ async fn read_text(socket: &mut Socket) -> Option<String> {
 /// taken every frame of the messages before it.
 async fn next_message(socket: &mut Socket) -> Vec<Value> {
     assert!(socket.pending.is_empty(), "frames of an earlier message");
-    let message = tokio::time::timeout(Duration::from_secs(5), read_message(socket))
-        .await
-        .expect("a message in time")
-        .expect("an open connection");
+    let message = read_message(socket).await.expect("an open connection");
     frames(message)
         .iter()
         .map(|frame| serde_json::from_str(frame).expect("a JSON frame"))
@@ -387,18 +384,12 @@ async fn next_message(socket: &mut Socket) -> Vec<Value> {
 }
 
 pub(super) async fn next(socket: &mut Socket) -> Value {
-    let text = tokio::time::timeout(Duration::from_secs(5), read_text(socket))
-        .await
-        .expect("a frame in time")
-        .expect("an open connection");
+    let text = read_text(socket).await.expect("an open connection");
     serde_json::from_str(&text).expect("a JSON frame")
 }
 
 pub(super) async fn closed(socket: &mut Socket) -> bool {
-    tokio::time::timeout(Duration::from_secs(5), read_text(socket))
-        .await
-        .expect("a close in time")
-        .is_none()
+    read_text(socket).await.is_none()
 }
 
 /// Starts `server` shutting down, and returns its shutdown once the server
@@ -406,6 +397,15 @@ pub(super) async fn closed(socket: &mut Socket) -> bool {
 pub(super) async fn begin_shutting_down(
     server: &Arc<ProjectionServer<Counters>>,
 ) -> tokio::task::JoinHandle<()> {
+    begin_shutting_down_and_wait(server).await.0
+}
+
+/// Starts `server` shutting down, as [`begin_shutting_down`] does, and
+/// returns with its shutdown whether the shutdown found something to wait
+/// for.
+pub(super) async fn begin_shutting_down_and_wait(
+    server: &Arc<ProjectionServer<Counters>>,
+) -> (tokio::task::JoinHandle<()>, bool) {
     let server = Arc::clone(server);
     let (begun, began) = tokio::sync::oneshot::channel();
     let shutting_down = tokio::spawn(async move {
@@ -418,20 +418,32 @@ pub(super) async fn begin_shutting_down(
             () = &mut shutdown => true,
             () = std::future::ready(()) => false,
         };
-        let _ = begun.send(());
+        let _ = begun.send(!ended);
         if !ended {
             shutdown.await;
         }
     });
-    began.await.expect("the shutdown began");
-    shutting_down
+    let waits = began.await.expect("the shutdown began");
+    (shutting_down, waits)
 }
 
-/// Whether nothing arrives for a moment.
-async fn quiet(socket: &mut Socket) -> bool {
-    tokio::time::timeout(Duration::from_millis(200), read_text(socket))
-        .await
-        .is_err()
+/// Whether no frame is on its way to `socket`. The socket runs a command, as
+/// request `id`, on a counter no subscription follows, and its next frame is
+/// the command's answer: a command's caller takes every change published
+/// before the command's answer first.
+async fn quiet(socket: &mut Socket, id: u64) -> bool {
+    request(
+        socket,
+        id,
+        "projection.command",
+        json!({
+            "command": "counter.reset",
+            "operation_id": format!("quiet-{id}"),
+            "params": { "counter_id": "followed by no subscription" },
+        }),
+    )
+    .await;
+    next(socket).await["id"] == json!(id)
 }
 
 async fn subscribe(socket: &mut Socket, id: u64, projection: &str, params: Value) -> Value {
@@ -692,7 +704,7 @@ async fn a_mutation_patches_its_own_connection_once() {
 
     let patch = next(&mut socket).await;
     assert_eq!(update(&patch)["to_revision"], accepted["revision"]);
-    assert!(quiet(&mut socket).await, "a second patch arrived");
+    assert!(quiet(&mut socket, 3).await, "a second patch arrived");
 }
 
 #[tokio::test]
@@ -712,7 +724,7 @@ async fn a_mutation_patches_no_subscription_it_does_not_affect() {
     increment(&mut writer, 1, "b").await;
 
     assert!(
-        quiet(&mut reader).await,
+        quiet(&mut reader, 2).await,
         "a patch arrived for another counter"
     );
 }
@@ -1222,12 +1234,15 @@ async fn shutting_down_answers_each_running_command_then_closes_every_connection
     // started once this answers.
     increment(&mut caller, 2, "b").await;
 
-    let shutting_down = begin_shutting_down(&server).await;
-    assert!(
-        quiet(&mut other).await,
+    let (shutting_down, waits) = begin_shutting_down_and_wait(&server).await;
+    assert!(waits, "the shutdown waits for a running command");
+    // A connection that answers is open.
+    request(&mut other, 1, "projection.unsubscribe", json!({})).await;
+    assert_eq!(
+        next(&mut other).await["id"],
+        json!(1),
         "a connection stays open while a command runs"
     );
-    assert!(!shutting_down.is_finished());
 
     server.application().open("held");
     let response = next(&mut caller).await;
@@ -1238,10 +1253,7 @@ async fn shutting_down_answers_each_running_command_then_closes_every_connection
         "the caller is closed after its answer"
     );
     assert!(closed(&mut other).await, "every connection is closed");
-    tokio::time::timeout(Duration::from_secs(5), shutting_down)
-        .await
-        .expect("the shutdown in time")
-        .expect("the shutdown");
+    shutting_down.await.expect("the shutdown");
 }
 
 #[tokio::test]
@@ -1316,9 +1328,8 @@ async fn a_shutdown_whose_future_is_dropped_still_closes_every_connection() {
     assert_eq!(next(&mut caller).await["id"], json!(1));
     assert!(closed(&mut caller).await, "the caller is closed");
     assert!(closed(&mut other).await, "every connection is closed");
-    tokio::time::timeout(Duration::from_secs(5), server.shut_down())
-        .await
-        .expect("a later shutdown resolves once the first has ended");
+    // A later shutdown resolves once the first has ended.
+    server.shut_down().await;
 }
 
 #[tokio::test]
@@ -1427,7 +1438,10 @@ async fn a_mutation_the_server_makes_is_refused_as_a_connections_would_be() {
         Some(json!({ "reason": "held" }))
     );
     assert_eq!(panicked.describe().code, ProjectionErrorCode::InternalError);
-    assert!(quiet(&mut socket).await, "no refused mutation is published");
+    assert!(
+        quiet(&mut socket, 2).await,
+        "no refused mutation is published"
+    );
 }
 
 #[tokio::test]

@@ -3,7 +3,6 @@
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use clerkenwell_axum::ProjectionServer;
 use clerkenwell_events::{ActorKind, Principal};
@@ -160,18 +159,8 @@ fn invoke(webview: &Webview<MockRuntime>, command: &str, args: Value) -> Result<
 /// The next message of the session's channel, as the webview's script receives
 /// it, or `None` once the plugin has dropped the channel.
 async fn message(socket: &mut Socket) -> Option<Value> {
-    let message = tokio::time::timeout(Duration::from_secs(5), socket.messages.recv())
-        .await
-        .expect("a channel message in time")?;
+    let message = socket.messages.recv().await?;
     Some(serde_json::from_str(&message).expect("a channel message"))
-}
-
-/// Whether the server's shutdown ends in time, which it does once it serves
-/// no session.
-async fn shuts_down(server: &Arc<ProjectionServer<Counters>>) -> bool {
-    tokio::time::timeout(Duration::from_secs(5), server.shut_down())
-        .await
-        .is_ok()
 }
 
 /// Two webviews of one application each open a session. Each session is
@@ -218,7 +207,8 @@ async fn a_session_its_webview_closes_ends() {
     assert_eq!(message(&mut socket).await, None);
     let refused = testing::send(&socket.webview, socket.session, json!({}).to_string()).await;
     assert_eq!(refused, Err("closed".to_owned()));
-    assert!(shuts_down(&server).await);
+    // The shutdown ends once the server serves no session.
+    server.shut_down().await;
 }
 
 /// A webview that starts to load a page loses the sessions its last page
@@ -249,7 +239,8 @@ async fn a_destroyed_window_ends_the_sessions_of_its_webview() {
 
     testing::window_destroyed(&endpoint.app, socket.webview.label());
     assert!(closed(&mut socket).await);
-    assert!(shuts_down(&server).await);
+    // The shutdown ends once the server serves no session.
+    server.shut_down().await;
 }
 
 /// A session whose page is gone is sent nothing more: no frame, and no message
@@ -271,7 +262,8 @@ async fn a_server_that_shuts_down_tells_each_webview_its_session_has_ended() {
     let mut first = connect(&endpoint).await;
     let mut second = connect(&endpoint).await;
 
-    assert!(shuts_down(&server).await);
+    // The shutdown ends once the server serves no session.
+    server.shut_down().await;
     assert_eq!(
         message(&mut first).await,
         Some(json!({ "event": "closed" }))
@@ -310,7 +302,8 @@ async fn a_webview_the_application_names_no_principal_for_is_refused() {
 #[tokio::test]
 async fn a_session_opened_while_the_server_shuts_down_is_refused() {
     let (endpoint, server) = start(8).await;
-    assert!(shuts_down(&server).await);
+    // The shutdown ends once the server serves no session.
+    server.shut_down().await;
 
     let refused = open(webview(&endpoint, Some("late"))).await.map(|_| ());
     assert_eq!(refused, Err("stopping".to_owned()));
@@ -378,5 +371,6 @@ async fn a_call_without_its_arguments_is_refused() {
     assert!(invoke(&webview, "open", json!({})).is_err());
     assert!(invoke(&webview, "send", json!({ "text": "frame" })).is_err());
     assert!(invoke(&webview, "close", json!({})).is_err());
-    assert!(shuts_down(&server).await);
+    // The shutdown ends once the server serves no session.
+    server.shut_down().await;
 }

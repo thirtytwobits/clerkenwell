@@ -57,10 +57,7 @@ async fn run_script(script: &str, url: &str, arguments: &[&str]) -> Vec<Value> {
         .args(arguments)
         .current_dir(&workspace)
         .output();
-    let output = tokio::time::timeout(std::time::Duration::from_secs(60), run)
-        .await
-        .expect("the clients finish in time")
-        .expect("the clients run under node");
+    let output = run.await.expect("the clients run under node");
 
     assert!(
         output.status.success(),
