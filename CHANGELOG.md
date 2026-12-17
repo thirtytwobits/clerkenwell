@@ -58,11 +58,22 @@
   the working storage's changes into the files from the position the files reached, after checking
   that the files hold the seal last agreed and no mark of another writer, and that sealed files hold
   the state their seal names. `status` reports the files as `Sealed`, `Current`, `Behind` or
-  `Changed`, and why the last write failed. `WorkingStorage` and `PortableStorage` are the ports of
+  `Changed`, and why the last write failed. `open` opens the store that sealed files hold (#233):
+  it rebuilds an unused working storage from the files, replaces a working storage that holds
+  nothing the files lack when the files hold later changes, and keeps a working storage that holds
+  later changes when the files hold the seal it last agreed. It refuses, with a
+  `PortableRefusal` that carries each document that differs, files without a seal, metadata in
+  another format, files of another store, files that are not whole, a working storage that holds
+  documents and no record or a document that is not whole with changes the files lack, changes on
+  both sides, a working storage another writer changed during the open, and files under the mark
+  of another working storage. A proposal the working storage holds and the files lack counts as a
+  change. `take_over` opens files under such a mark and gives them the mark of the working
+  storage it is given. `WorkingStorage` and `PortableStorage` are the ports of
   the two storages: `SqliteCollaborationStorage` is a `WorkingStorage`, and
   `FileCollaborationStorage` is a `PortableStorage` that keeps the seal and the mark as `store.seal`
-  and `store.mark` in its root. `working_storage_conformance!` and `portable_storage_conformance!`
-  run the rules an adapter of each port passes.
+  and `store.mark` in its root. `FileCollaborationStorage::held_existing` holds a root that
+  exists and refuses one that does not. `working_storage_conformance!` and
+  `portable_storage_conformance!` run the rules an adapter of each port passes.
 - `clerkenwell-operations` holds Clerkenwell's document, history, proposal, reversal, recovery and
   generated operations without a dependency on Clapham, for a front end to offer. An `Operation`
   gives an operation's name, description, input and result schemas, scope and refusal codes.

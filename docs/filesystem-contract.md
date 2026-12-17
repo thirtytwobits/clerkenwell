@@ -375,7 +375,8 @@ An envelope is kept at `<root>/<entity directory>/<sha-256 of the resource id>.j
   directories, and each entity directory its `entity` file, its envelopes and its history
   blocks.
 - The root of a portable store's files also holds `store.seal` and `store.mark`, each written
-  under `changes.lock` by a rename over the bytes its writer read.
+  under `changes.lock` by a rename over the bytes its writer read. `store.mark` is removed
+  under the same lock when it holds the bytes its writer read.
 
 Each operation opens the root and the records directory as `cap-std` directories and reaches
 every file under them through those handles, so a path or a link that would leave either fails.

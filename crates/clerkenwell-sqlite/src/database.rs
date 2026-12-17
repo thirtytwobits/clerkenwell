@@ -92,6 +92,7 @@ const SCHEMA: &str = "
 #[derive(Clone)]
 pub struct Database {
     path: Arc<PathBuf>,
+    durability: WriteDurability,
     connection: Arc<Mutex<Connection>>,
 }
 
@@ -156,8 +157,30 @@ impl Database {
         transaction.commit().map_err(failed)?;
         Ok(Self {
             path: Arc::new(path.to_owned()),
+            durability,
             connection: Arc::new(Mutex::new(connection)),
         })
+    }
+
+    /// Where the database a replacement of this database's store is built in is kept: beside this
+    /// database, under its file name and `-replacement`.
+    pub(crate) fn replacement_path(&self) -> PathBuf {
+        let mut name = self.path.file_name().unwrap_or_default().to_owned();
+        name.push("-replacement");
+        self.path.with_file_name(name)
+    }
+
+    /// A database that holds nothing at [`Self::replacement_path`], in place of whatever was
+    /// kept there.
+    pub(crate) fn replacement(&self) -> KernelResult<Self> {
+        let path = self.replacement_path();
+        remove_database(&path).map_err(|error| {
+            KernelError::internal(format!(
+                "Could not remove the SQLite database {}: {error}",
+                path.display()
+            ))
+        })?;
+        Self::open(&path, self.durability)
     }
 
     /// The database's connection, held against every other use of the database through this
@@ -167,6 +190,20 @@ impl Database {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
     }
+}
+
+/// Removes the database at `path` with its write-ahead log and its shared-memory file, each when
+/// it exists.
+pub(crate) fn remove_database(path: &Path) -> std::io::Result<()> {
+    for suffix in ["", "-wal", "-shm"] {
+        let mut name = path.as_os_str().to_owned();
+        name.push(suffix);
+        match std::fs::remove_file(PathBuf::from(name)) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error),
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
