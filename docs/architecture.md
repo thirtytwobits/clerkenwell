@@ -10,7 +10,7 @@
 | `clerkenwell-axum` | the session protocol as JSON-RPC 2.0 over ordered text frames or axum WebSocket connections (default feature `websocket`), each authenticated as a principal by the application and carried by a connection of its own, whose end the host is told of once its commands have run, each mutation, command and application announcement published to every connection's subscriptions, the mutations and commands the application makes for a caller among them, and each store change to its authoring-state subscriptions with the application's announcements of it, the frames of one request or one publication sent to a connection as one message, a JSON-RPC batch when there are several, each command run while its connection serves its other requests, and a shutdown that answers every running command before it closes each connection |
 | `clerkenwell-tauri` | the session protocol to a Tauri application's webviews: a Tauri plugin whose commands open a text-frame session on a `ProjectionServer` as the principal the application names for the webview, carry the session's frames each way, the server's over a Tauri channel, and end a webview's sessions when the webview loads a page or its window is destroyed |
 | `clerkenwell-events` | principals, and the change-event envelope: a CloudEvents 1.0 event naming a document, its generation, the frontiers a change took it between and the principal that made it, and the in-process feed that carries it; it depends on nothing collaborative |
-| `clerkenwell-store` | durable single-authority storage: a set of named stores over whatever storage ports the application registers, accepted documents held in memory and written through, envelopes, each document's version and the incarnation it belongs to, a replaceable storage port and the conformance suite its adapters pass, fenced compare-and-swap commits, a change to several documents of one store written all or none, a principal's new document, its edits of a whole document or of one text field, and its reversal of a journalled change, written as operations under a peer allocated to it, the peer blocks writers write under and the principal each peer is bound to, quarantine, repair, and an audit of every recovery request and refused import; each accepted generation has a durable, cursor-addressed change event, the store announces the events of one change together and logs them in the order it accepted them, for a reader to resume from a store cursor; a portable store kept in a working storage and in sealed portable files |
+| `clerkenwell-store` | durable single-authority storage: a set of named stores over whatever storage ports the application registers, accepted documents held in memory and written through, envelopes, each document's version and the incarnation it belongs to, a replaceable storage port and the conformance suite its adapters pass, fenced compare-and-swap commits, a change to several documents of one store written all or none, a principal's new document, its edits of a whole document or of one text field, and its reversal of a journalled change, written as operations under a peer allocated to it, the peer blocks writers write under and the principal each peer is bound to, quarantine, repair, and an audit of every recovery request and refused import; each accepted generation has a durable, cursor-addressed change event, the store announces the events of one change together and logs them in the order it accepted them, for a reader to resume from a store cursor; the working storage a portable workspace edits a store in |
 | `clerkenwell-codegen` | the definition language, the authoring-state projection it declares for each collaborative entity, its validation, and the Rust, TypeScript and fixture generator |
 | `clerkenwell-notebook` | the example definition the tests share, and its generated bindings |
 | `clerkenwell-conformance` | cross-language conformance: Rust and TypeScript replicas of one definition's entities exchange the generated fixture operations, concurrent edits and text consumption, and must converge on the wire document a replica holds of what was written; the TypeScript compiler checks each document TypeScript materialises against its entity's generated `CollaborationDocument`; TypeScript clients sync a note through the Rust notes server. An application runs it in its npm project, against the `@clerkenwell/client` installed there |
@@ -21,6 +21,7 @@
 | `clerkenwell-fs-logs` | ordered log documents, blobs, their storage ports and adapter conformance suites |
 | `clerkenwell-fs-upgrades` | journalled workspace upgrades and recovery |
 | `clerkenwell-fs-ops` | workspace, upgrade, journal and recovery operations, as `clerkenwell-operations` describes an operation, for a front end to offer |
+| `clerkenwell-portable` | a workspace kept in agreement between a working storage and portable files under one seal |
 | `clerkenwell-sqlite` | a store held in one SQLite database: collaboration storage and log documents as rows |
 
 The filesystem crates implement the [filesystem contract](filesystem-contract.md).
@@ -173,12 +174,13 @@ whose journal names a block the storage does not hold, fails to read, or holds o
 `verify` and `inspect` apply the same check to the documents they inspect. The check writes
 nothing.
 
-`PortableStore` keeps one store in a working storage, where it is edited, and in portable files,
+`PortableWorkspace` of `clerkenwell-portable` keeps one store in a working storage, where it is
+edited, and in portable files,
 which hold a copy that alone recovers the store. The files hold a seal, which names a verified
 state of the store by its digest and names the seal before it, and, while a working storage
 writes changes after that state, a mark, which names the working storage and the seal it started
 from. The working storage holds its own identity and a record of the seal it last agreed and the
-position in its change log the files have reached. `PortableStore::create` takes storage that
+position in its change log the files have reached. `PortableWorkspace::create` takes storage that
 holds no envelope of any entity, and a name its `CollaborationStores` does not hold, seals the files at the store's first state, and
 registers the store once the seal and the record are written.
 `write_files` refuses with `portable_files_changed` unless the files hold the agreed seal and no
@@ -186,13 +188,13 @@ mark of another writer. Sealed files must hold the state their seal names, and t
 before they change; files the working storage has marked must still hold its mark. The write
 then keeps the copy as `copy_to` does. The position is recorded once the copy succeeds, so a write that failed is run
 again from the position before it. One write of a store's files runs at a time, and edits through
-`PortableStore::service` do not wait for a write. `status` reports `Behind` while the working
+`PortableWorkspace::service` do not wait for a write. `status` reports `Behind` while the working
 storage holds changes the files lack, `Current` once the files hold every change under the mark,
 and `Sealed` while they hold the sealed state, with the failure of the last write until a write
 succeeds. From a write refused as `portable_files_changed` until a write succeeds, it reports
 `Changed`. The caller chooses the name and both storages, and chooses when `write_files` runs.
 
-`PortableStore::open` opens the store that files hold, and registers the working storage once
+`PortableWorkspace::open` opens the store that files hold, and registers the working storage once
 the two storages agree. The files must hold a seal of the store's name in a format the release
 reads, every document whole, and, when they hold no mark, the state their seal names. `open`
 then compares the working storage with the files, document by document, and decides by which
@@ -223,11 +225,11 @@ of another store (`portable_files_replaced`), files that are not whole
 (`portable_working_damaged`), and files under the mark of another working storage
 (`portable_files_marked`). A refusal is a `PortableRefusal`, which carries each document that
 differs when the refusal compared the two storages, and it registers no store and changes no
-document of either storage. `PortableStore::take_over` opens files under another working
+document of either storage. `PortableWorkspace::take_over` opens files under another working
 storage's mark and replaces that mark with the mark of the working storage it is given; it
 refuses changes on both sides as `open` does.
 
-`PortableStore::prepare_close` takes the store and seals its files. From the call, every clone
+`PortableWorkspace::prepare_close` takes the store and seals its files. From the call, every clone
 of the store's service is refused a write as `collaboration_store_closing`; a write operation
 that began before the call ends first, and a refused operation writes nothing. The files are
 then brought to what the working storage holds, as `write_files` brings them, and verified:
@@ -245,9 +247,10 @@ writes until `prepare_close` succeeds, which then records the seal the files hol
 A host that closes several stores prepares each and releases them once all are prepared.
 
 `SqliteCollaborationStorage` is a working storage, and builds its replacement in a database
-beside its own. `FileCollaborationStorage` is a portable storage: it keeps the seal and the mark
-as files of its root, and its hold excludes a second process that asks for the hold on the
-directory. `held` creates a root that does not exist, and `held_existing` refuses one, so a
+beside its own. `PortableFiles` names the storage the store's documents are copied into
+and the `SealStorage` of the seal and the mark. `FileSeals` keeps the seal and the mark as files of
+the root of the workspace's files, apart from every document. The hold of
+`FileCollaborationStorage` excludes a second process that asks for the hold on the directory. `held` creates a root that does not exist, and `held_existing` refuses one, so a
 store is opened without creating its directory.
 
 A session host grants access to a document's history through `ProjectionHost::history_store`.

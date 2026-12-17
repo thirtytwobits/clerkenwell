@@ -28,6 +28,7 @@ pub const RECORDED: &[&str] = &[
     "clerkenwell-fs-upgrades",
     "clerkenwell-fs-workspace",
     "clerkenwell-operations",
+    "clerkenwell-portable",
     "clerkenwell-schema",
     "clerkenwell-session",
     "clerkenwell-sqlite",

@@ -1028,6 +1028,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "clerkenwell-portable"
+version = "0.28.0"
+dependencies = [
+ "cap-std",
+ "clerkenwell-doc",
+ "clerkenwell-events",
+ "clerkenwell-fs-kernel",
+ "clerkenwell-portable",
+ "clerkenwell-schema",
+ "clerkenwell-store",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "uuid",
+]
+
+[[package]]
 name = "clerkenwell-public-api"
 version = "0.28.0"
 dependencies = [
@@ -1085,6 +1102,7 @@ dependencies = [
  "clerkenwell-fs-kernel",
  "clerkenwell-fs-logs",
  "clerkenwell-notebook",
+ "clerkenwell-portable",
  "clerkenwell-store",
  "jiff 1.0.2",
  "rusqlite",

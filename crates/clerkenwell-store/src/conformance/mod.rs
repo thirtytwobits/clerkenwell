@@ -18,17 +18,15 @@
 //! runs [`soundness`]: the check that a storage holds each of its documents
 //! whole, over storages the harness builds.
 //!
-//! [`working_storage_conformance!`](crate::working_storage_conformance)`(harness = ...)` and
-//! [`portable_storage_conformance!`](crate::portable_storage_conformance)`(harness = ...)`
-//! run [`portable`]: the rules of the two storages a
-//! [`PortableStore`](crate::PortableStore) keeps a store in.
+//! [`working_storage_conformance!`](crate::working_storage_conformance)`(harness = ...)`
+//! runs [`working`]: the rules of [`WorkingStorage`](crate::WorkingStorage).
 
 pub mod merge;
 mod model;
-pub mod portable;
 pub mod property;
 pub mod rules;
 pub mod soundness;
+pub mod working;
 
 use crate::{
     CollaborationAuditEvent, CollaborationAuditQuery, CollaborationAuditRecord,
@@ -172,7 +170,7 @@ macro_rules! collaboration_soundness_conformance {
 }
 
 /// Runs the rules of [`WorkingStorage`](crate::WorkingStorage) as one test
-/// per rule, over the [`portable::WorkingHarness`] `expr`. Each test
+/// per rule, over the [`working::WorkingHarness`] `expr`. Each test
 /// evaluates `expr` afresh.
 #[macro_export]
 macro_rules! working_storage_conformance {
@@ -193,31 +191,7 @@ macro_rules! working_storage_conformance {
         $(
             #[test]
             fn $rule() {
-                $crate::conformance::portable::$rule(&$harness);
-            }
-        )*
-    };
-}
-
-/// Runs the rules of [`PortableStorage`](crate::PortableStorage) as one test
-/// per rule, over the [`portable::PortableHarness`] `expr`. Each test
-/// evaluates `expr` afresh.
-#[macro_export]
-macro_rules! portable_storage_conformance {
-    (harness = $harness:expr) => {
-        $crate::portable_storage_conformance!(@rules $harness;
-            a_portable_storage_given_nothing_keeps_no_seal_and_no_mark,
-            a_seal_is_kept_only_over_the_seal_the_writer_read,
-            a_mark_is_kept_only_over_the_mark_the_writer_read,
-            a_mark_is_removed_only_when_it_is_the_mark_expected,
-            the_seal_and_the_mark_are_kept_apart_from_each_other_and_the_envelopes,
-        );
-    };
-    (@rules $harness:expr; $($rule:ident),* $(,)?) => {
-        $(
-            #[test]
-            fn $rule() {
-                $crate::conformance::portable::$rule(&$harness);
+                $crate::conformance::working::$rule(&$harness);
             }
         )*
     };

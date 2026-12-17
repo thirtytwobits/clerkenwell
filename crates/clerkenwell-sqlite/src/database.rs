@@ -18,7 +18,7 @@ const FORMAT: i64 = 2;
 /// An audit record's `timestamp` is its milliseconds as sixteen bytes, most significant first, so
 /// that timestamps order as they are kept. A log position is kept less 2^63, so that every
 /// position is an `INTEGER` and positions order as they are kept. `working_storage` holds one row:
-/// the identity the database is given when it is created, and the record a portable store keeps
+/// the identity the database is given when it is created, and the record a portable workspace keeps
 /// in its working storage.
 const SCHEMA: &str = "
     CREATE TABLE working_storage (

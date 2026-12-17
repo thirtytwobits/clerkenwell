@@ -1,21 +1,14 @@
-//! Each rule of the contracts of [`WorkingStorage`] and [`PortableStorage`],
-//! as a test an adapter runs through
-//! [`working_storage_conformance!`](crate::working_storage_conformance) or
-//! [`portable_storage_conformance!`](crate::portable_storage_conformance).
+//! Each rule of the contract of [`WorkingStorage`], as a test an adapter
+//! runs through
+//! [`working_storage_conformance!`](crate::working_storage_conformance).
 
 use super::{note, NOTE};
-use crate::{CollaborationStoragePort, PortableStorage, WorkingStorage};
+use crate::{CollaborationStoragePort, WorkingStorage};
 
 /// Builds the working storage under test.
 pub trait WorkingHarness {
     /// A working storage that keeps nothing.
     fn working(&self) -> Box<dyn WorkingStorage>;
-}
-
-/// Builds the portable storage under test.
-pub trait PortableHarness {
-    /// A portable storage that keeps nothing.
-    fn portable(&self) -> Box<dyn PortableStorage>;
 }
 
 /// Keeps the second bytes over the first, and returns whether it kept them.
@@ -258,68 +251,4 @@ pub fn a_version_given_before_an_adoption_keeps_no_write_after_it(harness: &dyn 
     );
     let read = storage.read(&storage.source(&note("a"))).unwrap().unwrap();
     assert_eq!(read.bytes, b"built");
-}
-
-/// The mark is removed only when it is the mark expected, and a mark is
-/// then kept over none.
-pub fn a_mark_is_removed_only_when_it_is_the_mark_expected(harness: &dyn PortableHarness) {
-    let storage = harness.portable();
-    assert!(!storage.clear_mark(b"mark").unwrap());
-    assert!(storage.compare_and_seal(None, b"seal").unwrap());
-    assert!(storage.compare_and_mark(None, b"mark").unwrap());
-
-    assert!(!storage.clear_mark(b"another mark").unwrap());
-    assert_eq!(storage.mark().unwrap(), Some(b"mark".to_vec()));
-
-    assert!(storage.clear_mark(b"mark").unwrap());
-    assert_eq!(storage.mark().unwrap(), None);
-    assert_eq!(storage.seal().unwrap(), Some(b"seal".to_vec()));
-    assert!(storage.compare_and_mark(None, b"second").unwrap());
-}
-
-/// A portable storage given nothing keeps no seal and no mark.
-pub fn a_portable_storage_given_nothing_keeps_no_seal_and_no_mark(harness: &dyn PortableHarness) {
-    let storage = harness.portable();
-    assert_eq!(storage.seal().unwrap(), None);
-    assert_eq!(storage.mark().unwrap(), None);
-}
-
-/// The seal is kept only over the seal its writer read.
-pub fn a_seal_is_kept_only_over_the_seal_the_writer_read(harness: &dyn PortableHarness) {
-    let storage = harness.portable();
-    kept_only_over_what_the_writer_read(Kept {
-        read: &|| storage.seal().unwrap(),
-        swap: &|expected, bytes| storage.compare_and_seal(expected, bytes).unwrap(),
-    });
-}
-
-/// The mark is kept only over the mark its writer read.
-pub fn a_mark_is_kept_only_over_the_mark_the_writer_read(harness: &dyn PortableHarness) {
-    let storage = harness.portable();
-    kept_only_over_what_the_writer_read(Kept {
-        read: &|| storage.mark().unwrap(),
-        swap: &|expected, bytes| storage.compare_and_mark(expected, bytes).unwrap(),
-    });
-}
-
-/// Keeping a seal keeps no mark and keeping a mark leaves the seal. Neither
-/// adds an envelope or an entry to the change log, and keeping an envelope
-/// leaves both as they were.
-pub fn the_seal_and_the_mark_are_kept_apart_from_each_other_and_the_envelopes(
-    harness: &dyn PortableHarness,
-) {
-    let storage = harness.portable();
-    assert!(storage.compare_and_seal(None, b"seal").unwrap());
-    assert_eq!(storage.mark().unwrap(), None);
-    assert!(storage.compare_and_mark(None, b"mark").unwrap());
-    assert_eq!(storage.seal().unwrap(), Some(b"seal".to_vec()));
-    holds_no_document(storage.as_ref());
-
-    storage
-        .compare_and_swap(&note("a"), None, b"envelope", &[])
-        .unwrap()
-        .expect("a swap over no envelope is kept");
-    assert_eq!(storage.seal().unwrap(), Some(b"seal".to_vec()));
-    assert_eq!(storage.mark().unwrap(), Some(b"mark".to_vec()));
-    assert_eq!(storage.sources(NOTE).unwrap().len(), 1);
 }

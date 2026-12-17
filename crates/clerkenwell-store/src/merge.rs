@@ -1076,3 +1076,43 @@ fn whole(
     nodes.reverse();
     Ok(nodes)
 }
+
+impl CollaborationService {
+    /// Whether the store holds, of `document`, a proposal or the decision of
+    /// a proposal that `copy` lacks. Proposals are added and decided and
+    /// never removed, so within one incarnation a side that names a proposal
+    /// the other does not, or a decision where the other holds the proposal
+    /// open or decided otherwise, holds what the other lacks. A document
+    /// either side does not hold live, or holds at another incarnation, is
+    /// not ahead. [`Self::compare`] orders the two sides by their journals,
+    /// which do not order proposals.
+    pub fn proposals_ahead_of(
+        &self,
+        copy: &dyn CollaborationStoragePort,
+        document: &CollaborationDocumentId,
+    ) -> StoreResult<bool> {
+        let held = |storage: &dyn CollaborationStoragePort| {
+            let journals = Journals {
+                pending: &[],
+                storage,
+                source: &self.source,
+            };
+            let stored = storage.read(&storage.source(document))?;
+            State::read(journals, document, stored.as_ref())
+        };
+        let (State::Live(ours), State::Live(theirs)) = (held(self.storage.as_ref())?, held(copy)?)
+        else {
+            return Ok(false);
+        };
+        if ours.incarnation != theirs.incarnation {
+            return Ok(false);
+        }
+        Ok(ours.proposals.iter().any(|(id, proposal)| {
+            let status = &proposal.record.status;
+            match theirs.proposals.get(id) {
+                None => true,
+                Some(their) => *status != their.record.status && *status != ProposalStatus::Open,
+            }
+        }))
+    }
+}

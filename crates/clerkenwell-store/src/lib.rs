@@ -50,11 +50,8 @@ pub use merge::{
 };
 mod error;
 mod peers;
-mod portable;
-pub use portable::{
-    PortableAgreement, PortableCloseFailure, PortableRefusal, PortableStatus, PortableStorage,
-    PortableStore, PreparedClose, WorkingStorage,
-};
+mod working;
+pub use working::WorkingStorage;
 mod proposals;
 pub use proposals::{
     DocumentPresence, Proposal, ProposalDraft, ProposalPolicy, ProposalStatus, ProposalWatch,
@@ -1081,7 +1078,7 @@ impl CollaborationStores {
     /// and refuses a name the set already holds without running `prepared`.
     /// The set gives the name to no other store, and the store to no caller,
     /// until `prepared` has returned. `prepared` does not use the set.
-    fn register_once<E: From<StoreError>>(
+    pub fn register_once<E: From<StoreError>>(
         &self,
         name: &str,
         storage: Arc<dyn CollaborationStoragePort>,
@@ -1095,7 +1092,7 @@ impl CollaborationStores {
             return Err(registered(name).into());
         }
         prepared()?;
-        let service = self.service(name, storage);
+        let service = self.unregistered(name, storage);
         stores.insert(name.to_string(), service.clone());
         Ok(service)
     }
@@ -1116,11 +1113,14 @@ impl CollaborationStores {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         stores
             .entry(name.to_string())
-            .or_insert_with(|| self.service(name, Arc::new(storage())))
+            .or_insert_with(|| self.unregistered(name, Arc::new(storage())))
             .clone()
     }
 
-    fn service(
+    /// A service named `name` over `storage`, as a store of this set is
+    /// served, which the set does not hold: a copy of a store kept in
+    /// another storage is read through one.
+    pub fn unregistered(
         &self,
         name: &str,
         storage: Arc<dyn CollaborationStoragePort>,
@@ -1269,6 +1269,31 @@ impl CollaborationService {
     /// again.
     pub fn with_pause(self, pause: Pause) -> Self {
         Self { pause, ..self }
+    }
+
+    /// The name the store's changes name as their source.
+    pub fn name(&self) -> &str {
+        &self.source
+    }
+
+    /// Stops the store's writes, and returns once each write operation that
+    /// began before has ended. Every clone of the service then refuses a
+    /// write as `collaboration_store_closing`, and a refused operation
+    /// writes nothing. The calling thread is in no write operation.
+    pub fn close_to_writes(&self) {
+        self.admission.close();
+    }
+
+    /// Accepts writes again after [`Self::close_to_writes`], unless the
+    /// store was released.
+    pub fn reopen_to_writes(&self) {
+        self.admission.reopen();
+    }
+
+    /// Refuses every write from now on, as `collaboration_store_released`:
+    /// no clone of the service accepts a write again.
+    pub fn release(&self) {
+        self.admission.release();
     }
 
     /// Binds the calling request's trace context to writes through this handle.
