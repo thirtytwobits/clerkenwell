@@ -485,6 +485,54 @@ impl WorkingStorage for SqliteCollaborationStorage {
             .map(|kept| kept == 1)
             .map_err(failed("keep the record of the portable files"))
     }
+
+    fn replacement(&self) -> StoreResult<Box<dyn WorkingStorage>> {
+        let replacement = self
+            .database
+            .replacement()
+            .map_err(|error| StoreError::internal(error.to_string()))?;
+        Ok(Box::new(Self::new(replacement)))
+    }
+
+    fn adopt(&self, expected: Option<&[u8]>, record: &[u8]) -> StoreResult<bool> {
+        let path = self.database.replacement_path();
+        let named = path.to_str().ok_or_else(|| {
+            StoreError::internal(format!(
+                "The replacement database {} is not at a UTF-8 path.",
+                path.display()
+            ))
+        })?;
+        let mut connection = self.database.connection();
+        connection
+            .execute("ATTACH DATABASE ?1 AS replacement", [named])
+            .map_err(failed("attach the replacement database"))?;
+        let adopted = (|| {
+            let adopting = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let kept = adopting.execute(
+                "UPDATE working_storage SET record = ?2 WHERE record IS ?1",
+                params![expected, record],
+            )?;
+            if kept == 1 {
+                for table in ["envelope", "history_block", "change_log"] {
+                    adopting.execute_batch(&format!(
+                        "DELETE FROM main.{table};
+                         INSERT INTO main.{table} SELECT * FROM replacement.{table};"
+                    ))?;
+                }
+            }
+            adopting.commit()?;
+            Ok(kept == 1)
+        })();
+        connection
+            .execute("DETACH DATABASE replacement", [])
+            .map_err(failed("detach the replacement database"))?;
+        let adopted = adopted.map_err(failed("adopt the replacement database"))?;
+        if adopted {
+            // A replacement that is not removed here is removed when the next one is built.
+            let _ = crate::database::remove_database(&path);
+        }
+        Ok(adopted)
+    }
 }
 
 #[cfg(test)]

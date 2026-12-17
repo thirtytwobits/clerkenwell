@@ -51,7 +51,8 @@ mod error;
 mod peers;
 mod portable;
 pub use portable::{
-    PortableAgreement, PortableStatus, PortableStorage, PortableStore, WorkingStorage,
+    PortableAgreement, PortableRefusal, PortableStatus, PortableStorage, PortableStore,
+    WorkingStorage,
 };
 mod proposals;
 pub use proposals::{
@@ -1070,25 +1071,25 @@ impl CollaborationStores {
         name: &str,
         storage: Arc<dyn CollaborationStoragePort>,
     ) -> StoreResult<CollaborationService> {
-        self.register_once(name, storage, || Ok(()))
+        self.register_once(name, storage, || Ok::<_, StoreError>(()))
     }
 
     /// Registers `storage` as the store `name` once `prepared` has succeeded,
     /// and refuses a name the set already holds without running `prepared`.
     /// The set gives the name to no other store, and the store to no caller,
     /// until `prepared` has returned. `prepared` does not use the set.
-    fn register_once(
+    fn register_once<E: From<StoreError>>(
         &self,
         name: &str,
         storage: Arc<dyn CollaborationStoragePort>,
-        prepared: impl FnOnce() -> StoreResult<()>,
-    ) -> StoreResult<CollaborationService> {
+        prepared: impl FnOnce() -> Result<(), E>,
+    ) -> Result<CollaborationService, E> {
         let mut stores = self
             .stores
             .write()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         if stores.contains_key(name) {
-            return Err(registered(name));
+            return Err(registered(name).into());
         }
         prepared()?;
         let service = self.service(name, storage);
@@ -4223,8 +4224,14 @@ pub mod testing {
     mod memory;
 
     pub use crate::envelope::{CollaborationOperation, DurableCollaborationEnvelope};
-    use crate::{CollaborationDocumentId, CollaborationService, StoreResult};
+    use crate::{CollaborationDocumentId, CollaborationService, PortableStore, StoreResult};
     pub use memory::MemoryStorage;
+
+    /// Brings `store`'s files to what its working storage holds and seals
+    /// them at that state, while the store has no other writer.
+    pub fn seal_files(store: &PortableStore) -> StoreResult<()> {
+        store.seal_files()
+    }
 
     /// `document`'s validated envelope, or `None` when it has none.
     pub fn load(

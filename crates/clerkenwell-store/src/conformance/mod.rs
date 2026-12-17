@@ -182,6 +182,9 @@ macro_rules! working_storage_conformance {
             each_working_storage_keeps_one_identity_of_its_own,
             a_record_is_kept_only_over_the_record_the_writer_read,
             the_record_is_kept_apart_from_the_envelopes,
+            a_replacement_holds_nothing_and_is_kept_apart,
+            adopting_replaces_the_documents_and_keeps_the_identity,
+            adopting_over_another_record_changes_nothing,
         );
     };
     (@rules $harness:expr; $($rule:ident),* $(,)?) => {
@@ -204,6 +207,7 @@ macro_rules! portable_storage_conformance {
             a_portable_storage_given_nothing_keeps_no_seal_and_no_mark,
             a_seal_is_kept_only_over_the_seal_the_writer_read,
             a_mark_is_kept_only_over_the_mark_the_writer_read,
+            a_mark_is_removed_only_when_it_is_the_mark_expected,
             the_seal_and_the_mark_are_kept_apart_from_each_other_and_the_envelopes,
         );
     };

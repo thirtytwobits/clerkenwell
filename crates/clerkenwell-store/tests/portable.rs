@@ -6,16 +6,18 @@
 mod support;
 
 use std::collections::BTreeMap;
+use std::num::NonZeroUsize;
 use std::sync::{Arc, Condvar, Mutex};
 
+use clerkenwell_events::ChangeEvent;
 use clerkenwell_store::testing::MemoryStorage;
 use clerkenwell_store::{
     CollaborationAuditQuery, CollaborationAuditRecord, CollaborationDocumentId,
     CollaborationService, CollaborationStoragePort, CollaborationStores, EnvelopeWrite,
-    LoggedChange, PortableAgreement, PortableStorage, PortableStore, StoreError, StoreResult,
-    StoredEnvelope, WorkingStorage,
+    LoggedChange, PortableAgreement, PortableRefusal, PortableStorage, PortableStore, StoreError,
+    StoreResult, StoredEnvelope, WorkingStorage,
 };
-use support::{create, edit, key, note, NOTE_PLAN, PLANS, POLICY};
+use support::{create, edit, key, note, operator, NOTE_PLAN, PLANS, POLICY};
 
 fn stores() -> CollaborationStores {
     CollaborationStores::new(
@@ -276,6 +278,14 @@ struct Gate {
     marks_kept: usize,
     /// Whether the next write of the record fails.
     fail_next_record: bool,
+    /// How many more writes of the record are kept before every one fails,
+    /// when limited.
+    records_allowed: Option<usize>,
+    /// Whether every removal of the mark fails.
+    fail_clear_mark: bool,
+    /// The files that take a mark when the port is next asked for a
+    /// replacement.
+    mark_on_replacement: Option<MemoryStorage>,
 }
 
 /// A working storage or portable files over a [`MemoryStorage`], whose writes
@@ -446,6 +456,13 @@ impl PortableStorage for Gated {
         self.gate().marks_kept += usize::from(kept);
         Ok(kept)
     }
+
+    fn clear_mark(&self, expected: &[u8]) -> StoreResult<bool> {
+        if self.gate().fail_clear_mark {
+            return Err(StoreError::internal("The files kept their mark."));
+        }
+        self.kept.clear_mark(expected)
+    }
 }
 
 impl WorkingStorage for Gated {
@@ -458,10 +475,28 @@ impl WorkingStorage for Gated {
     }
 
     fn compare_and_record(&self, expected: Option<&[u8]>, bytes: &[u8]) -> StoreResult<bool> {
-        if std::mem::take(&mut self.gate().fail_next_record) {
+        let mut gate = self.gate();
+        let spent = gate.records_allowed == Some(0);
+        if let Some(allowed) = &mut gate.records_allowed {
+            *allowed = allowed.saturating_sub(1);
+        }
+        if std::mem::take(&mut gate.fail_next_record) || spent {
             return Err(StoreError::internal("The working storage kept no record."));
         }
+        drop(gate);
         self.kept.compare_and_record(expected, bytes)
+    }
+
+    fn replacement(&self) -> StoreResult<Box<dyn WorkingStorage>> {
+        if let Some(files) = self.gate().mark_on_replacement.take() {
+            let held = files.mark()?;
+            assert!(files.compare_and_mark(held.as_deref(), b"another writer's mark")?);
+        }
+        self.kept.replacement()
+    }
+
+    fn adopt(&self, expected: Option<&[u8]>, record: &[u8]) -> StoreResult<bool> {
+        self.kept.adopt(expected, record)
     }
 }
 
@@ -729,4 +764,459 @@ fn a_mark_the_record_does_not_hold_is_written_again_before_the_copy() {
     assert_eq!(files.gate().marks_kept, 2);
     assert_eq!(envelopes(&files.kept), envelopes(&local.kept));
     assert_eq!(agreement(&store), PortableAgreement::Current);
+}
+
+/// Brings `store`'s files to what its working storage holds and seals them.
+fn seal(store: &PortableStore) {
+    clerkenwell_store::testing::seal_files(store).expect("sealed files");
+}
+
+/// The changes `service` journals of the note `resource_id`, oldest first.
+fn history(service: &CollaborationService, resource_id: &str) -> Vec<ChangeEvent> {
+    service
+        .history(&note(resource_id), None, None, NonZeroUsize::MAX)
+        .expect("a history")
+        .records
+}
+
+/// A store named "notes", made and closed on one machine: its working
+/// storage and its files, which hold the note "a" as created and are sealed
+/// when `sealed`, and otherwise hold the working storage's mark.
+fn closed(sealed: bool) -> (MemoryStorage, MemoryStorage) {
+    let stores = stores();
+    let (store, local, files) = notes(&stores);
+    create(store.service(), "a");
+    store.write_files().expect("a write");
+    if sealed {
+        seal(&store);
+    }
+    (local, files)
+}
+
+/// Opens the store "notes" on a machine of its own.
+fn open(
+    local: impl WorkingStorage + 'static,
+    files: impl PortableStorage + 'static,
+) -> Result<(CollaborationStores, PortableStore), PortableRefusal> {
+    let stores = stores();
+    let store = PortableStore::open(&stores, "notes", local, files)?;
+    Ok((stores, store))
+}
+
+/// Opening `local` on `files` is refused with `expected`, registers no
+/// store and leaves both storages holding what they held.
+fn refused(what: &str, local: &MemoryStorage, files: &MemoryStorage, expected: &str) {
+    let held = (contents(local), contents(files));
+    let stores = stores();
+    let refusal =
+        PortableStore::open(&stores, "notes", local.clone(), files.clone()).expect_err(what);
+    assert_eq!(code(&refusal.error), Some(expected), "{what}");
+    assert_eq!((contents(local), contents(files)), held, "{what}");
+    assert!(stores.store("notes").is_none(), "{what}");
+}
+
+/// Sealed files alone rebuild the store in an unused working storage on
+/// another machine: the store serves each document, its changes with their
+/// principals and its deletions, and the files are left as they were.
+#[test]
+fn sealed_files_alone_rebuild_the_store_on_another_machine() {
+    let first = stores();
+    let (store, _, files) = notes(&first);
+    for resource_id in ["a", "b"] {
+        create(store.service(), resource_id);
+    }
+    edit(store.service(), "a", "edit", "Edited.");
+    store
+        .service()
+        .delete(&operator(), &note("b"))
+        .expect("a deletion");
+    seal(&store);
+    let changes = ["a", "b"].map(|resource_id| history(store.service(), resource_id));
+    drop((store, first));
+    let held = contents(&files);
+
+    let local = MemoryStorage::default();
+    let (second, opened) = open(local.clone(), files.clone()).expect("an opened store");
+
+    assert_eq!(contents(&files), held);
+    assert_eq!(agreement(&opened), PortableAgreement::Sealed);
+    assert_eq!(body(opened.service(), "a").as_deref(), Some("Edited."));
+    assert_eq!(body(opened.service(), "b"), None);
+    assert_eq!(
+        ["a", "b"].map(|resource_id| history(opened.service(), resource_id)),
+        changes
+    );
+    assert_eq!(envelopes(&local), envelopes(&files));
+    assert!(opened.service().verify_storage().unwrap().is_empty());
+    let registered = second.store("notes").expect("the registered store");
+    assert_eq!(body(&registered, "a").as_deref(), Some("Edited."));
+}
+
+/// A working storage that agrees with its sealed files is opened as it is:
+/// neither storage changes, and the store then edits and writes its files.
+#[test]
+fn a_working_storage_that_agrees_with_its_files_is_reused() {
+    let (local, files) = closed(true);
+    let held = (contents(&local), contents(&files));
+
+    let (_stores, store) = open(local.clone(), files.clone()).expect("an opened store");
+
+    assert_eq!((contents(&local), contents(&files)), held);
+    assert_eq!(agreement(&store), PortableAgreement::Sealed);
+    edit(store.service(), "a", "edit", "Edited.");
+    store.write_files().expect("a write");
+    assert_eq!(envelopes(&files), envelopes(&local));
+}
+
+/// Files another machine advanced and sealed replace what a working storage
+/// holds, when the working storage holds nothing the files lack.
+#[test]
+fn files_that_advanced_replace_a_working_storage_that_holds_nothing_they_lack() {
+    let (local, files) = closed(true);
+    let (_elsewhere, other) =
+        open(MemoryStorage::default(), files.clone()).expect("the other machine");
+    edit(other.service(), "a", "edit", "Edited elsewhere.");
+    create(other.service(), "c");
+    seal(&other);
+    let held = contents(&files);
+
+    let (_stores, store) = open(local.clone(), files.clone()).expect("an opened store");
+
+    assert_eq!(contents(&files), held);
+    assert_eq!(envelopes(&local), envelopes(&files));
+    assert_eq!(
+        body(store.service(), "a").as_deref(),
+        Some("Edited elsewhere.")
+    );
+    assert_eq!(body(store.service(), "c").as_deref(), Some("Seeded."));
+    assert_eq!(agreement(&store), PortableAgreement::Sealed);
+}
+
+/// Files that change while the working storage's replacement is built from
+/// them are refused, and the working storage holds what it held.
+#[test]
+fn files_that_change_during_the_load_leave_the_working_storage_as_it_was() {
+    let (local, files) = closed(true);
+    let (_elsewhere, other) =
+        open(MemoryStorage::default(), files.clone()).expect("the other machine");
+    edit(other.service(), "a", "edit", "Edited elsewhere.");
+    seal(&other);
+    let held = contents(&local);
+    let gated = Gated {
+        kept: local.clone(),
+        ..Gated::default()
+    };
+    gated.gate().mark_on_replacement = Some(files.clone());
+
+    let stores = stores();
+    let refusal = PortableStore::open(&stores, "notes", gated, files.clone())
+        .expect_err("files that changed");
+
+    assert_eq!(code(&refusal.error), Some("portable_files_changed"));
+    assert_eq!(contents(&local), held);
+    assert!(stores.store("notes").is_none());
+}
+
+/// A working storage that committed and stopped before it wrote its files,
+/// or midway through the write, is opened as it is and then brings the files
+/// to what it holds.
+#[test]
+fn a_working_storage_that_stopped_before_or_during_a_write_resumes() {
+    for kept_writes in [0, 1] {
+        let first = stores();
+        let (local, files) = (MemoryStorage::default(), Gated::default());
+        let store = PortableStore::create(&first, "notes", local.clone(), files.clone())
+            .expect("a store in unused storage");
+        create(store.service(), "a");
+        store.write_files().expect("the first write");
+        edit(store.service(), "a", "edit", "Edited.");
+        create(store.service(), "b");
+        files.allow(Some(kept_writes));
+        store.write_files().expect_err("a write that stops");
+        drop((store, first));
+        files.allow(None);
+        let held = contents(&local);
+
+        let (_stores, store) = open(local.clone(), files.clone()).expect("an opened store");
+
+        assert_eq!(contents(&local).envelopes, held.envelopes);
+        assert_eq!(agreement(&store), PortableAgreement::Behind);
+        store.write_files().expect("a write");
+        assert_eq!(envelopes(&files.kept), envelopes(&local));
+        assert_eq!(agreement(&store), PortableAgreement::Current);
+    }
+}
+
+/// A working storage whose files hold their seal and nothing of a write it
+/// made is opened as it is: the files returned to the state last agreed.
+#[test]
+fn a_working_storage_ahead_of_files_at_the_agreed_seal_resumes() {
+    let first = stores();
+    let (store, local, files) = notes(&first);
+    create(store.service(), "a");
+    drop((store, first));
+
+    let (_stores, store) = open(local.clone(), files.clone()).expect("an opened store");
+
+    assert_eq!(agreement(&store), PortableAgreement::Behind);
+    store.write_files().expect("a write");
+    assert_eq!(envelopes(&files), envelopes(&local));
+}
+
+/// A working storage that sealed its files and stopped before it recorded
+/// the seal, or before it removed its mark, records the seal when it is
+/// opened: the files keep the seal and their documents.
+#[test]
+fn a_seal_the_working_storage_did_not_record_is_recorded_without_another_seal() {
+    for stop_at_the_mark in [false, true] {
+        let first = stores();
+        let (local, files) = (Gated::default(), Gated::default());
+        let store = PortableStore::create(&first, "notes", local.clone(), files.clone())
+            .expect("a store in unused storage");
+        create(store.service(), "a");
+        store.write_files().expect("a write");
+        if stop_at_the_mark {
+            files.gate().fail_clear_mark = true;
+        } else {
+            local.gate().records_allowed = Some(1);
+        }
+        clerkenwell_store::testing::seal_files(&store).expect_err("a seal that stops");
+        drop((store, first));
+        files.gate().fail_clear_mark = false;
+        local.gate().records_allowed = None;
+        let (sealed, kept) = (files.kept.seal().unwrap(), envelopes(&files.kept));
+        let recorded = local.kept.record().unwrap();
+
+        let (_stores, store) = open(local.clone(), files.clone()).expect("an opened store");
+
+        assert_eq!(files.kept.seal().unwrap(), sealed);
+        assert_eq!(files.kept.mark().unwrap(), None);
+        assert_eq!(envelopes(&files.kept), kept);
+        assert_ne!(local.kept.record().unwrap(), recorded);
+        assert_eq!(agreement(&store), PortableAgreement::Sealed);
+    }
+}
+
+/// Files that hold no seal are refused, and so is every piece of metadata
+/// in another format or that cannot be read.
+#[test]
+fn files_without_a_seal_or_with_unread_metadata_are_refused() {
+    refused(
+        "files that hold nothing",
+        &MemoryStorage::default(),
+        &MemoryStorage::default(),
+        "portable_files_unsealed",
+    );
+
+    let reformatted = |bytes: Vec<u8>| {
+        let mut metadata: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        metadata["format"] = serde_json::json!(2);
+        serde_json::to_vec(&metadata).unwrap()
+    };
+    let (local, files) = closed(true);
+    let seal = files.seal().unwrap().unwrap();
+    assert!(files
+        .compare_and_seal(Some(&seal), &reformatted(seal.clone()))
+        .unwrap());
+    refused(
+        "a seal in another format",
+        &local,
+        &files,
+        "portable_format_unsupported",
+    );
+
+    let (local, files) = closed(true);
+    let seal = files.seal().unwrap().unwrap();
+    assert!(files.compare_and_seal(Some(&seal), b"no seal").unwrap());
+    refused(
+        "a seal that cannot be read",
+        &local,
+        &files,
+        "portable_metadata_corrupt",
+    );
+
+    let (local, files) = closed(true);
+    let record = local.record().unwrap().unwrap();
+    assert!(local
+        .compare_and_record(Some(&record), &reformatted(record.clone()))
+        .unwrap());
+    refused(
+        "a record in another format",
+        &local,
+        &files,
+        "portable_format_unsupported",
+    );
+
+    let (local, files) = closed(false);
+    let mark = files.mark().unwrap().unwrap();
+    assert!(files
+        .compare_and_mark(Some(&mark), &reformatted(mark.clone()))
+        .unwrap());
+    refused(
+        "a mark in another format",
+        &local,
+        &files,
+        "portable_format_unsupported",
+    );
+}
+
+/// Files of a store of another name, and files of another store of the same
+/// name, are refused as replaced.
+#[test]
+fn files_of_another_store_are_refused() {
+    let (local, files) = closed(true);
+    let held = (contents(&local), contents(&files));
+    let stores = stores();
+    let refusal = PortableStore::open(&stores, "tasks", local.clone(), files.clone())
+        .expect_err("another name");
+    assert_eq!(code(&refusal.error), Some("portable_files_replaced"));
+    assert_eq!((contents(&local), contents(&files)), held);
+    assert!(stores.store("tasks").is_none());
+
+    let (_, others) = closed(true);
+    refused(
+        "another store of the same name",
+        &local,
+        &others,
+        "portable_files_replaced",
+    );
+}
+
+/// Files that are not whole are refused: sealed files that lack a document
+/// their seal covers, and files that hold bytes that are no envelope.
+#[test]
+fn files_that_are_not_whole_are_refused() {
+    let (local, files) = closed(true);
+    let source = files.source(&note("a"));
+    let version = files.read(&source).unwrap().expect("an envelope").version;
+    assert!(files.compare_and_remove(&note("a"), &version).unwrap());
+    refused(
+        "sealed files that lack a document",
+        &local,
+        &files,
+        "portable_files_incomplete",
+    );
+
+    let (local, files) = closed(true);
+    files
+        .compare_and_swap(&note("x"), None, b"no envelope", &[])
+        .unwrap()
+        .expect("a swap over no envelope is kept");
+    refused(
+        "bytes that are no envelope",
+        &local,
+        &files,
+        "portable_files_incomplete",
+    );
+}
+
+/// A working storage that holds documents and no record is refused as
+/// damaged, where one that holds nothing is rebuilt.
+#[test]
+fn a_working_storage_with_documents_and_no_record_is_refused_as_damaged() {
+    let (_, files) = closed(true);
+    let local = MemoryStorage::default();
+    local
+        .compare_and_swap(&note("a"), None, b"kept", &[])
+        .unwrap()
+        .expect("a swap over no envelope is kept");
+
+    refused(
+        "documents and no record",
+        &local,
+        &files,
+        "portable_working_damaged",
+    );
+}
+
+/// Files under another working storage's mark are refused, for an unused
+/// working storage and for one that holds the store. A take-over gives the
+/// files this working storage's mark, and the working storage that marked
+/// them is then refused with the documents that differ.
+#[test]
+fn files_another_working_storage_marked_are_refused_until_taken_over() {
+    let (first, files) = closed(false);
+    let second = MemoryStorage::default();
+    refused(
+        "an unused working storage",
+        &second,
+        &files,
+        "portable_files_marked",
+    );
+
+    let stores = stores();
+    let taken = PortableStore::take_over(&stores, "notes", second.clone(), files.clone())
+        .expect("a take-over");
+    assert_eq!(envelopes(&second), envelopes(&files));
+    assert_eq!(agreement(&taken), PortableAgreement::Current);
+    edit(taken.service(), "a", "edit", "Edited elsewhere.");
+    taken.write_files().expect("a write under the new mark");
+
+    let held = (contents(&first), contents(&files));
+    let returning = self::stores();
+    let refusal = PortableStore::open(&returning, "notes", first.clone(), files.clone())
+        .expect_err("files another working storage took");
+    assert_eq!(code(&refusal.error), Some("portable_files_marked"));
+    let differing: Vec<_> = refusal
+        .differences
+        .iter()
+        .map(|differing| differing.document.clone())
+        .collect();
+    assert_eq!(differing, [note("a")]);
+    assert_eq!((contents(&first), contents(&files)), held);
+}
+
+/// A working storage and files that each hold changes the other lacks are
+/// refused as diverged, with the documents that differ, and both keep what
+/// they hold. A take-over refuses them too.
+#[test]
+fn changes_on_both_sides_are_refused_with_the_documents_that_differ() {
+    let (local, files) = closed(true);
+    let (_elsewhere, other) =
+        open(MemoryStorage::default(), files.clone()).expect("the other machine");
+    edit(other.service(), "a", "elsewhere", "Edited elsewhere.");
+    seal(&other);
+    let (_here, kept) = open_at_the_agreed_seal(&local);
+    edit(&kept, "a", "here", "Edited here.");
+    drop((kept, _here));
+
+    refused("changes on both sides", &local, &files, "portable_diverged");
+    let stores = stores();
+    let refusal = PortableStore::take_over(&stores, "notes", local.clone(), files.clone())
+        .expect_err("changes on both sides");
+    assert_eq!(code(&refusal.error), Some("portable_diverged"));
+    let differing: Vec<_> = refusal
+        .differences
+        .iter()
+        .map(|differing| differing.document.clone())
+        .collect();
+    assert_eq!(differing, [note("a")]);
+}
+
+/// Opens `local` on files of its own that hold what `local` last agreed:
+/// the machine edits while its portable files are elsewhere.
+fn open_at_the_agreed_seal(local: &MemoryStorage) -> (CollaborationStores, CollaborationService) {
+    let stores = stores();
+    let service = stores
+        .register("notes", local.clone())
+        .expect("the working storage alone");
+    (stores, service)
+}
+
+/// A store is opened under a name its set holds for no other store: a name
+/// the set holds is refused, and neither storage changes.
+#[test]
+fn opening_under_a_registered_name_is_refused_and_changes_nothing() {
+    let (local, files) = closed(true);
+    let held = (contents(&local), contents(&files));
+    let stores = stores();
+    stores
+        .register("notes", MemoryStorage::default())
+        .expect("register");
+
+    let refusal = PortableStore::open(&stores, "notes", local.clone(), files.clone())
+        .expect_err("a registered name");
+
+    assert_eq!(code(&refusal.error), Some("collaboration_store_registered"));
+    assert_eq!((contents(&local), contents(&files)), held);
 }

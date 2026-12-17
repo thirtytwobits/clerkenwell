@@ -37,6 +37,8 @@ struct MemoryState {
     /// The seal and the mark the port keeps as a portable storage.
     seal: Option<Vec<u8>>,
     mark: Option<Vec<u8>>,
+    /// The storage a replacement of this port's contents is built in.
+    replacement: Option<MemoryStorage>,
 }
 
 /// Keeps `bytes` in `kept` when `kept` holds `expected`, and returns whether
@@ -324,6 +326,29 @@ impl WorkingStorage for MemoryStorage {
     fn compare_and_record(&self, expected: Option<&[u8]>, bytes: &[u8]) -> StoreResult<bool> {
         Ok(swap(&mut self.state().record, expected, bytes))
     }
+
+    fn replacement(&self) -> StoreResult<Box<dyn WorkingStorage>> {
+        let replacement = MemoryStorage::default();
+        self.state().replacement = Some(replacement.clone());
+        Ok(Box::new(replacement))
+    }
+
+    fn adopt(&self, expected: Option<&[u8]>, record: &[u8]) -> StoreResult<bool> {
+        let mut state = self.state();
+        if state.record.as_deref() != expected {
+            return Ok(false);
+        }
+        let replacement = state.replacement.take().ok_or_else(|| {
+            StoreError::internal("The working storage was given no replacement to adopt.")
+        })?;
+        let mut built = replacement.state();
+        state.next_version = state.next_version.max(built.next_version);
+        state.envelopes = std::mem::take(&mut built.envelopes);
+        state.blocks = std::mem::take(&mut built.blocks);
+        state.changes = std::mem::take(&mut built.changes);
+        state.record = Some(record.to_vec());
+        Ok(true)
+    }
 }
 
 impl PortableStorage for MemoryStorage {
@@ -341,6 +366,15 @@ impl PortableStorage for MemoryStorage {
 
     fn compare_and_mark(&self, expected: Option<&[u8]>, bytes: &[u8]) -> StoreResult<bool> {
         Ok(swap(&mut self.state().mark, expected, bytes))
+    }
+
+    fn clear_mark(&self, expected: &[u8]) -> StoreResult<bool> {
+        let mut state = self.state();
+        let stands = state.mark.as_deref() == Some(expected);
+        if stands {
+            state.mark = None;
+        }
+        Ok(stands)
     }
 }
 

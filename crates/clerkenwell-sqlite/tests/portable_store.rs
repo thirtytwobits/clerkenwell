@@ -1,6 +1,7 @@
 //! Copyright (c) Scott A Dixon
 //!
-//! A portable store of notes, edited in a SQLite database and copied into a held directory.
+//! A portable store of notes, edited in a SQLite database and copied into a held directory, and
+//! opened again from the directory on the same machine and on another.
 
 use clerkenwell_fs_kernel::collaboration_storage::FileCollaborationStorage;
 use clerkenwell_fs_kernel::durability::WriteDurability;
@@ -9,11 +10,12 @@ use clerkenwell_sqlite::{Database, SqliteCollaborationStorage};
 use clerkenwell_store::{
     CollaborationCandidate, CollaborationDocumentEdit, CollaborationDocumentId,
     CollaborationService, CollaborationStores, CommitPolicy, PeerKey, PortableAgreement,
-    PortableStore, ProposalPolicy, StoreError, StoreResult, WallClock,
+    PortableRefusal, PortableStore, ProposalPolicy, StoreError, StoreResult, WallClock,
 };
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::num::NonZeroU32;
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
 
@@ -63,6 +65,28 @@ impl Places {
             files: scratch.join("notes"),
             records: scratch.join("records"),
         }
+    }
+
+    /// Another machine that the directory was carried to: a database and records of its own.
+    fn carried_to(&self, machine: &str) -> Self {
+        let scratch = self.files.parent().unwrap();
+        Self {
+            database: scratch.join(format!("{machine}.sqlite")),
+            files: self.files.clone(),
+            records: scratch.join(format!("{machine}-records")),
+        }
+    }
+
+    /// Creates the store "notes" in this machine's database and its held directory.
+    fn created(&self) -> PortableStore {
+        let held = self.directory().held().unwrap();
+        PortableStore::create(&stores(), "notes", self.working(), held).unwrap()
+    }
+
+    /// Opens the store "notes" from the held directory with this machine's database.
+    fn opened(&self) -> Result<PortableStore, PortableRefusal> {
+        let held = self.directory().held_existing().unwrap();
+        PortableStore::open(&stores(), "notes", self.working(), held)
     }
 
     fn working(&self) -> SqliteCollaborationStorage {
@@ -271,4 +295,192 @@ fn creation_over_a_directory_that_holds_a_store_is_refused_and_leaves_its_files(
 
     assert_eq!(code(&refused), Some("portable_storage_in_use"));
     assert_eq!(places.listed(), held);
+}
+
+fn writer() -> clerkenwell_events::Principal {
+    clerkenwell_events::Principal::new("writer", clerkenwell_events::ActorKind::Human)
+}
+
+/// The changes `service` journals of the note `resource_id`, oldest first.
+fn history(
+    service: &CollaborationService,
+    resource_id: &str,
+) -> Vec<clerkenwell_events::ChangeEvent> {
+    service
+        .history(&note(resource_id), None, None, NonZeroUsize::MAX)
+        .unwrap()
+        .records
+}
+
+/// A sealed directory carried to another machine rebuilds the store in a new database there:
+/// the store has its name, its notes, each note's changes with their principals, and its
+/// deletion, and every file of the directory is left as it was.
+#[test]
+fn a_sealed_directory_rebuilds_the_store_in_a_new_database() {
+    let scratch = tempfile::tempdir().unwrap();
+    let first = Places::under(scratch.path());
+    let store = first.created();
+    for resource_id in ["a", "b"] {
+        create(store.service(), resource_id);
+    }
+    retitle(store.service(), "a", "First title");
+    store.service().delete(&writer(), &note("b")).unwrap();
+    clerkenwell_store::testing::seal_files(&store).unwrap();
+    let changes = ["a", "b"].map(|resource_id| history(store.service(), resource_id));
+    let digest = store.service().digest_of_storage().unwrap();
+    drop(store);
+    let held = first.listed();
+
+    let second = first.carried_to("second");
+    let opened = second.opened().unwrap();
+
+    assert_eq!(first.listed(), held);
+    assert_eq!(
+        opened.status().unwrap().agreement,
+        PortableAgreement::Sealed
+    );
+    assert_eq!(opened.service().digest_of_storage().unwrap(), digest);
+    assert_eq!(title(opened.service(), "a").as_deref(), Some("First title"));
+    assert_eq!(title(opened.service(), "b"), None);
+    assert_eq!(
+        ["a", "b"].map(|resource_id| history(opened.service(), resource_id)),
+        changes
+    );
+    assert!(opened.service().verify_storage().unwrap().is_empty());
+
+    retitle(opened.service(), "a", "Second title");
+    opened.write_files().unwrap();
+    assert_eq!(
+        title(&second.served_from_files("notes"), "a").as_deref(),
+        Some("Second title")
+    );
+}
+
+/// A directory that does not exist is not held, holds no store to open, and stays absent.
+#[test]
+fn a_missing_directory_is_refused_and_stays_absent() {
+    let scratch = tempfile::tempdir().unwrap();
+    let places = Places::under(scratch.path());
+
+    assert!(places.directory().held_existing().is_err());
+    let refusal = PortableStore::open(&stores(), "notes", places.working(), places.directory())
+        .expect_err("a missing directory");
+
+    assert_eq!(code(&refusal.error), Some("portable_files_unsealed"));
+    assert!(!places.files.exists());
+}
+
+/// A database that committed a change and stopped before it wrote its directory is opened as it
+/// is, and its next write brings the directory to what the database holds.
+#[test]
+fn a_database_ahead_of_its_directory_is_opened_and_writes_the_directory() {
+    let scratch = tempfile::tempdir().unwrap();
+    let places = Places::under(scratch.path());
+    let store = places.created();
+    create(store.service(), "a");
+    store.write_files().unwrap();
+    retitle(store.service(), "a", "Not written");
+    drop(store);
+
+    let opened = places.opened().unwrap();
+
+    assert_eq!(title(opened.service(), "a").as_deref(), Some("Not written"));
+    assert_eq!(
+        opened.status().unwrap().agreement,
+        PortableAgreement::Behind
+    );
+    opened.write_files().unwrap();
+    assert_eq!(
+        title(&places.served_from_files("notes"), "a").as_deref(),
+        Some("Not written")
+    );
+}
+
+/// A database whose sealed directory another machine advanced takes the directory's state when
+/// it holds nothing the directory lacks, and keeps its identity. When it holds a change of its
+/// own, the open is refused as diverged with the note that differs, and the database and the
+/// directory keep what they hold.
+#[test]
+fn a_directory_another_machine_advanced_replaces_or_refuses_the_database() {
+    let scratch = tempfile::tempdir().unwrap();
+    let first = Places::under(scratch.path());
+    let store = first.created();
+    create(store.service(), "a");
+    clerkenwell_store::testing::seal_files(&store).unwrap();
+    drop(store);
+    let second = first.carried_to("second");
+    let advance = |title: &str| {
+        let elsewhere = second.opened().unwrap();
+        retitle(elsewhere.service(), "a", title);
+        clerkenwell_store::testing::seal_files(&elsewhere).unwrap();
+    };
+    advance("Elsewhere");
+    let identity = clerkenwell_store::WorkingStorage::identity(&first.working()).unwrap();
+
+    let returned = first.opened().unwrap();
+
+    assert_eq!(title(returned.service(), "a").as_deref(), Some("Elsewhere"));
+    assert_eq!(
+        clerkenwell_store::WorkingStorage::identity(&first.working()).unwrap(),
+        identity
+    );
+    assert!(!first
+        .database
+        .with_file_name("notes.sqlite-replacement")
+        .exists());
+
+    retitle(returned.service(), "a", "Here, not written");
+    drop(returned);
+    advance("Elsewhere again");
+    let held = first.listed();
+
+    let refusal = first.opened().expect_err("changes on both sides");
+
+    assert_eq!(code(&refusal.error), Some("portable_diverged"));
+    let differing: Vec<_> = refusal
+        .differences
+        .iter()
+        .map(|differing| differing.document.clone())
+        .collect();
+    assert_eq!(differing, [note("a")]);
+    assert_eq!(first.listed(), held);
+    let kept = CollaborationService::new(
+        first.working(),
+        GENERATED_COLLABORATION_SPECS,
+        POLICY,
+        key(),
+        clock(),
+        "notes",
+    );
+    assert_eq!(title(&kept, "a").as_deref(), Some("Here, not written"));
+}
+
+/// A directory under the mark of a database that is lost is refused to a new database, and a
+/// take-over rebuilds the store in it and writes the directory under its own mark.
+#[test]
+fn a_marked_directory_is_taken_over_by_a_new_database() {
+    let scratch = tempfile::tempdir().unwrap();
+    let first = Places::under(scratch.path());
+    let store = first.created();
+    create(store.service(), "a");
+    store.write_files().unwrap();
+    drop(store);
+    let second = first.carried_to("second");
+
+    let refusal = second.opened().expect_err("a marked directory");
+    assert_eq!(code(&refusal.error), Some("portable_files_marked"));
+
+    let taken = PortableStore::take_over(
+        &stores(),
+        "notes",
+        second.working(),
+        second.directory().held_existing().unwrap(),
+    )
+    .unwrap();
+    retitle(taken.service(), "a", "Taken over");
+    taken.write_files().unwrap();
+    assert_eq!(
+        title(&second.served_from_files("notes"), "a").as_deref(),
+        Some("Taken over")
+    );
 }

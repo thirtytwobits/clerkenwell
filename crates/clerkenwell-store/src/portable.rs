@@ -31,6 +31,19 @@ pub trait WorkingStorage: CollaborationStoragePort {
     /// whether it kept them. A record that is not `expected` is left as it
     /// is.
     fn compare_and_record(&self, expected: Option<&[u8]>, bytes: &[u8]) -> StoreResult<bool>;
+
+    /// A working storage that holds nothing, kept apart from this one, in
+    /// which a replacement of what this storage holds is built. Each call
+    /// discards what the replacement given before it held.
+    fn replacement(&self) -> StoreResult<Box<dyn WorkingStorage>>;
+
+    /// Replaces this storage's envelopes, journal blocks and change log with
+    /// those of the replacement [`Self::replacement`] last gave, and its
+    /// record with `record`, in one step, when the record is `expected`.
+    /// Returns whether it replaced them: a record that is not `expected`
+    /// leaves this storage as it is. This storage keeps its identity, its
+    /// evidence and its audit, and the replacement is discarded.
+    fn adopt(&self, expected: Option<&[u8]>, record: &[u8]) -> StoreResult<bool>;
 }
 
 /// The storage a store's portable copy is kept in, which keeps beside the
@@ -49,6 +62,10 @@ pub trait PortableStorage: CollaborationStoragePort {
     /// Keeps `bytes` as the mark when the mark is `expected`, and returns
     /// whether it kept them. A mark that is not `expected` is left as it is.
     fn compare_and_mark(&self, expected: Option<&[u8]>, bytes: &[u8]) -> StoreResult<bool>;
+
+    /// Removes the mark when the mark is `expected`, and returns whether it
+    /// removed it. A mark that is not `expected` is left as it is.
+    fn clear_mark(&self, expected: &[u8]) -> StoreResult<bool>;
 }
 
 /// A verified state of a store, and the seal before it.
@@ -87,9 +104,12 @@ struct Record {
     /// The seal last agreed with the portable storage, by the SHA-256 of its
     /// bytes.
     seal: String,
+    /// The identity of the store the seal names.
+    identity: String,
     /// The position in the working storage's change log the portable storage
-    /// has reached.
-    cursor: u64,
+    /// has reached, or `None` when the next write of the files compares
+    /// every document.
+    cursor: Option<u64>,
     /// Whether the portable storage holds this working storage's mark.
     marked: bool,
 }
@@ -119,6 +139,287 @@ fn changed(what: &str) -> StoreError {
     refused(
         FILES_CHANGED,
         format!("Another writer changed the portable files: {what}."),
+    )
+}
+
+fn incomplete(what: &str) -> StoreError {
+    refused(
+        "portable_files_incomplete",
+        format!("The portable files are not whole: {what}."),
+    )
+}
+
+/// The format a piece of metadata declares.
+#[derive(Deserialize)]
+struct Declared {
+    format: u32,
+}
+
+/// The seal, the mark or the record `bytes` hold, refused when the bytes
+/// declare another format than this release reads or are no such metadata.
+fn metadata<T: serde::de::DeserializeOwned>(what: &str, bytes: &[u8]) -> StoreResult<T> {
+    let corrupt = |error: serde_json::Error| {
+        refused(
+            "portable_metadata_corrupt",
+            format!("The portable store's {what} cannot be read: {error}."),
+        )
+    };
+    let declared: Declared = serde_json::from_slice(bytes).map_err(corrupt)?;
+    if declared.format != FORMAT {
+        return Err(refused(
+            "portable_format_unsupported",
+            format!(
+                "The portable store's {what} is in format {}, and this release reads format {FORMAT}.",
+                declared.format
+            ),
+        ));
+    }
+    serde_json::from_slice(bytes).map_err(corrupt)
+}
+
+/// Why [`PortableStore::open`] or [`PortableStore::take_over`] refuses.
+#[derive(Debug, Clone)]
+pub struct PortableRefusal {
+    /// The refusal, whose data holds its `code`, or the failure of a storage.
+    pub error: StoreError,
+    /// Each document that differs between the working storage, as the store
+    /// of a [`CollaborationService::compare`], and the files, as its copy,
+    /// when the refusal compared them.
+    pub differences: Vec<DifferingDocument>,
+}
+
+impl From<StoreError> for PortableRefusal {
+    fn from(error: StoreError) -> Self {
+        Self {
+            error,
+            differences: Vec::new(),
+        }
+    }
+}
+
+impl std::fmt::Display for PortableRefusal {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.error.fmt(formatter)
+    }
+}
+
+impl std::error::Error for PortableRefusal {}
+
+/// Brings `local` and `files` to agree on the store `name`, as
+/// [`PortableStore::open`] describes, or refuses.
+fn reconcile(
+    stores: &CollaborationStores,
+    name: &str,
+    local: &Arc<dyn WorkingStorage>,
+    files: &Arc<dyn PortableStorage>,
+    take_over: bool,
+) -> Result<(), PortableRefusal> {
+    let seal_bytes = files.seal()?.ok_or_else(|| {
+        refused(
+            "portable_files_unsealed",
+            "The portable files hold no seal, so they hold no portable store.".to_string(),
+        )
+    })?;
+    let seal: Seal = metadata("seal", &seal_bytes)?;
+    let replaced = |held: &str| {
+        refused(
+            "portable_files_replaced",
+            format!("The portable files hold {held}, not the store that is opened."),
+        )
+    };
+    if seal.store != name {
+        return Err(replaced(&format!("the store \"{}\"", seal.store)).into());
+    }
+    let sealed = sha256_hex(&seal_bytes);
+    let mark_bytes = files.mark()?;
+    let mark: Option<Mark> = mark_bytes
+        .as_deref()
+        .map(|bytes| metadata("mark", bytes))
+        .transpose()?;
+    // A mark of the seal before the files' seal is of a writer that sealed
+    // the files and stopped before it removed its mark.
+    let stale = mark.as_ref().is_some_and(|mark| mark.seal != sealed);
+    if stale && seal.predecessor != mark.as_ref().map(|mark| mark.seal.clone()) {
+        return Err(changed("their mark names a seal their seal does not follow").into());
+    }
+    let identity = local.identity()?;
+    let marker = mark.as_ref().filter(|_| !stale).map(|mark| &mark.database);
+    let ours = marker == Some(&identity);
+    let other = marker.is_some() && !ours;
+
+    let files_service = stores.service(name, files.clone());
+    if !files_service.verify_storage()?.is_empty() {
+        return Err(incomplete("a document they hold is not whole").into());
+    }
+    let files_digest = files_service.digest_of_storage()?;
+    if marker.is_none() && files_digest != seal.digest {
+        return Err(incomplete("they do not hold the state their seal names").into());
+    }
+
+    let record_bytes = local.record()?;
+    let record: Option<Record> = match &record_bytes {
+        Some(bytes) => Some(metadata("record", bytes)?),
+        None if local.entities()?.is_empty() && local.change_log(0, 1)?.is_empty() => None,
+        None => {
+            return Err(refused(
+                "portable_working_damaged",
+                "The working storage holds documents and no record of its portable files."
+                    .to_string(),
+            )
+            .into())
+        }
+    };
+    if record
+        .as_ref()
+        .is_some_and(|record| record.identity != seal.identity)
+    {
+        return Err(replaced("another store of the same name").into());
+    }
+    let marked = |differences: Vec<DifferingDocument>| PortableRefusal {
+        error: refused(
+            "portable_files_marked",
+            "The portable files hold the mark of another working storage.".to_string(),
+        ),
+        differences,
+    };
+
+    // Takes the files for this working storage: removes a mark its writer
+    // left behind a seal, and replaces another working storage's mark.
+    // Returns whether the files then hold this working storage's mark.
+    let take = || -> StoreResult<bool> {
+        match &mark_bytes {
+            Some(left) if stale => {
+                if !files.clear_mark(left)? {
+                    return Err(changed("their mark changed as they were opened"));
+                }
+                Ok(false)
+            }
+            Some(theirs) if other => {
+                let mark = encoded(&Mark {
+                    format: FORMAT,
+                    database: identity.clone(),
+                    seal: sealed.clone(),
+                })?;
+                if !files.compare_and_mark(Some(theirs), &mark)? {
+                    return Err(changed("their mark changed as they were opened"));
+                }
+                Ok(true)
+            }
+            _ => Ok(ours),
+        }
+    };
+    // Replaces what the working storage holds with a copy of the files.
+    let rebuild = || -> StoreResult<()> {
+        let staging: Arc<dyn WorkingStorage> = Arc::from(local.replacement()?);
+        let staged = stores.service(name, staging.clone());
+        files_service.copy_to(staging.as_ref(), None)?;
+        if !staged.verify_storage()?.is_empty() || staged.digest_of_storage()? != files_digest {
+            return Err(StoreError::internal(
+                "The copy of the portable files does not hold what the files hold.",
+            ));
+        }
+        let cursor = staged.log_end()?;
+        drop(staged);
+        drop(staging);
+        if files.seal()?.as_deref() != Some(&seal_bytes[..])
+            || files.mark()? != mark_bytes
+            || files_service.digest_of_storage()? != files_digest
+        {
+            return Err(changed(
+                "they changed as the working storage was built from them",
+            ));
+        }
+        let record = encoded(&Record {
+            format: FORMAT,
+            seal: sealed.clone(),
+            identity: seal.identity.clone(),
+            cursor: Some(cursor),
+            marked: take()?,
+        })?;
+        if !local.adopt(record_bytes.as_deref(), &record)? {
+            return Err(record_changed());
+        }
+        Ok(())
+    };
+
+    let Some(record) = record else {
+        if other && !take_over {
+            return Err(marked(Vec::new()));
+        }
+        return Ok(rebuild()?);
+    };
+    let local_service = stores.service(name, local.clone());
+    let differences = local_service.compare(files.as_ref())?;
+    if other && !take_over {
+        return Err(marked(differences));
+    }
+    // Files under the seal last agreed and no other writer's mark were
+    // written by this working storage alone.
+    let agreed = record.seal == sealed;
+    let (mut local_ahead, mut files_ahead) = (false, false);
+    for differing in &differences {
+        match &differing.difference {
+            DocumentDifference::Unreadable => {
+                return Err(PortableRefusal {
+                    error: incomplete("a document they hold cannot be compared"),
+                    differences,
+                })
+            }
+            DocumentDifference::Held { newer, .. } => match newer {
+                NewerChanges::Store => local_ahead = true,
+                NewerChanges::Copy => files_ahead = true,
+                NewerChanges::Neither if agreed && !other => local_ahead = true,
+                NewerChanges::Both | NewerChanges::Neither | NewerChanges::Unrelated => {
+                    (local_ahead, files_ahead) = (true, true);
+                }
+            },
+        }
+    }
+    let kept = record_bytes.as_deref();
+    let keep = |record: Record| -> StoreResult<()> {
+        let bytes = encoded(&record)?;
+        if kept != Some(&bytes[..]) && !local.compare_and_record(kept, &bytes)? {
+            return Err(record_changed());
+        }
+        Ok(())
+    };
+    match (local_ahead, files_ahead) {
+        (true, true) => Err(PortableRefusal {
+            error: refused(
+                "portable_diverged",
+                "The working storage and the portable files each hold changes the other lacks."
+                    .to_string(),
+            ),
+            differences,
+        }),
+        (false, true) => Ok(rebuild()?),
+        (false, false) => {
+            let cursor = Some(local_service.log_end()?);
+            Ok(keep(Record {
+                seal: sealed.clone(),
+                cursor,
+                marked: take()?,
+                ..record
+            })?)
+        }
+        (true, false) if !agreed => Err(PortableRefusal {
+            error: changed(
+                "they hold another seal than the one last agreed, and the working storage holds later changes",
+            ),
+            differences,
+        }),
+        (true, false) => Ok(keep(Record {
+            cursor: None,
+            marked: take()?,
+            ..record
+        })?),
+    }
+}
+
+fn record_changed() -> StoreError {
+    refused(
+        "portable_record_changed",
+        "Another writer changed the working storage's record of its portable files.".to_string(),
     )
 }
 
@@ -208,17 +509,19 @@ impl PortableStore {
             if files.seal()?.is_some() || files.mark()?.is_some() {
                 return Err(in_use("the files hold another store"));
             }
+            let identity = uuid::Uuid::new_v4().to_string();
             let seal = encoded(&Seal {
                 format: FORMAT,
                 store: name.to_string(),
-                identity: uuid::Uuid::new_v4().to_string(),
+                identity: identity.clone(),
                 digest: digest::of_storage(files.as_ref(), plans)?,
                 predecessor: None,
             })?;
             let record = encoded(&Record {
                 format: FORMAT,
                 seal: sha256_hex(&seal),
-                cursor: 0,
+                identity,
+                cursor: Some(0),
                 marked: false,
             })?;
             if !files.compare_and_seal(None, &seal)? {
@@ -227,7 +530,7 @@ impl PortableStore {
             if !local.compare_and_record(None, &record)? {
                 return Err(in_use("the working storage gained a record"));
             }
-            Ok(())
+            Ok::<_, StoreError>(())
         })?;
         Ok(Self {
             service,
@@ -236,6 +539,142 @@ impl PortableStore {
             writing: Mutex::new(()),
             failure: Mutex::new(None),
         })
+    }
+
+    /// Opens the store named `name` that `files` hold, with `local` as its
+    /// working storage, and registers `local` in `stores` under `name` once
+    /// the two agree.
+    ///
+    /// The files must hold a seal of the store `name`, in a format this
+    /// release reads, and every document whole, as
+    /// [`CollaborationService::verify_storage`] finds; sealed files that hold
+    /// no mark must hold the state their seal names. What `open` then does
+    /// depends on which side holds changes the other lacks, as
+    /// [`CollaborationService::compare`] finds, and never on a time:
+    ///
+    /// - A working storage that is unused, or holds nothing the files lack
+    ///   while the files hold later changes, is replaced with a copy of the
+    ///   files. The copy is built apart from the working storage and
+    ///   verified, the files are read again, and the working storage takes
+    ///   the copy and its record in one step. A failure before that step
+    ///   leaves the working storage as it was.
+    /// - A working storage that agrees with the files records the seal the
+    ///   files hold. The files' documents and seal are not rewritten.
+    /// - A working storage that holds later changes is kept, when the files
+    ///   hold the seal it last agreed and nothing it lacks. The next
+    ///   [`Self::write_files`] compares every document.
+    ///
+    /// Everything else is refused, registers no store and changes neither
+    /// storage's documents: files without a seal, which a missing directory
+    /// is (`portable_files_unsealed`); metadata in another format
+    /// (`portable_format_unsupported`) or that cannot be read
+    /// (`portable_metadata_corrupt`); files of another store
+    /// (`portable_files_replaced`); files that are not whole
+    /// (`portable_files_incomplete`); a working storage that holds documents
+    /// and no record (`portable_working_damaged`); files under the mark of
+    /// another working storage (`portable_files_marked`), which
+    /// [`Self::take_over`] accepts; changes on both sides
+    /// (`portable_diverged`); and files that changed while they were read
+    /// (`portable_files_changed`). A refusal that compared the two sides
+    /// carries each document that differs.
+    pub fn open(
+        stores: &CollaborationStores,
+        name: &str,
+        local: impl WorkingStorage + 'static,
+        files: impl PortableStorage + 'static,
+    ) -> Result<Self, PortableRefusal> {
+        Self::opened(stores, name, Arc::new(local), Arc::new(files), false)
+    }
+
+    /// Opens the store as [`Self::open`] does, and takes files that hold the
+    /// mark of another working storage: the files take this working
+    /// storage's mark in place of that mark. The other working storage, when
+    /// it is opened on the files again, finds them changed, and whatever it
+    /// holds that the files lack stays in it. Changes on both sides are
+    /// refused as [`Self::open`] refuses them.
+    pub fn take_over(
+        stores: &CollaborationStores,
+        name: &str,
+        local: impl WorkingStorage + 'static,
+        files: impl PortableStorage + 'static,
+    ) -> Result<Self, PortableRefusal> {
+        Self::opened(stores, name, Arc::new(local), Arc::new(files), true)
+    }
+
+    fn opened(
+        stores: &CollaborationStores,
+        name: &str,
+        local: Arc<dyn WorkingStorage>,
+        files: Arc<dyn PortableStorage>,
+        take_over: bool,
+    ) -> Result<Self, PortableRefusal> {
+        let service = stores.register_once(name, local.clone(), || {
+            reconcile(stores, name, &local, &files, take_over)
+        })?;
+        Ok(Self {
+            service,
+            local,
+            files,
+            writing: Mutex::new(()),
+            failure: Mutex::new(None),
+        })
+    }
+
+    /// Brings the files to what the working storage holds and seals them at
+    /// that state: the files hold a seal that names the state and follows
+    /// the seal before it, and no mark. Files that are sealed and hold every
+    /// change keep their seal. The working storage has no other writer while
+    /// the files are sealed.
+    pub(crate) fn seal_files(&self) -> StoreResult<()> {
+        let _turn = locked(&self.writing);
+        self.write()?;
+        let (kept, mut record) = self.record()?;
+        if !record.marked {
+            return Ok(());
+        }
+        let sealed = self.files.seal()?;
+        if sealed.as_deref().map(sha256_hex) != Some(record.seal.clone()) {
+            return Err(changed("they do not hold the seal last agreed"));
+        }
+        let mark = self.files.mark()?;
+        let ours = encoded(&Mark {
+            format: FORMAT,
+            database: self.local.identity()?,
+            seal: record.seal.clone(),
+        })?;
+        if mark.as_deref() != Some(&ours[..]) {
+            return Err(changed("they do not hold the mark of this writer"));
+        }
+        let journals = history::Journals {
+            pending: &[],
+            storage: self.files.as_ref(),
+            source: &self.service.source,
+        };
+        if !journals.unsound()?.is_empty() {
+            return Err(incomplete("a document they hold is not whole"));
+        }
+        let digest = self.service.digest_of_storage()?;
+        if digest::of_storage(self.files.as_ref(), self.service.plans)? != digest {
+            return Err(changed("they do not hold what the working storage holds"));
+        }
+        let before: Seal = metadata("seal", sealed.as_deref().unwrap_or_default())?;
+        let seal = encoded(&Seal {
+            format: FORMAT,
+            store: before.store,
+            identity: before.identity,
+            digest,
+            predecessor: Some(record.seal.clone()),
+        })?;
+        if !self.files.compare_and_seal(sealed.as_deref(), &seal)? {
+            return Err(changed("their seal changed as this writer sealed them"));
+        }
+        if !self.files.clear_mark(&ours)? {
+            return Err(changed("their mark changed as this writer sealed them"));
+        }
+        record.seal = sha256_hex(&seal);
+        record.marked = false;
+        self.keep(&kept, &record)?;
+        Ok(())
     }
 
     /// The store's service, which reads and edits the working storage.
@@ -286,7 +725,7 @@ impl PortableStore {
             }
             kept
         } else {
-            if held.is_none() && self.service.log_end()? == record.cursor {
+            if held.is_none() && Some(self.service.log_end()?) == record.cursor {
                 return Ok(());
             }
             let sealed: Seal = sealed
@@ -306,11 +745,9 @@ impl PortableStore {
             record.marked = true;
             self.keep(&kept, &record)?
         };
-        let reached = self.service.copy_to(
-            self.files.as_ref(),
-            Some(&self.service.log_cursor(record.cursor)),
-        )?;
-        record.cursor = reached.sequence;
+        let from = record.cursor.map(|cursor| self.service.log_cursor(cursor));
+        let reached = self.service.copy_to(self.files.as_ref(), from.as_ref())?;
+        record.cursor = Some(reached.sequence);
         self.keep(&kept, &record)?;
         Ok(())
     }
@@ -321,6 +758,7 @@ impl PortableStore {
     /// storage holds, until a write of the files succeeds.
     pub fn status(&self) -> StoreResult<PortableStatus> {
         let (_, record) = self.record()?;
+        let end = self.service.log_end()?;
         let failure = locked(&self.failure).clone();
         let files_changed = failure
             .as_ref()
@@ -328,7 +766,7 @@ impl PortableStore {
             .is_some_and(|data| data["code"] == FILES_CHANGED);
         let agreement = if files_changed {
             PortableAgreement::Changed
-        } else if self.service.log_end()? > record.cursor {
+        } else if record.cursor.is_none_or(|cursor| end > cursor) {
             PortableAgreement::Behind
         } else if record.marked {
             PortableAgreement::Current
@@ -362,11 +800,7 @@ impl PortableStore {
     fn keep(&self, expected: &[u8], record: &Record) -> StoreResult<Vec<u8>> {
         let bytes = encoded(record)?;
         if !self.local.compare_and_record(Some(expected), &bytes)? {
-            return Err(refused(
-                "portable_record_changed",
-                "Another writer changed the working storage's record of its portable files."
-                    .to_string(),
-            ));
+            return Err(record_changed());
         }
         Ok(bytes)
     }

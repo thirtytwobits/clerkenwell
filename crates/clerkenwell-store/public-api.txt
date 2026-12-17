@@ -384,11 +384,19 @@ variant clerkenwell_store::PortableAgreement::Behind
 variant clerkenwell_store::PortableAgreement::Changed
 variant clerkenwell_store::PortableAgreement::Current
 variant clerkenwell_store::PortableAgreement::Sealed
+struct clerkenwell_store::PortableRefusal
+derive clerkenwell_store::PortableRefusal: Clone, Debug
+impl From<StoreError> for clerkenwell_store::PortableRefusal
+impl std::error::Error for clerkenwell_store::PortableRefusal
+impl std::fmt::Display for clerkenwell_store::PortableRefusal
+field clerkenwell_store::PortableRefusal::differences: Vec<DifferingDocument>
+field clerkenwell_store::PortableRefusal::error: StoreError
 struct clerkenwell_store::PortableStatus
 derive clerkenwell_store::PortableStatus: Clone, Debug
 field clerkenwell_store::PortableStatus::agreement: PortableAgreement
 field clerkenwell_store::PortableStatus::failure: Option<StoreError>
 trait clerkenwell_store::PortableStorage: CollaborationStoragePort
+fn clerkenwell_store::PortableStorage::clear_mark(&self, expected: &[u8]) -> StoreResult<bool>
 fn clerkenwell_store::PortableStorage::compare_and_mark(&self, expected: Option<&[u8]>, bytes: &[u8]) -> StoreResult<bool>
 fn clerkenwell_store::PortableStorage::compare_and_seal(&self, expected: Option<&[u8]>, bytes: &[u8]) -> StoreResult<bool>
 fn clerkenwell_store::PortableStorage::mark(&self) -> StoreResult<Option<Vec<u8>>>
@@ -396,8 +404,10 @@ fn clerkenwell_store::PortableStorage::seal(&self) -> StoreResult<Option<Vec<u8>
 struct clerkenwell_store::PortableStore { .. }
 derive clerkenwell_store::PortableStore: Debug
 fn clerkenwell_store::PortableStore::create(stores: &CollaborationStores, name: &str, local: impl WorkingStorage + 'static, files: impl PortableStorage + 'static) -> StoreResult<Self>
+fn clerkenwell_store::PortableStore::open(stores: &CollaborationStores, name: &str, local: impl WorkingStorage + 'static, files: impl PortableStorage + 'static) -> Result<Self, PortableRefusal>
 fn clerkenwell_store::PortableStore::service(&self) -> &CollaborationService
 fn clerkenwell_store::PortableStore::status(&self) -> StoreResult<PortableStatus>
+fn clerkenwell_store::PortableStore::take_over(stores: &CollaborationStores, name: &str, local: impl WorkingStorage + 'static, files: impl PortableStorage + 'static) -> Result<Self, PortableRefusal>
 fn clerkenwell_store::PortableStore::write_files(&self) -> StoreResult<()>
 struct clerkenwell_store::Proposal
 derive clerkenwell_store::Proposal: Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize
@@ -491,9 +501,11 @@ fn clerkenwell_store::WallClock::now(&self) -> SystemTime
 fn clerkenwell_store::WallClock::rfc3339(&self) -> String
 fn clerkenwell_store::WallClock::utc(&self) -> Timestamp
 trait clerkenwell_store::WorkingStorage: CollaborationStoragePort
+fn clerkenwell_store::WorkingStorage::adopt(&self, expected: Option<&[u8]>, record: &[u8]) -> StoreResult<bool>
 fn clerkenwell_store::WorkingStorage::compare_and_record(&self, expected: Option<&[u8]>, bytes: &[u8]) -> StoreResult<bool>
 fn clerkenwell_store::WorkingStorage::identity(&self) -> StoreResult<String>
 fn clerkenwell_store::WorkingStorage::record(&self) -> StoreResult<Option<Vec<u8>>>
+fn clerkenwell_store::WorkingStorage::replacement(&self) -> StoreResult<Box<dyn WorkingStorage>>
 struct clerkenwell_store::clock::Pause { .. }
 derive clerkenwell_store::clock::Pause: Clone
 struct clerkenwell_store::clock::WallClock { .. }
@@ -523,10 +535,14 @@ fn clerkenwell_store::clock::utc_rfc3339::serialize<S: Serializer>(timestamp: &T
 #[cfg(any(test, feature = "conformance"))] trait clerkenwell_store::conformance::portable::WorkingHarness
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::portable::WorkingHarness::working(&self) -> Box<dyn WorkingStorage>
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::portable::a_mark_is_kept_only_over_the_mark_the_writer_read(harness: &dyn PortableHarness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::portable::a_mark_is_removed_only_when_it_is_the_mark_expected(harness: &dyn PortableHarness)
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::portable::a_portable_storage_given_nothing_keeps_no_seal_and_no_mark(harness: &dyn PortableHarness)
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::portable::a_record_is_kept_only_over_the_record_the_writer_read(harness: &dyn WorkingHarness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::portable::a_replacement_holds_nothing_and_is_kept_apart(harness: &dyn WorkingHarness)
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::portable::a_seal_is_kept_only_over_the_seal_the_writer_read(harness: &dyn PortableHarness)
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::portable::a_working_storage_given_nothing_keeps_no_record(harness: &dyn WorkingHarness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::portable::adopting_over_another_record_changes_nothing(harness: &dyn WorkingHarness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::portable::adopting_replaces_the_documents_and_keeps_the_identity(harness: &dyn WorkingHarness)
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::portable::each_working_storage_keeps_one_identity_of_its_own(harness: &dyn WorkingHarness)
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::portable::the_record_is_kept_apart_from_the_envelopes(harness: &dyn WorkingHarness)
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::portable::the_seal_and_the_mark_are_kept_apart_from_each_other_and_the_envelopes(harness: &dyn PortableHarness)
@@ -619,4 +635,5 @@ fn clerkenwell_store::missing_block(document: &CollaborationDocumentId) -> Store
 #[cfg(feature = "testing")] fn clerkenwell_store::testing::MemoryStorage::without_stamps() -> Self
 #[cfg(feature = "testing")] fn clerkenwell_store::testing::MemoryStorage::writes(&self) -> usize
 #[cfg(feature = "testing")] fn clerkenwell_store::testing::load(service: &CollaborationService, document: &CollaborationDocumentId) -> StoreResult<Option<DurableCollaborationEnvelope>>
+#[cfg(feature = "testing")] fn clerkenwell_store::testing::seal_files(store: &PortableStore) -> StoreResult<()>
 #[cfg(any(test, feature = "conformance"))] macro clerkenwell_store::working_storage_conformance!

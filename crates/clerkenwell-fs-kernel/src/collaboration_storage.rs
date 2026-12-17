@@ -337,6 +337,13 @@ impl FileCollaborationStorage {
         Ok(self)
     }
 
+    /// The same storage, with its root to itself, as [`Self::held`] gives it, when the root
+    /// exists. A root that does not exist is refused and stays absent.
+    pub fn held_existing(mut self) -> AnyhowResult<Self> {
+        self.hold = Some(Arc::new(WorkspaceLock::acquire(&self.root.path)?));
+        Ok(self)
+    }
+
     /// The same envelopes, with the store's records kept under `records`
     /// instead: a journal directory, when the envelopes sit among authored
     /// content. A `records` that is not UTF-8 is refused, since evidence is
@@ -374,6 +381,22 @@ impl FileCollaborationStorage {
                 return Ok(false);
             }
             root.write(self.durability, name, bytes)?;
+            Ok(true)
+        })
+    }
+
+    /// Removes the root's file `name` when the file holds `expected`, under the store's write
+    /// lock, and returns whether it removed it.
+    fn compare_and_remove_root_file(&self, name: &str, expected: &[u8]) -> StoreResult<bool> {
+        let Some(root) = self.root.open()? else {
+            return Ok(false);
+        };
+        self.writing(|_| {
+            if root.read_optional(name)?.as_deref() != Some(expected) {
+                return Ok(false);
+            }
+            root.remove_file_if_exists(name)?;
+            root.sync(self.durability, "the removal")?;
             Ok(true)
         })
     }
@@ -1010,6 +1033,10 @@ impl PortableStorage for FileCollaborationStorage {
 
     fn compare_and_mark(&self, expected: Option<&[u8]>, bytes: &[u8]) -> StoreResult<bool> {
         self.compare_and_write_root_file(MARK_FILE, expected, bytes)
+    }
+
+    fn clear_mark(&self, expected: &[u8]) -> StoreResult<bool> {
+        self.compare_and_remove_root_file(MARK_FILE, expected)
     }
 }
 

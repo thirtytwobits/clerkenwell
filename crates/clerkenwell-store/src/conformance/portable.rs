@@ -93,6 +93,132 @@ pub fn the_record_is_kept_apart_from_the_envelopes(harness: &dyn WorkingHarness)
     assert_eq!(storage.identity().unwrap(), identity);
 }
 
+/// The digest a block of `bytes` is staged under.
+fn digest_of(bytes: &[u8]) -> [u8; 32] {
+    use sha2::Digest;
+    sha2::Sha256::digest(bytes).into()
+}
+
+/// A replacement holds no document and no record, has an identity of its
+/// own, and what it is given leaves the working storage as it was. A second
+/// replacement holds nothing the first was given.
+pub fn a_replacement_holds_nothing_and_is_kept_apart(harness: &dyn WorkingHarness) {
+    let storage = harness.working();
+    storage
+        .compare_and_swap(&note("a"), None, b"kept", &[])
+        .unwrap()
+        .expect("a swap over no envelope is kept");
+    assert!(storage.compare_and_record(None, b"record").unwrap());
+    let log = storage.change_log(0, usize::MAX).unwrap();
+
+    let replacement = storage.replacement().unwrap();
+    holds_no_document(replacement.as_ref());
+    assert_eq!(replacement.record().unwrap(), None);
+    assert_ne!(replacement.identity().unwrap(), storage.identity().unwrap());
+    replacement
+        .compare_and_swap(&note("b"), None, b"built", &[])
+        .unwrap()
+        .expect("a swap over no envelope is kept");
+    drop(replacement);
+
+    assert_eq!(storage.sources(NOTE).unwrap(), [storage.source(&note("a"))]);
+    assert_eq!(storage.change_log(0, usize::MAX).unwrap(), log);
+    assert_eq!(storage.record().unwrap(), Some(b"record".to_vec()));
+    holds_no_document(storage.replacement().unwrap().as_ref());
+}
+
+/// Adopting gives the working storage the replacement's envelopes, journal
+/// blocks and change log in place of its own, and the record. The storage
+/// keeps its identity.
+pub fn adopting_replaces_the_documents_and_keeps_the_identity(harness: &dyn WorkingHarness) {
+    let storage = harness.working();
+    let identity = storage.identity().unwrap();
+    let (a, b) = (note("a"), note("b"));
+    storage
+        .stage_history(&a, digest_of(b"old"), b"old")
+        .unwrap();
+    storage
+        .compare_and_swap(&a, None, b"kept", &[])
+        .unwrap()
+        .expect("a swap over no envelope is kept");
+    assert!(storage.compare_and_record(None, b"record").unwrap());
+
+    let replacement = storage.replacement().unwrap();
+    replacement
+        .stage_history(&b, digest_of(b"new"), b"new")
+        .unwrap();
+    for bytes in [&b"built"[..], b"built again"] {
+        let held = replacement.stamp(&replacement.source(&b)).unwrap();
+        replacement
+            .compare_and_swap(&b, held.as_deref(), bytes, &[])
+            .unwrap()
+            .expect("a swap over the envelope read is kept");
+    }
+    let log = replacement.change_log(0, usize::MAX).unwrap();
+    drop(replacement);
+
+    assert!(storage.adopt(Some(b"record"), b"adopted").unwrap());
+
+    assert_eq!(storage.sources(NOTE).unwrap(), [storage.source(&b)]);
+    let read = storage.read(&storage.source(&b)).unwrap().expect("b");
+    assert_eq!(read.bytes, b"built again");
+    assert_eq!(storage.read(&storage.source(&a)).unwrap().map(|_| ()), None);
+    assert_eq!(
+        storage.history_block(&b, digest_of(b"new")).unwrap(),
+        Some(b"new".to_vec())
+    );
+    assert_eq!(storage.history_block(&a, digest_of(b"old")).unwrap(), None);
+    assert_eq!(storage.change_log(0, usize::MAX).unwrap(), log);
+    assert_eq!(storage.record().unwrap(), Some(b"adopted".to_vec()));
+    assert_eq!(storage.identity().unwrap(), identity);
+    storage
+        .compare_and_swap(&b, Some(&read.version), b"edited", &[])
+        .unwrap()
+        .expect("a swap over the adopted envelope is kept");
+}
+
+/// Adopting over a record that is not the record expected changes nothing
+/// the working storage holds.
+pub fn adopting_over_another_record_changes_nothing(harness: &dyn WorkingHarness) {
+    let storage = harness.working();
+    storage
+        .compare_and_swap(&note("a"), None, b"kept", &[])
+        .unwrap()
+        .expect("a swap over no envelope is kept");
+    assert!(storage.compare_and_record(None, b"record").unwrap());
+    let log = storage.change_log(0, usize::MAX).unwrap();
+    let replacement = storage.replacement().unwrap();
+    replacement
+        .compare_and_swap(&note("b"), None, b"built", &[])
+        .unwrap()
+        .expect("a swap over no envelope is kept");
+    drop(replacement);
+
+    assert!(!storage.adopt(Some(b"another record"), b"adopted").unwrap());
+    assert!(!storage.adopt(None, b"adopted").unwrap());
+
+    assert_eq!(storage.sources(NOTE).unwrap(), [storage.source(&note("a"))]);
+    assert_eq!(storage.change_log(0, usize::MAX).unwrap(), log);
+    assert_eq!(storage.record().unwrap(), Some(b"record".to_vec()));
+}
+
+/// The mark is removed only when it is the mark expected, and a mark is
+/// then kept over none.
+pub fn a_mark_is_removed_only_when_it_is_the_mark_expected(harness: &dyn PortableHarness) {
+    let storage = harness.portable();
+    assert!(!storage.clear_mark(b"mark").unwrap());
+    assert!(storage.compare_and_seal(None, b"seal").unwrap());
+    assert!(storage.compare_and_mark(None, b"mark").unwrap());
+
+    assert!(!storage.clear_mark(b"another mark").unwrap());
+    assert_eq!(storage.mark().unwrap(), Some(b"mark".to_vec()));
+
+    assert!(storage.clear_mark(b"mark").unwrap());
+    assert_eq!(storage.mark().unwrap(), None);
+    assert_eq!(storage.seal().unwrap(), Some(b"seal".to_vec()));
+    assert!(storage.compare_and_mark(None, b"second").unwrap());
+}
+
 /// A portable storage given nothing keeps no seal and no mark.
 pub fn a_portable_storage_given_nothing_keeps_no_seal_and_no_mark(harness: &dyn PortableHarness) {
     let storage = harness.portable();
