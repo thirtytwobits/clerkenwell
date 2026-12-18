@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::operations::{configured, ACTOR_KIND, AUDIENCE, ISSUER, PRIVATE_TASK, SEEDED};
-use crate::{task, Tasks, COMMAND_LIMIT, PUBLICATION_WINDOW, TASK};
+use crate::{task, Tasks, COMMAND_LIMIT, PUBLICATION_WINDOW};
 
 /// The environment variable naming the file a fixture's seed is kept in.
 pub const SEED_VARIABLE: &str = "TASKS_SEED";
@@ -57,7 +57,7 @@ impl Seed {
         let seeder = Principal::new("seeder", ActorKind::System);
         let document = task("task-2");
         let service = tasks.service();
-        let base = service.read_document(TASK, &document).unwrap().unwrap();
+        let base = service.read_document(&document).unwrap().unwrap();
         let proposal_ids = ["accept", "reject", "withdraw"].map(|decision| {
             let proposer = if decision == "withdraw" {
                 "person"
@@ -93,7 +93,7 @@ impl Seed {
         let storage = MemoryStorage::default();
         let closed = Tasks::kept_in(storage.clone(), clock, unserved());
         let doc = task(CLOSED_TASK);
-        closed.service().bootstrap(TASK,&doc,&json!({"task_id":CLOSED_TASK,"etag":"","title":"Archived","notes":"","status":"open"}),crate::validate).unwrap();
+        closed.service().bootstrap(&doc,&json!({"task_id":CLOSED_TASK,"etag":"","title":"Archived","notes":"","status":"open"}),crate::validate).unwrap();
         let before_deletion = closed.service().watch(&doc, None).unwrap().cursor().clone();
         closed.service().delete(&seeder, &doc).unwrap();
         let tombstone = storage.read(&storage.source(&doc)).unwrap().unwrap();
@@ -193,7 +193,7 @@ pub fn fixture(seed: Seed, clock: WallClock, monotonic: MonotonicClock) -> Fixtu
     let read = |id: &str| {
         tasks
             .service()
-            .read_document(TASK, &task(id))
+            .read_document(&task(id))
             .expect("a seeded task reads")
             .expect("a seeded task is stored")
     };

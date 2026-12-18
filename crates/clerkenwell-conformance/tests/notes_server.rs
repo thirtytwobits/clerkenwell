@@ -122,7 +122,7 @@ async fn a_typescript_client_holding_a_reseeded_note_replaces_its_replica_and_ke
     let note = server
         .application()
         .service()
-        .detail(NOTE, &CollaborationDocumentId::new(NOTE.name, "note-1"))
+        .detail(&CollaborationDocumentId::new(NOTE.name, "note-1"))
         .expect("detail")
         .expect("the note");
     assert_eq!(note["body"], body);

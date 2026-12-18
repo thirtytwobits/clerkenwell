@@ -294,7 +294,7 @@ impl Library {
 
     fn note_body(&self, id: &str) -> Value {
         self.store(WORKSPACE)
-            .read_document(NOTE, &CollaborationDocumentId::new(NOTE.name, id))
+            .read_document(&CollaborationDocumentId::new(NOTE.name, id))
             .expect("read")
             .expect("a stored note")
             .document["body"]
@@ -312,7 +312,6 @@ impl Library {
     fn create(&self, store: &str, plan: &'static GeneratedCollaborationEntitySpec, id: &str) {
         self.store(store)
             .bootstrap(
-                plan,
                 &CollaborationDocumentId::new(plan.name, id),
                 &json!({ plan.id_field: id, "body": "First.", "etag": "" }),
                 accept,
@@ -346,7 +345,7 @@ impl Library {
         let service = self.store(store);
         let document = CollaborationDocumentId::new(plan.name, id);
         let state = service
-            .authoring_state(plan, &document, None)
+            .authoring_state(&document, None)
             .expect("the accepted state");
         let mut replica = CollaborationReplica::from_versioned_update_base64(
             plan,
@@ -361,7 +360,6 @@ impl Library {
         replica.replace_document(&edited).expect("an edit");
         service
             .import(
-                plan,
                 CollaborationImportRequest {
                     document,
                     schema_version: plan.schema_version,
@@ -604,7 +602,6 @@ fn an_authoring_state_allocates_its_subscriber_a_block_of_peers_to_write_under()
     let document = CollaborationDocumentId::new("Note", "note-1");
     let import = |actor: Principal| {
         library.store(WORKSPACE).import(
-            NOTE,
             CollaborationImportRequest {
                 document: document.clone(),
                 schema_version: NOTE.schema_version,
@@ -655,7 +652,7 @@ fn a_subscription_takes_the_accepted_state_of_the_document_it_names() {
     let (state, held) = snapshot_state(&events[0]);
     let accepted = library
         .store(WORKSPACE)
-        .authoring_state(NOTE, &CollaborationDocumentId::new("Note", "note-1"), None)
+        .authoring_state(&CollaborationDocumentId::new("Note", "note-1"), None)
         .expect("the accepted state");
     assert_eq!(
         state.accepted_frontier_base64,
@@ -1526,11 +1523,6 @@ fn create_note(
     documents::create(
         request,
         &client(),
-        |entity| {
-            library.authoring.entity(entity).ok_or_else(|| {
-                ProjectionRefusal::new(ProjectionErrorCode::NotFound, "No such entity.", None)
-            })
-        },
         |_| Ok(library.store(WORKSPACE)),
         validate,
     )
@@ -1572,7 +1564,7 @@ fn refused_by_the_application() -> ProjectionRefusal {
 fn holds_note(library: &Library, id: &str) -> bool {
     library
         .store(WORKSPACE)
-        .read_document(NOTE, &CollaborationDocumentId::new(NOTE.name, id))
+        .read_document(&CollaborationDocumentId::new(NOTE.name, id))
         .expect("read")
         .is_some()
 }

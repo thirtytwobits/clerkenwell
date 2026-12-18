@@ -11,7 +11,7 @@ use clerkenwell_store::{
     StoreResult,
 };
 use serde_json::{json, Value};
-use support::{accept, client, key, operator, request, writer, NOTE_PLAN, PLANS, POLICY};
+use support::{accept, client, key, operator, request, writer, PLANS, POLICY};
 
 fn note(resource_id: &str) -> CollaborationDocumentId {
     CollaborationDocumentId::new("Note", resource_id)
@@ -49,7 +49,7 @@ fn heard_service_at(
 
 fn bootstrap(service: &CollaborationService) {
     service
-        .bootstrap(&NOTE_PLAN, &note("note-1"), &seed(), accept)
+        .bootstrap(&note("note-1"), &seed(), accept)
         .expect("bootstrap");
 }
 
@@ -62,7 +62,7 @@ fn edit_request(
     body: &str,
 ) -> CollaborationImportRequest {
     let state = service
-        .authoring_state(&NOTE_PLAN, &note("note-1"), None)
+        .authoring_state(&note("note-1"), None)
         .expect("authoring state");
     let (mut client, block) = client(service, &note("note-1"), actor, &state);
     let mut edited = client.materialized_document("edit").expect("document");
@@ -87,11 +87,7 @@ fn edit(
     body: &str,
 ) -> clerkenwell_store::CollaborationImportResult {
     service
-        .import(
-            &NOTE_PLAN,
-            edit_request(service, &writer(), operation_id, body),
-            accept,
-        )
+        .import(edit_request(service, &writer(), operation_id, body), accept)
         .expect("import")
 }
 
@@ -147,7 +143,6 @@ fn what_does_not_change_the_accepted_state_announces_nothing() {
 
     bootstrap(&service);
     let refused = service.import(
-        &NOTE_PLAN,
         edit_request(&service, &writer(), "edit-refused", "Refused."),
         |_| -> StoreResult<()> { Err(StoreError::invalid_request("Refused.")) },
     );
@@ -211,13 +206,11 @@ fn a_retried_import_names_the_change_the_first_import_made() {
     bootstrap(&service);
     let request = edit_request(&service, &writer(), "edit-once", "Once.");
     let first = service
-        .import(&NOTE_PLAN, request.clone(), accept)
+        .import(request.clone(), accept)
         .expect("the first import");
     edit(&service, "edit-twice", "Twice.");
 
-    let retried = service
-        .import(&NOTE_PLAN, request, accept)
-        .expect("the retried import");
+    let retried = service.import(request, accept).expect("the retried import");
 
     assert!(retried.duplicate);
     assert!(first.change.is_some());
@@ -233,13 +226,12 @@ fn an_import_of_operations_the_store_holds_names_no_change() {
     bootstrap(&service);
     let request = edit_request(&service, &writer(), "edit-once", "Once.");
     service
-        .import(&NOTE_PLAN, request.clone(), accept)
+        .import(request.clone(), accept)
         .expect("the first import");
     let announced = heard.lock().unwrap().len();
 
     let resent = service
         .import(
-            &NOTE_PLAN,
             CollaborationImportRequest {
                 operation_id: "edit-resent".to_string(),
                 ..request
@@ -304,7 +296,7 @@ fn each_commit_announces_the_principal_that_made_it_and_why() {
     let reviewer = Principal::new("reviewer", ActorKind::Agent);
     let mut edit = edit_request(&service, &reviewer, "edit-reviewed", "Reviewed.");
     edit.intent = Some("tidy the prose".to_string());
-    service.import(&NOTE_PLAN, edit, accept).expect("import");
+    service.import(edit, accept).expect("import");
 
     let heard = heard.lock().unwrap();
     let [created, edited] = heard.as_slice() else {
@@ -671,10 +663,7 @@ fn corrupt_tombstones_remain_visible_and_recoverable() {
             .unwrap();
 
         assert!(service.summary(&doc).is_err(), "{property}");
-        assert!(
-            service.read_document(&NOTE_PLAN, &doc).is_err(),
-            "{property}"
-        );
+        assert!(service.read_document(&doc).is_err(), "{property}");
         assert!(
             service
                 .history(&doc, None, None, NonZeroUsize::MIN)
@@ -826,15 +815,14 @@ fn blame_addresses_keyed_items_by_identity_and_positional_items_by_index() {
             {"column_id": "done", "title": "Done", "cards": []}
         ]
     });
-    service.bootstrap(&BOARD, &doc, &seed, accept).unwrap();
+    service.bootstrap(&doc, &seed, accept).unwrap();
     let initial = service.watch(&doc, None).unwrap().cursor().clone();
-    let mut read = service.read_document(&BOARD, &doc).unwrap().unwrap();
+    let mut read = service.read_document(&doc).unwrap().unwrap();
     read.document["columns"][0]["title"] = json!("Pending");
     read.document["columns"][0]["cards"][0]["labels"][0] = json!("ready");
     read.document["columns"].as_array_mut().unwrap().reverse();
     let edit = service
         .edit(
-            &BOARD,
             CollaborationDocumentEdit {
                 document: doc.clone(),
                 edited: read.document,
@@ -937,7 +925,6 @@ fn a_tree_reads_back_from_a_reopened_store_and_history_and_blame_report_a_move()
     let seeded = json!([item("a", None), item("a1", Some("a")), item("b", None)]);
     service
         .bootstrap(
-            &OUTLINE,
             &doc,
             &json!({ "outline_id": "outline-1", "title": "Plan", "items": seeded }),
             accept,
@@ -945,13 +932,12 @@ fn a_tree_reads_back_from_a_reopened_store_and_history_and_blame_report_a_move()
         .unwrap();
     let created = service.watch(&doc, None).unwrap().cursor().generation;
 
-    let mut read = open().read_document(&OUTLINE, &doc).unwrap().unwrap();
+    let mut read = open().read_document(&doc).unwrap().unwrap();
     assert_eq!(read.document["items"], seeded);
 
     read.document["items"][0]["parent_id"] = json!("b");
     let moved = service
         .edit(
-            &OUTLINE,
             CollaborationDocumentEdit {
                 document: doc.clone(),
                 edited: read.document,
@@ -966,11 +952,7 @@ fn a_tree_reads_back_from_a_reopened_store_and_history_and_blame_report_a_move()
 
     let reopened = open();
     assert_eq!(
-        reopened
-            .read_document(&OUTLINE, &doc)
-            .unwrap()
-            .unwrap()
-            .document["items"],
+        reopened.read_document(&doc).unwrap().unwrap().document["items"],
         json!([item("b", None), item("a", Some("b")), item("a1", Some("a"))])
     );
     let a = [Field("items".into()), Item("a".into())];
@@ -1155,9 +1137,7 @@ fn inspection_and_reindex_count_a_corrupt_tombstone_alongside_live_documents() {
     for id in ["live", "deleted", "damaged"] {
         let mut document = seed();
         document["note_id"] = json!(id);
-        service
-            .bootstrap(&NOTE_PLAN, &note(id), &document, accept)
-            .unwrap();
+        service.bootstrap(&note(id), &document, accept).unwrap();
     }
     service.delete(&operator(), &note("deleted")).unwrap();
     let damaged = note("damaged");
@@ -1236,7 +1216,7 @@ fn a_rich_text_reads_back_from_a_reopened_store_and_history_and_blame_report_a_c
         .find(|entity| entity["entity"] == "Note")
         .unwrap()["wireDocument"]
         .clone();
-    service.bootstrap(&NOTE, &doc, &seed, accept).unwrap();
+    service.bootstrap(&doc, &seed, accept).unwrap();
     let attachment = |file_name: &str| {
         json!({
             "file_name": file_name, "size_bytes": 1, "uploadedBy": "writer",
@@ -1244,11 +1224,10 @@ fn a_rich_text_reads_back_from_a_reopened_store_and_history_and_blame_report_a_c
         })
     };
     let edit = |operation_id: &str, excerpt: Value| {
-        let mut read = service.read_document(&NOTE, &doc).unwrap().unwrap();
+        let mut read = service.read_document(&doc).unwrap().unwrap();
         read.document["excerpt"] = excerpt;
         service
             .edit(
-                &NOTE,
                 CollaborationDocumentEdit {
                     document: doc.clone(),
                     edited: read.document,
@@ -1276,7 +1255,7 @@ fn a_rich_text_reads_back_from_a_reopened_store_and_history_and_blame_report_a_c
     drop(service);
 
     let service = open();
-    let read = service.read_document(&NOTE, &doc).unwrap().unwrap();
+    let read = service.read_document(&doc).unwrap().unwrap();
     assert_eq!(read.document["excerpt"], excerpt);
     let history = service
         .history(&doc, None, None, NonZeroUsize::MAX)

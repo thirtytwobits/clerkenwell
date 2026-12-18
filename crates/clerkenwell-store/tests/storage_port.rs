@@ -85,7 +85,7 @@ fn seed(service: &CollaborationService, edits: &Edits) {
         intent: None,
     };
     service
-        .import_update::<StoreError>(&NOTE_PLAN, note(), &writer(), update, accept)
+        .import_update::<StoreError>(note(), &writer(), update, accept)
         .expect("seed");
 }
 
@@ -130,28 +130,20 @@ fn drive(service: &CollaborationService, edits: &Edits) -> Value {
     seed(service, edits);
     for (operation_id, base, update) in &edits.edits {
         let imported = service
-            .import(
-                &NOTE_PLAN,
-                request(edits, operation_id, base, update),
-                accept,
-            )
+            .import(request(edits, operation_id, base, update), accept)
             .expect("commit");
         assert!(!imported.duplicate, "{operation_id} is new");
     }
     let (operation_id, base, update) = edits.edits.last().expect("an edit");
     let retried = service
-        .import(
-            &NOTE_PLAN,
-            request(edits, operation_id, base, update),
-            accept,
-        )
+        .import(request(edits, operation_id, base, update), accept)
         .expect("retry");
     assert!(retried.duplicate, "a retried operation is a duplicate");
     observed.push(history(
         &testing::load(service, &document).unwrap().unwrap(),
     ));
 
-    observed.push(service.detail(&NOTE_PLAN, &document).unwrap().unwrap());
+    observed.push(service.detail(&document).unwrap().unwrap());
 
     service
         .repair(&operator(), &document, "drop the window")
@@ -231,7 +223,7 @@ fn quarantine_preserves_the_stored_bytes_through_the_port() {
     );
     let document = note();
     service
-        .bootstrap(&NOTE_PLAN, &document, &seed_document(), accept)
+        .bootstrap(&document, &seed_document(), accept)
         .expect("seed");
 
     service
@@ -268,11 +260,9 @@ fn commits_racing_through_one_port_both_land() {
     .with_pause(no_wait());
     let document = note();
     first
-        .bootstrap(&NOTE_PLAN, &document, &seed_document(), accept)
+        .bootstrap(&document, &seed_document(), accept)
         .expect("seed");
-    let state = first
-        .authoring_state(&NOTE_PLAN, &document, None)
-        .expect("read");
+    let state = first.authoring_state(&document, None).expect("read");
     let edit = |operation_id: &str, body: &str| {
         let (mut client, block) = support::client(&first, &document, &writer(), &state);
         let mut edited = seed_document();
@@ -291,8 +281,8 @@ fn commits_racing_through_one_port_both_land() {
     };
     let (request_a, request_b) = (edit("race-a", "From A."), edit("race-b", "From B."));
 
-    let thread_a = std::thread::spawn(move || first.import(&NOTE_PLAN, request_a, accept));
-    let thread_b = std::thread::spawn(move || second.import(&NOTE_PLAN, request_b, accept));
+    let thread_a = std::thread::spawn(move || first.import(request_a, accept));
+    let thread_b = std::thread::spawn(move || second.import(request_b, accept));
     let accepted_a = thread_a.join().expect("thread A").expect("A commits");
     let accepted_b = thread_b.join().expect("thread B").expect("B commits");
 
@@ -322,11 +312,7 @@ fn an_import_that_keeps_losing_its_commit_is_refused_after_the_attempts_its_poli
 
     let (operation_id, base, update) = &edits.edits[0];
     let refused = service
-        .import(
-            &NOTE_PLAN,
-            request(&edits, operation_id, base, update),
-            accept,
-        )
+        .import(request(&edits, operation_id, base, update), accept)
         .expect_err("every commit loses");
 
     assert_eq!(
@@ -365,11 +351,7 @@ fn an_import_waits_by_the_services_pause_within_a_doubling_bound_before_each_lat
 
     let (operation_id, base, update) = &edits.edits[0];
     service
-        .import(
-            &NOTE_PLAN,
-            request(&edits, operation_id, base, update),
-            accept,
-        )
+        .import(request(&edits, operation_id, base, update), accept)
         .expect_err("every commit loses");
 
     // One wait after each lost swap but the last, each bound double the one before.
@@ -402,11 +384,7 @@ fn an_envelope_keeps_the_latest_operations_its_policy_retains() {
     seed(&service, &edits);
     for (operation_id, base, update) in &edits.edits {
         service
-            .import(
-                &NOTE_PLAN,
-                request(&edits, operation_id, base, update),
-                accept,
-            )
+            .import(request(&edits, operation_id, base, update), accept)
             .expect("commit");
     }
 

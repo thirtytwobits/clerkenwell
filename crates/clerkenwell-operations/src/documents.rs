@@ -501,7 +501,7 @@ pub(crate) fn visit(
         move |call: Call, input: GetInput| {
             let (authoring, host) = (get_authoring.clone(), get_host.clone());
             async move {
-                let (plan, service, document) = located(
+                let (_plan, service, document) = located(
                     &authoring,
                     &*host,
                     call.caller()?,
@@ -510,7 +510,7 @@ pub(crate) fn visit(
                     &input.store,
                 )?;
                 let read = service
-                    .read_document(plan, &document)
+                    .read_document(&document)
                     .map_err(refusals::store)?
                     .ok_or_else(|| absent(&document))?;
                 Ok(Document::from(read))
@@ -531,9 +531,7 @@ pub(crate) fn visit(
                         store(&authoring, &*host, call.caller()?, &input.entity, &input.store)?;
                     creatable(plan, &input.id)?;
                     let scope = input.scope();
-                    let created = service.create(
-                        plan,
-                        CollaborationDocumentCreation {
+                    let created = service.create(CollaborationDocumentCreation {
                             document: CollaborationDocumentId::new(plan.name, input.id),
                             operation_id: input.operation_id,
                             created: input.document,
@@ -558,7 +556,7 @@ pub(crate) fn visit(
                 let (authoring, host) = (edit_authoring.clone(), edit_host.clone());
                 async move {
                     let actor = call.caller()?.principal().clone();
-                    let (plan, service, document) = located(
+                    let (_plan, service, document) = located(
                         &authoring,
                         &*host,
                         call.caller()?,
@@ -567,9 +565,7 @@ pub(crate) fn visit(
                         &input.store,
                     )?;
                     let scope = input.scope();
-                    let edited = service.edit(
-                        plan,
-                        CollaborationDocumentEdit {
+                    let edited = service.edit(CollaborationDocumentEdit {
                             document,
                             operation_id: input.operation_id,
                             edited: input.document,
@@ -595,7 +591,7 @@ pub(crate) fn visit(
                 let (authoring, host) = (text_authoring.clone(), text_host.clone());
                 async move {
                     let actor = call.caller()?.principal().clone();
-                    let (plan, service, document) = located(
+                    let (_plan, service, document) = located(
                         &authoring,
                         &*host,
                         call.caller()?,
@@ -604,9 +600,7 @@ pub(crate) fn visit(
                         &input.store,
                     )?;
                     let scope = input.scope();
-                    let edited = service.edit_text(
-                        plan,
-                        CollaborationTextEdit {
+                    let edited = service.edit_text(CollaborationTextEdit {
                             document,
                             operation_id: input.operation_id,
                             field_path: input.field_path,

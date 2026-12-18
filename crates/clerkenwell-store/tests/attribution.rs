@@ -107,7 +107,7 @@ fn seeded() -> CollaborationService {
 fn seeded_at(moment: SystemTime) -> CollaborationService {
     let service = service_at(moment);
     service
-        .bootstrap(&TASK_PLAN, &task(), &seed(), accept)
+        .bootstrap(&task(), &seed(), accept)
         .expect("bootstrap");
     service
 }
@@ -122,7 +122,7 @@ fn edit(
     value: Value,
 ) -> CollaborationImportRequest {
     let state = service
-        .authoring_state(&TASK_PLAN, &task(), None)
+        .authoring_state(&task(), None)
         .expect("authoring state");
     let mut replica = CollaborationReplica::from_versioned_update_base64(
         &TASK_PLAN,
@@ -176,7 +176,7 @@ fn an_accepted_import_records_its_principal_on_its_operation_and_its_peers() {
     let peers = CollaborationReplica::peers_in_update(&request.update_base64).expect("peers");
 
     service
-        .import(&TASK_PLAN, request, accept)
+        .import(request, accept)
         .expect("an allocated peer's edit");
 
     let attribution = service
@@ -212,9 +212,7 @@ fn operations_under_a_peer_no_nonce_of_the_import_allocated_are_refused() {
     );
     request.peer_nonces = vec![service.allocate_peers(&writer(), &task()).nonce];
 
-    let refused = service
-        .import(&TASK_PLAN, request, accept)
-        .expect_err("another block");
+    let refused = service.import(request, accept).expect_err("another block");
 
     assert_eq!(
         refusal_code(&refused),
@@ -230,7 +228,7 @@ fn a_nonce_allocated_to_another_principal_allocates_nothing_to_the_importer() {
     request.actor = Principal::new("intruder", ActorKind::Human);
 
     let refused = service
-        .import(&TASK_PLAN, request, accept)
+        .import(request, accept)
         .expect_err("a block allocated to the writer");
 
     assert_eq!(
@@ -243,7 +241,7 @@ fn a_nonce_allocated_to_another_principal_allocates_nothing_to_the_importer() {
 fn every_peer_of_a_block_is_the_writers_and_one_import_may_name_several_blocks() {
     let service = seeded();
     let state = service
-        .authoring_state(&TASK_PLAN, &task(), None)
+        .authoring_state(&task(), None)
         .expect("authoring state");
     let first = service.allocate_peers(&writer(), &task());
     let second = service.allocate_peers(&writer(), &task());
@@ -276,7 +274,7 @@ fn every_peer_of_a_block_is_the_writers_and_one_import_may_name_several_blocks()
     request.peer_nonces.push(second.nonce);
 
     service
-        .import(&TASK_PLAN, request, accept)
+        .import(request, accept)
         .expect("both blocks are the writer's");
 
     let peers = service
@@ -292,7 +290,7 @@ fn every_peer_of_a_block_is_the_writers_and_one_import_may_name_several_blocks()
 fn an_authoring_state_delivers_the_read_and_the_block_its_writer_writes_under() {
     let service = seeded();
     let read = service
-        .authoring_state(&TASK_PLAN, &task(), None)
+        .authoring_state(&task(), None)
         .expect("authoring state");
     let block = service.allocate_peers(&writer(), &task());
 
@@ -341,7 +339,7 @@ fn an_authoring_state_delivers_the_read_and_the_block_its_writer_writes_under() 
     import.peer_nonces = vec![peers.nonce.clone()];
 
     service
-        .import(&TASK_PLAN, import, accept)
+        .import(import, accept)
         .expect("the delivered block is the writer's");
 
     let attribution = service
@@ -357,7 +355,6 @@ fn a_kind_of_writer_a_field_judges_as_immutable_may_not_change_it_unopposed() {
 
     let refused = service
         .import(
-            &TASK_PLAN,
             edit(&service, &agent(), "agent-status", "status", json!("done")),
             accept,
         )
@@ -366,7 +363,6 @@ fn a_kind_of_writer_a_field_judges_as_immutable_may_not_change_it_unopposed() {
 
     service
         .import(
-            &TASK_PLAN,
             edit(
                 &service,
                 &agent(),
@@ -379,16 +375,12 @@ fn a_kind_of_writer_a_field_judges_as_immutable_may_not_change_it_unopposed() {
         .expect("an agent may change what its kind is not judged otherwise on");
     service
         .import(
-            &TASK_PLAN,
             edit(&service, &writer(), "human-status", "status", json!("done")),
             accept,
         )
         .expect("a human changes the status as its own policy allows");
     assert_eq!(
-        service
-            .detail(&TASK_PLAN, &task())
-            .expect("detail")
-            .expect("the task")["status"],
+        service.detail(&task()).expect("detail").expect("the task")["status"],
         "done"
     );
 }
@@ -409,7 +401,7 @@ fn creating_a_document_is_a_write_judged_by_the_creators_kind() {
         );
         request.schema_version = TASK_PLAN.schema_version;
         request.exchange_mode = CollaborationExchangeMode::Bootstrap;
-        service.import(&TASK_PLAN, request, accept)
+        service.import(request, accept)
     };
 
     let refused = create(&service(), &agent()).expect_err("an agent may not set the status");
@@ -422,12 +414,9 @@ fn every_refused_import_is_audited_under_its_principal() {
     let service = seeded();
     let refused = edit(&service, &agent(), "agent-status", "status", json!("done"));
     let digest_input = refused.update_base64.clone();
-    service
-        .import(&TASK_PLAN, refused, accept)
-        .expect_err("refused");
+    service.import(refused, accept).expect_err("refused");
     service
         .import(
-            &TASK_PLAN,
             edit(&service, &writer(), "invalid", "notes", json!("")),
             |task: &CollaborationCandidate<'_>| match task.document["notes"].as_str() {
                 Some("") => Err(StoreError::invalid_request("Notes are required.")),
@@ -437,7 +426,6 @@ fn every_refused_import_is_audited_under_its_principal() {
         .expect_err("invalid");
     service
         .import(
-            &TASK_PLAN,
             edit(&service, &writer(), "accepted", "notes", json!("Kept.")),
             accept,
         )
@@ -500,7 +488,6 @@ fn the_audit_answers_a_time_range_and_keeps_what_retention_leaves() {
     let service = seeded_at(moment);
     service
         .import(
-            &TASK_PLAN,
             edit(&service, &agent(), "agent-status", "status", json!("done")),
             accept,
         )

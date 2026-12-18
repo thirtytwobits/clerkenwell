@@ -16,7 +16,9 @@ use clerkenwell_store::{
     StoreErrorKind, StoreResult,
 };
 use serde_json::{json, Value};
-use support::{accept, create, edit, log, note, open, operator, rewrite, writer, NOTE_PLAN};
+use support::{
+    accept, create, edit, key, log, note, open, operator, rewrite, writer, NOTE_PLAN, POLICY,
+};
 
 const ALL: NonZeroUsize = NonZeroUsize::MAX;
 
@@ -254,10 +256,7 @@ fn a_change_to_a_documents_proposals_logs_an_entry_that_names_no_change() {
     service
         .delete(&operator(), &note("absent"))
         .expect("delete nothing");
-    let read = service
-        .read_document(&NOTE_PLAN, &note("a"))
-        .unwrap()
-        .unwrap();
+    let read = service.read_document(&note("a")).unwrap().unwrap();
     let mut edited = read.document;
     edited["body"] = json!("Proposed.");
     let draft = ProposalDraft {
@@ -350,21 +349,28 @@ fn a_migration_logs_the_end_of_one_incarnation_and_the_start_of_the_next() {
     let service = open(&storage);
     create(&service, "a");
     let before = log(&service).len();
-    let migrated_plan: &'static GeneratedCollaborationEntitySpec =
-        Box::leak(Box::new(GeneratedCollaborationEntitySpec {
+    let migrated_plans: &'static [GeneratedCollaborationEntitySpec] =
+        Box::leak(Box::new([GeneratedCollaborationEntitySpec {
             schema_version: NOTE_PLAN.schema_version + 1,
             ..NOTE_PLAN
-        }));
+        }]));
+    let upgraded = CollaborationService::new(
+        storage.clone(),
+        migrated_plans,
+        POLICY,
+        key(),
+        clerkenwell_store::WallClock::new(|| std::time::UNIX_EPOCH),
+        "notes",
+    );
     let rewritten = CollaborationReplica::from_document(
-        migrated_plan,
+        &migrated_plans[0],
         &json!({ "note_id": "a", "body": "Migrated.", "etag": "" }),
-        service.allocate_peers(&operator(), &note("a")).base,
+        upgraded.allocate_peers(&operator(), &note("a")).base,
     )
     .expect("rewritten history");
 
-    let migrated = service
+    let migrated = upgraded
         .migrate(
-            migrated_plan,
             &note("a"),
             NOTE_PLAN.schema_version,
             &rewritten.export_update_base64().expect("update"),
@@ -372,8 +378,8 @@ fn a_migration_logs_the_end_of_one_incarnation_and_the_start_of_the_next() {
         )
         .expect("migrate");
 
-    let logged = log(&service);
-    let [closed, opened] = changes(&service, &logged[before..])
+    let logged = log(&upgraded);
+    let [closed, opened] = changes(&upgraded, &logged[before..])
         .try_into()
         .expect("two entries");
     assert_eq!(closed.kind, ChangeKind::Deleted);

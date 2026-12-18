@@ -26,7 +26,6 @@ fn seeded() -> (MemoryStorage, CollaborationService, CollaborationDocumentId) {
     let s = service(storage.clone());
     let doc = CollaborationDocumentId::new("Note", "note-1");
     s.bootstrap(
-        &NOTE_PLAN,
         &doc,
         &json!({"note_id":"note-1","body":"Seed","etag":""}),
         accept,
@@ -40,7 +39,7 @@ fn agent() -> Principal {
 }
 
 fn draft(s: &CollaborationService, doc: &CollaborationDocumentId, body: &str) -> ProposalDraft {
-    let read = s.read_document(&NOTE_PLAN, doc).unwrap().unwrap();
+    let read = s.read_document(doc).unwrap().unwrap();
     let mut edited = read.document;
     edited["body"] = json!(body);
     ProposalDraft {
@@ -53,12 +52,11 @@ fn draft(s: &CollaborationService, doc: &CollaborationDocumentId, body: &str) ->
 #[test]
 fn acceptance_after_restart_commits_the_branch_and_both_principals_together() {
     let (storage, s, doc) = seeded();
-    let read = s.read_document(&NOTE_PLAN, &doc).unwrap().unwrap();
+    let read = s.read_document(&doc).unwrap().unwrap();
     let old = draft(&s, &doc, "Seed plus a branch");
     let mut concurrent = read.document;
     concurrent["body"] = json!("Prefix Seed");
     s.edit(
-        &NOTE_PLAN,
         CollaborationDocumentEdit {
             document: doc.clone(),
             actor: operator(),
@@ -72,7 +70,7 @@ fn acceptance_after_restart_commits_the_branch_and_both_principals_together() {
     .unwrap();
     let proposed = s.propose(&doc, &agent(), old, accept).unwrap();
     assert_eq!(
-        s.read_document(&NOTE_PLAN, &doc).unwrap().unwrap().document["body"],
+        s.read_document(&doc).unwrap().unwrap().document["body"],
         "Prefix Seed"
     );
     drop(s);
@@ -95,7 +93,7 @@ fn acceptance_after_restart_commits_the_branch_and_both_principals_together() {
         .accept_proposal(&doc, &proposed.id, &operator(), accept)
         .unwrap();
     let fresh = service(storage);
-    let now = fresh.read_document(&NOTE_PLAN, &doc).unwrap().unwrap();
+    let now = fresh.read_document(&doc).unwrap().unwrap();
     assert_eq!(now.document["body"], "Prefix Seed plus a branch");
     assert_eq!(
         accepted.status,
@@ -153,12 +151,11 @@ fn keeps_the_stored_body(candidate: &CollaborationCandidate<'_>) -> StoreResult<
 #[test]
 fn a_proposal_drafted_from_an_earlier_frontier_is_judged_merged_with_what_was_accepted_since() {
     let (_, s, doc) = seeded();
-    let read = s.read_document(&NOTE_PLAN, &doc).unwrap().unwrap();
+    let read = s.read_document(&doc).unwrap().unwrap();
     let earlier = draft(&s, &doc, "Seed plus a branch");
     let mut concurrent = read.document;
     concurrent["body"] = json!("Prefix Seed");
     s.edit(
-        &NOTE_PLAN,
         CollaborationDocumentEdit {
             document: doc.clone(),
             actor: operator(),
@@ -188,7 +185,7 @@ fn a_proposal_drafted_from_an_earlier_frontier_is_judged_merged_with_what_was_ac
         )]
     );
     assert_eq!(
-        s.read_document(&NOTE_PLAN, &doc).unwrap().unwrap().document["body"],
+        s.read_document(&doc).unwrap().unwrap().document["body"],
         "Prefix Seed plus a branch"
     );
 }
@@ -245,7 +242,7 @@ fn competing_decisions_commit_once() {
         assert!(acceptor.join().unwrap().is_err());
     });
     assert_eq!(
-        s.read_document(&NOTE_PLAN, &doc).unwrap().unwrap().document["body"],
+        s.read_document(&doc).unwrap().unwrap().document["body"],
         "Seed"
     );
 }
@@ -254,11 +251,10 @@ fn competing_decisions_commit_once() {
 fn agent_edits_follow_document_policy_and_live_human_subscriptions() {
     let (_, s, doc) = seeded();
     let edit = |body: &str| {
-        let read = s.read_document(&NOTE_PLAN, &doc).unwrap().unwrap();
+        let read = s.read_document(&doc).unwrap().unwrap();
         let mut edited = read.document;
         edited["body"] = json!(body);
         s.edit(
-            &NOTE_PLAN,
             CollaborationDocumentEdit {
                 document: doc.clone(),
                 actor: agent(),
@@ -304,9 +300,9 @@ fn a_document_starts_with_the_proposal_policy_of_the_service_that_creates_it() {
     );
     let doc = CollaborationDocumentId::new("Note", "note-1");
     let seed = json!({"note_id":"note-1","body":"Seed","etag":""});
-    s.bootstrap(&NOTE_PLAN, &doc, &seed, accept).unwrap();
+    s.bootstrap(&doc, &seed, accept).unwrap();
     let edit = |s: &CollaborationService, body: &str| {
-        let read = s.read_document(&NOTE_PLAN, &doc).unwrap().unwrap();
+        let read = s.read_document(&doc).unwrap().unwrap();
         let mut edited = read.document;
         edited["body"] = json!(body);
         let edit = CollaborationDocumentEdit {
@@ -317,7 +313,7 @@ fn a_document_starts_with_the_proposal_policy_of_the_service_that_creates_it() {
             intent: None,
             operation_id: body.into(),
         };
-        s.edit(&NOTE_PLAN, edit, accept)
+        s.edit(edit, accept)
     };
 
     let _human = s.enter_document(&doc, &operator());
@@ -368,13 +364,12 @@ fn a_writer_override_requires_review_and_acceptance_preserves_the_field_conflict
     );
     let doc = CollaborationDocumentId::new("Note", "note-1");
     s.bootstrap(
-        &PLAN,
         &doc,
         &json!({"note_id":"note-1","body":"Initial","etag":""}),
         accept,
     )
     .unwrap();
-    let read = s.read_document(&PLAN, &doc).unwrap().unwrap();
+    let read = s.read_document(&doc).unwrap().unwrap();
     let edit = |body: &str, actor: Principal| {
         let mut edited = read.document.clone();
         edited["body"] = json!(body);
@@ -387,7 +382,7 @@ fn a_writer_override_requires_review_and_acceptance_preserves_the_field_conflict
             intent: None,
         }
     };
-    let refused = s.edit(&PLAN, edit("Draft", agent()), accept).unwrap_err();
+    let refused = s.edit(edit("Draft", agent()), accept).unwrap_err();
     assert_eq!(refused.data.as_ref().unwrap()["code"], "proposal_required");
     let make = |body: &str| {
         s.propose(
@@ -447,7 +442,6 @@ async fn the_proposals_projection_observes_changes_after_its_snapshot_and_ends_a
     );
     s.delete(&operator(), &doc).unwrap();
     s.bootstrap(
-        &NOTE_PLAN,
         &doc,
         &json!({"note_id":"note-1","body":"Different history","etag":""}),
         accept,
@@ -481,7 +475,7 @@ fn an_open_proposal_remains_reviewable_after_the_authority_rotates_its_peer_key(
         clerkenwell_store::WallClock::new(|| std::time::UNIX_EPOCH),
         "notes",
     );
-    let read = service.read_document(&NOTE_PLAN, &doc).unwrap().unwrap();
+    let read = service.read_document(&doc).unwrap().unwrap();
     let edit = CollaborationDocumentEdit {
         document: doc.clone(),
         operation_id: "direct".into(),
@@ -491,22 +485,14 @@ fn an_open_proposal_remains_reviewable_after_the_authority_rotates_its_peer_key(
         intent: None,
     };
     assert_eq!(
-        service
-            .edit(&NOTE_PLAN, edit, accept)
-            .unwrap_err()
-            .data
-            .unwrap()["code"],
+        service.edit(edit, accept).unwrap_err().data.unwrap()["code"],
         "proposal_required"
     );
     service
         .accept_proposal(&doc, &proposed.id, &operator(), accept)
         .unwrap();
     assert_eq!(
-        service
-            .read_document(&NOTE_PLAN, &doc)
-            .unwrap()
-            .unwrap()
-            .document["body"],
+        service.read_document(&doc).unwrap().unwrap().document["body"],
         "Survived restart"
     );
 }
@@ -517,7 +503,7 @@ fn an_unrelated_edit_cannot_claim_the_operation_id_of_an_open_proposal() {
     let proposed = s
         .propose(&doc, &agent(), draft(&s, &doc, "Suggestion"), accept)
         .unwrap();
-    let read = s.read_document(&NOTE_PLAN, &doc).unwrap().unwrap();
+    let read = s.read_document(&doc).unwrap().unwrap();
     let edit = CollaborationDocumentEdit {
         document: doc.clone(),
         operation_id: proposed.id.clone(),
@@ -527,13 +513,13 @@ fn an_unrelated_edit_cannot_claim_the_operation_id_of_an_open_proposal() {
         intent: None,
     };
     assert_eq!(
-        s.edit(&NOTE_PLAN, edit, accept).unwrap_err().data.unwrap()["code"],
+        s.edit(edit, accept).unwrap_err().data.unwrap()["code"],
         "collaboration_operation_id_collision"
     );
     s.accept_proposal(&doc, &proposed.id, &operator(), accept)
         .unwrap();
     assert_eq!(
-        s.read_document(&NOTE_PLAN, &doc).unwrap().unwrap().document["body"],
+        s.read_document(&doc).unwrap().unwrap().document["body"],
         "Suggestion"
     );
 }

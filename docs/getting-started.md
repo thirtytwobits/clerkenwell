@@ -281,7 +281,7 @@ fn import(
     let note_id = params.note_id.clone();
     let imported = self
         .service
-        .import_update(NOTE, note(&note_id), principal, params, validate)
+        .import_update(note(&note_id), principal, params, validate)
         .map_err(refused)?;
     Ok(ReplicaUpdateResult::acknowledging(note_id, imported))
 }

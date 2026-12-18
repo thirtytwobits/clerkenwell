@@ -8,7 +8,7 @@ use clerkenwell_store::{
     CollaborationDocumentId, CollaborationService, CollaborationStoragePort, ENVELOPE_VERSION,
 };
 use serde_json::{json, Value};
-use support::{accept, key, operator, NOTE_PLAN, PLANS, POLICY};
+use support::{accept, key, operator, PLANS, POLICY};
 
 fn note() -> CollaborationDocumentId {
     CollaborationDocumentId::new("Note", "note-1")
@@ -30,7 +30,6 @@ fn seeded() -> MemoryStorage {
     let storage = MemoryStorage::default();
     service(&storage)
         .bootstrap(
-            &NOTE_PLAN,
             &note(),
             &json!({ "note_id": "note-1", "body": "Seeded.", "etag": "" }),
             accept,
@@ -95,10 +94,7 @@ fn an_envelope_the_store_writes_declares_its_format_and_reads_back() {
     );
     let reader = service(&storage);
     assert_eq!(
-        reader
-            .detail(&NOTE_PLAN, &note())
-            .expect("detail")
-            .expect("a note")["body"],
+        reader.detail(&note()).expect("detail").expect("a note")["body"],
         "Seeded."
     );
 }
@@ -111,9 +107,7 @@ fn an_envelope_in_another_format_is_refused_as_corrupt_and_left_as_it_is() {
         let kept = stored_bytes(&storage);
         let service = service(&storage);
 
-        let refused = service
-            .detail(&NOTE_PLAN, &note())
-            .expect_err("another format");
+        let refused = service.detail(&note()).expect_err("another format");
         assert_eq!(
             refusal_code(&refused),
             Some("collaboration_state_corrupt"),
@@ -191,7 +185,7 @@ fn an_envelope_holding_operations_of_a_peer_bound_to_no_principal_is_corrupt() {
     let kept = stored_bytes(&storage);
     let service = service(&storage);
 
-    let refused = service.detail(&NOTE_PLAN, &note()).expect_err("unbound");
+    let refused = service.detail(&note()).expect_err("unbound");
     assert_eq!(refusal_code(&refused), Some("collaboration_state_corrupt"));
     assert!(!service.verify(&note()).valid);
     assert_eq!(stored_bytes(&storage), kept);

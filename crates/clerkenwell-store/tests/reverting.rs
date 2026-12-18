@@ -74,13 +74,6 @@ fn agent() -> Principal {
     Principal::new("planner", ActorKind::Agent)
 }
 
-fn plan(document: &CollaborationDocumentId) -> &'static GeneratedCollaborationEntitySpec {
-    PLANS
-        .iter()
-        .find(|plan| plan.name == document.entity)
-        .expect("a plan of the entity")
-}
-
 /// A store of notes and tasks over `storage`.
 fn over(storage: &MemoryStorage) -> CollaborationService {
     CollaborationService::new(
@@ -112,7 +105,7 @@ fn create(
         actor: actor.clone(),
         intent: None,
     };
-    let made: StoreResult<_> = service.create(plan(document), creation, accept);
+    let made: StoreResult<_> = service.create(creation, accept);
     made.expect("a creation")
         .change
         .expect("a creation's change")
@@ -134,7 +127,7 @@ fn set(
     (member, value): (&str, &str),
 ) -> ChangeCursor {
     let read = service
-        .read_document(plan(document), document)
+        .read_document(document)
         .expect("read")
         .expect("the document");
     let mut edited = read.document;
@@ -147,7 +140,7 @@ fn set(
         actor: actor.clone(),
         intent: None,
     };
-    let made: StoreResult<_> = service.edit(plan(document), edit, accept);
+    let made: StoreResult<_> = service.edit(edit, accept);
     made.expect("an edit").change.expect("an edit's change")
 }
 
@@ -158,9 +151,7 @@ fn held(
     document: &CollaborationDocumentId,
     member: &str,
 ) -> Option<String> {
-    let read = service
-        .read_document(plan(document), document)
-        .expect("read")?;
+    let read = service.read_document(document).expect("read")?;
     Some(read.document[member].as_str().expect("a string").to_owned())
 }
 
@@ -345,7 +336,7 @@ fn a_reversal_of_a_deletion_restores_the_document_it_removed() {
         ("body", "Second."),
     );
     let read = |service: &CollaborationService| {
-        let read = service.read_document(&NOTE_PLAN, &note("a")).expect("read");
+        let read = service.read_document(&note("a")).expect("read");
         read.expect("the note").document
     };
     let peers = |service: &CollaborationService| {

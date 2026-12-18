@@ -26,9 +26,17 @@ fn seed() -> Value {
 }
 
 fn service() -> CollaborationService {
+    open(&MemoryStorage::default(), PLANS)
+}
+
+/// A service over `storage` that keeps documents under `plans`.
+fn open(
+    storage: &MemoryStorage,
+    plans: &'static [GeneratedCollaborationEntitySpec],
+) -> CollaborationService {
     CollaborationService::new(
-        MemoryStorage::default(),
-        PLANS,
+        storage.clone(),
+        plans,
         POLICY,
         key(),
         clerkenwell_store::WallClock::new(|| std::time::UNIX_EPOCH),
@@ -39,7 +47,7 @@ fn service() -> CollaborationService {
 fn seeded() -> CollaborationService {
     let service = service();
     service
-        .bootstrap(&NOTE_PLAN, &note(), &seed(), accept)
+        .bootstrap(&note(), &seed(), accept)
         .expect("bootstrap");
     service
 }
@@ -53,17 +61,13 @@ fn version(service: &CollaborationService) -> CollaborationVersion {
 }
 
 fn body(service: &CollaborationService) -> Value {
-    service
-        .detail(&NOTE_PLAN, &note())
-        .expect("detail")
-        .expect("a note")["body"]
-        .clone()
+    service.detail(&note()).expect("detail").expect("a note")["body"].clone()
 }
 
 /// Imports an edit setting the note's body, from what `service` reads now.
 fn edit(service: &CollaborationService, body: &str) -> CollaborationImportResult {
     let state = service
-        .authoring_state(&NOTE_PLAN, &note(), None)
+        .authoring_state(&note(), None)
         .expect("authoring state");
     let (mut client, block) = client(service, &note(), &writer(), &state);
     let mut edited = client.materialized_document("edit").expect("document");
@@ -71,7 +75,6 @@ fn edit(service: &CollaborationService, body: &str) -> CollaborationImportResult
     client.replace_document(&edited).expect("edit");
     service
         .import(
-            &NOTE_PLAN,
             request(
                 &note(),
                 &writer(),
@@ -91,7 +94,7 @@ fn edit(service: &CollaborationService, body: &str) -> CollaborationImportResult
 /// nothing held delivers it now.
 fn replica_now(service: &CollaborationService) -> CollaborationReplica {
     let state = service
-        .authoring_state(&NOTE_PLAN, &note(), None)
+        .authoring_state(&note(), None)
         .expect("authoring state");
     CollaborationReplica::from_versioned_update_base64(
         &NOTE_PLAN,
@@ -115,7 +118,7 @@ fn a_commit_reports_the_version_it_leaves_accepted() {
     assert_eq!(imported.version, version(&service));
     assert_eq!(
         service
-            .read_document(&NOTE_PLAN, &note())
+            .read_document(&note())
             .expect("read")
             .expect("a note")
             .summary
@@ -140,7 +143,7 @@ fn a_document_keeps_its_incarnation_across_commits() {
 fn a_retried_import_reports_the_version_its_first_commit_left() {
     let service = seeded();
     let state = service
-        .authoring_state(&NOTE_PLAN, &note(), None)
+        .authoring_state(&note(), None)
         .expect("authoring state");
     let (mut client, block) = client(&service, &note(), &writer(), &state);
     let mut edited = client.materialized_document("edit").expect("document");
@@ -149,7 +152,6 @@ fn a_retried_import_reports_the_version_its_first_commit_left() {
     let send = || {
         service
             .import(
-                &NOTE_PLAN,
                 request(
                     &note(),
                     &writer(),
@@ -197,7 +199,7 @@ fn a_document_created_again_is_another_incarnation() {
     service.delete(&operator(), &note()).expect("delete");
 
     service
-        .bootstrap(&NOTE_PLAN, &note(), &seed(), accept)
+        .bootstrap(&note(), &seed(), accept)
         .expect("bootstrap again");
     let created = version(&service);
 
@@ -224,9 +226,7 @@ fn create_by_import(
     );
     created.exchange_mode = CollaborationExchangeMode::Bootstrap;
     created.fence = ImportFence::Frontier;
-    service
-        .import(&NOTE_PLAN, created, accept)
-        .expect("bootstrap import")
+    service.import(created, accept).expect("bootstrap import")
 }
 
 #[test]
@@ -273,16 +273,21 @@ fn a_document_created_by_import_reports_the_version_it_holds() {
 
 #[test]
 fn a_migration_gives_the_document_a_new_incarnation() {
-    let service = seeded();
+    let storage = MemoryStorage::default();
+    let service = open(&storage, PLANS);
+    service
+        .bootstrap(&note(), &seed(), accept)
+        .expect("bootstrap");
     let before = version(&service);
     let cursor = service.watch(&note(), None).unwrap().cursor().clone();
-    let migrated_plan: &'static GeneratedCollaborationEntitySpec =
-        Box::leak(Box::new(GeneratedCollaborationEntitySpec {
+    let migrated_plans: &'static [GeneratedCollaborationEntitySpec] =
+        Box::leak(Box::new([GeneratedCollaborationEntitySpec {
             schema_version: NOTE_PLAN.schema_version + 1,
             ..NOTE_PLAN
-        }));
+        }]));
+    let service = open(&storage, migrated_plans);
     let rewritten = CollaborationReplica::from_document(
-        migrated_plan,
+        &migrated_plans[0],
         &seed(),
         service.allocate_peers(&operator(), &note()).base,
     )
@@ -290,7 +295,6 @@ fn a_migration_gives_the_document_a_new_incarnation() {
 
     let migrated = service
         .migrate(
-            migrated_plan,
             &note(),
             NOTE_PLAN.schema_version,
             &rewritten.export_update_base64().expect("update"),
@@ -329,7 +333,7 @@ fn a_peer_holding_a_version_is_sent_the_operations_it_lacks() {
     edit(&service, "Edited again.");
 
     let state = service
-        .authoring_state(&NOTE_PLAN, &note(), Some(CollaborationHeld::Version(&held)))
+        .authoring_state(&note(), Some(CollaborationHeld::Version(&held)))
         .expect("authoring state");
 
     assert!(!state.replaces_held);
@@ -349,7 +353,7 @@ fn a_peer_holding_the_accepted_version_lacks_nothing() {
     let held = version(&service);
 
     let state = service
-        .authoring_state(&NOTE_PLAN, &note(), Some(CollaborationHeld::Version(&held)))
+        .authoring_state(&note(), Some(CollaborationHeld::Version(&held)))
         .expect("authoring state");
 
     assert!(!state.replaces_held);
@@ -371,7 +375,7 @@ fn a_version_naming_operations_the_store_lacks_is_answered_with_those_it_holds()
     held.peers.insert(unseen, 12);
 
     let state = service
-        .authoring_state(&NOTE_PLAN, &note(), Some(CollaborationHeld::Version(&held)))
+        .authoring_state(&note(), Some(CollaborationHeld::Version(&held)))
         .expect("authoring state");
 
     assert!(!state.replaces_held);
@@ -393,11 +397,7 @@ fn a_version_of_another_incarnation_is_answered_with_the_whole_history() {
     };
 
     let state = service
-        .authoring_state(
-            &NOTE_PLAN,
-            &note(),
-            Some(CollaborationHeld::Version(&stale)),
-        )
+        .authoring_state(&note(), Some(CollaborationHeld::Version(&stale)))
         .expect("authoring state");
 
     assert!(state.replaces_held);
@@ -422,7 +422,7 @@ fn a_version_naming_a_counter_no_operation_reaches_is_refused() {
     };
 
     let refused = service
-        .authoring_state(&NOTE_PLAN, &note(), Some(CollaborationHeld::Version(&held)))
+        .authoring_state(&note(), Some(CollaborationHeld::Version(&held)))
         .expect_err("a counter beyond any operation");
 
     assert_eq!(

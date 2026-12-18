@@ -9,7 +9,7 @@ use clerkenwell_store::{
 };
 use serde_json::json;
 use std::sync::Mutex;
-use support::{bodies, client, key, request, writer, NOTE_PLAN, PLANS, POLICY};
+use support::{bodies, client, key, request, writer, PLANS, POLICY};
 
 #[derive(Debug)]
 enum AppError {
@@ -37,18 +37,13 @@ fn a_rejecting_validator_fails_the_commit_with_its_own_error() {
     let reason = "notes must not be empty";
     let seed = json!({ "note_id": "note-1", "body": "", "etag": "" });
 
-    let refused = service.bootstrap(
-        &NOTE_PLAN,
-        &document,
-        &seed,
-        |note: &CollaborationCandidate<'_>| {
-            if note.document["body"].as_str().is_some_and(str::is_empty) {
-                Err(AppError::Rejected(reason.to_string()))
-            } else {
-                Ok(())
-            }
-        },
-    );
+    let refused = service.bootstrap(&document, &seed, |note: &CollaborationCandidate<'_>| {
+        if note.document["body"].as_str().is_some_and(str::is_empty) {
+            Err(AppError::Rejected(reason.to_string()))
+        } else {
+            Ok(())
+        }
+    });
 
     match refused {
         Err(AppError::Rejected(message)) => assert_eq!(message, reason),
@@ -72,10 +67,10 @@ fn an_import_s_validator_is_given_the_document_the_store_holds() {
     let seen = Mutex::new(Vec::new());
     let seed = json!({ "note_id": "note-1", "body": "Seeded.", "etag": "" });
     service
-        .bootstrap(&NOTE_PLAN, &document, &seed, bodies(&seen))
+        .bootstrap(&document, &seed, bodies(&seen))
         .expect("the seed");
     let state = service
-        .authoring_state(&NOTE_PLAN, &document, None)
+        .authoring_state(&document, None)
         .expect("authoring state");
     let (mut replica, block) = client(&service, &document, &writer(), &state);
     let mut edited = replica.materialized_document("edit").expect("document");
@@ -87,7 +82,6 @@ fn an_import_s_validator_is_given_the_document_the_store_holds() {
 
     service
         .import(
-            &NOTE_PLAN,
             request(
                 &document,
                 &writer(),

@@ -171,46 +171,46 @@ fn clerkenwell_store::CollaborationService::accept_proposal<E: From<StoreError>>
 fn clerkenwell_store::CollaborationService::allocate_peers(&self, principal: &Principal, document: &CollaborationDocumentId) -> PeerBlock
 fn clerkenwell_store::CollaborationService::attribution(&self, document: &CollaborationDocumentId) -> StoreResult<Option<CollaborationAttribution>>
 fn clerkenwell_store::CollaborationService::audit(&self, query: &CollaborationAuditQuery) -> StoreResult<Vec<CollaborationAuditRecord>>
-fn clerkenwell_store::CollaborationService::authoring_state(&self, plan: &'static GeneratedCollaborationEntitySpec, document: &CollaborationDocumentId, held: Option<CollaborationHeld<'_>>) -> StoreResult<CollaborationAuthoringState>
+fn clerkenwell_store::CollaborationService::authoring_state(&self, document: &CollaborationDocumentId, held: Option<CollaborationHeld<'_>>) -> StoreResult<CollaborationAuthoringState>
 fn clerkenwell_store::CollaborationService::blame(&self, doc: &CollaborationDocumentId, path: &[ChangeSegment], at: Option<&ChangeCursor>) -> StoreResult<Option<ChangeEvent>>
-fn clerkenwell_store::CollaborationService::bootstrap<E: From<StoreError>>(&self, plan: &'static GeneratedCollaborationEntitySpec, document: &CollaborationDocumentId, seed: &Value, validate: impl Fn(&CollaborationCandidate<'_>) -> Result<(), E>) -> Result<CollaborationDocumentSummary, E>
+fn clerkenwell_store::CollaborationService::bootstrap<E: From<StoreError>>(&self, document: &CollaborationDocumentId, seed: &Value, validate: impl Fn(&CollaborationCandidate<'_>) -> Result<(), E>) -> Result<CollaborationDocumentSummary, E>
 fn clerkenwell_store::CollaborationService::change(&self, at: &ChangeCursor) -> StoreResult<ChangeEvent>
 fn clerkenwell_store::CollaborationService::change_log(&self, after: Option<&StoreCursor>, limit: NonZeroUsize) -> StoreResult<Vec<StoreChange>>
 fn clerkenwell_store::CollaborationService::changes(&self) -> &ChangeFeed
 fn clerkenwell_store::CollaborationService::counters(&self) -> CollaborationRuntimeCountersSnapshot
-fn clerkenwell_store::CollaborationService::create<E: From<StoreError>>(&self, plan: &'static GeneratedCollaborationEntitySpec, creation: CollaborationDocumentCreation, validate: impl Fn(&CollaborationCandidate<'_>) -> Result<(), E>) -> Result<CollaborationImportResult, E>
+fn clerkenwell_store::CollaborationService::create<E: From<StoreError>>(&self, creation: CollaborationDocumentCreation, validate: impl Fn(&CollaborationCandidate<'_>) -> Result<(), E>) -> Result<CollaborationImportResult, E>
 fn clerkenwell_store::CollaborationService::delete(&self, actor: &Principal, document: &CollaborationDocumentId) -> StoreResult<Option<CollaborationDeletion>>
 fn clerkenwell_store::CollaborationService::delete_document(&self, deletion: CollaborationDocumentDeletion) -> StoreResult<Option<CollaborationDeletion>>
-fn clerkenwell_store::CollaborationService::detail(&self, plan: &'static GeneratedCollaborationEntitySpec, document: &CollaborationDocumentId) -> StoreResult<Option<Value>>
+fn clerkenwell_store::CollaborationService::detail(&self, document: &CollaborationDocumentId) -> StoreResult<Option<Value>>
 fn clerkenwell_store::CollaborationService::discard_audit_before(&self, cutoff: SystemTime) -> StoreResult<usize>
-fn clerkenwell_store::CollaborationService::edit<E: From<StoreError>>(&self, plan: &'static GeneratedCollaborationEntitySpec, edit: CollaborationDocumentEdit, validate: impl Fn(&CollaborationCandidate<'_>) -> Result<(), E>) -> Result<CollaborationImportResult, E>
-fn clerkenwell_store::CollaborationService::edit_text<E: From<StoreError>>(&self, plan: &'static GeneratedCollaborationEntitySpec, edit: CollaborationTextEdit, validate: impl Fn(&CollaborationCandidate<'_>) -> Result<(), E>) -> Result<CollaborationImportResult, E>
+fn clerkenwell_store::CollaborationService::edit<E: From<StoreError>>(&self, edit: CollaborationDocumentEdit, validate: impl Fn(&CollaborationCandidate<'_>) -> Result<(), E>) -> Result<CollaborationImportResult, E>
+fn clerkenwell_store::CollaborationService::edit_text<E: From<StoreError>>(&self, edit: CollaborationTextEdit, validate: impl Fn(&CollaborationCandidate<'_>) -> Result<(), E>) -> Result<CollaborationImportResult, E>
 fn clerkenwell_store::CollaborationService::enter_document(&self, document: &CollaborationDocumentId, principal: &Principal) -> Option<DocumentPresence>
 fn clerkenwell_store::CollaborationService::export_for_recovery(&self, actor: &Principal, document: &CollaborationDocumentId) -> StoreResult<Vec<u8>>
 fn clerkenwell_store::CollaborationService::history(&self, doc: &CollaborationDocumentId, after: Option<&ChangeCursor>, through: Option<&ChangeCursor>, limit: NonZeroUsize) -> StoreResult<ChangePage>
-fn clerkenwell_store::CollaborationService::import<E: From<StoreError>>(&self, plan: &'static GeneratedCollaborationEntitySpec, request: CollaborationImportRequest, validate: impl Fn(&CollaborationCandidate<'_>) -> Result<(), E>) -> Result<CollaborationImportResult, E>
-fn clerkenwell_store::CollaborationService::import_update<E: From<StoreError>>(&self, plan: &'static GeneratedCollaborationEntitySpec, document: CollaborationDocumentId, actor: &Principal, update: impl Into<CollaborationImportUpdate>, validate: impl Fn(&CollaborationCandidate<'_>) -> Result<(), E>) -> Result<CollaborationImportResult, E>
+fn clerkenwell_store::CollaborationService::import<E: From<StoreError>>(&self, request: CollaborationImportRequest, validate: impl Fn(&CollaborationCandidate<'_>) -> Result<(), E>) -> Result<CollaborationImportResult, E>
+fn clerkenwell_store::CollaborationService::import_update<E: From<StoreError>>(&self, document: CollaborationDocumentId, actor: &Principal, update: impl Into<CollaborationImportUpdate>, validate: impl Fn(&CollaborationCandidate<'_>) -> Result<(), E>) -> Result<CollaborationImportResult, E>
 fn clerkenwell_store::CollaborationService::initialise_history(&self, doc: &CollaborationDocumentId) -> StoreResult<()>
 fn clerkenwell_store::CollaborationService::inspect(&self, entity: Option<&str>, resource_id: Option<&str>, limit: Option<usize>) -> StoreResult<(Vec<CollaborationDocumentInspection>, bool)>
-fn clerkenwell_store::CollaborationService::migrate<E: From<StoreError>>(&self, plan: &'static GeneratedCollaborationEntitySpec, document: &CollaborationDocumentId, from_schema_version: u32, migrated_update_base64: &str, validate: impl Fn(&CollaborationCandidate<'_>) -> Result<(), E>) -> Result<CollaborationDocumentSummary, E>
+fn clerkenwell_store::CollaborationService::migrate<E: From<StoreError>>(&self, document: &CollaborationDocumentId, from_schema_version: u32, migrated_update_base64: &str, validate: impl Fn(&CollaborationCandidate<'_>) -> Result<(), E>) -> Result<CollaborationDocumentSummary, E>
 fn clerkenwell_store::CollaborationService::new(storage: impl CollaborationStoragePort + 'static, plans: &'static [GeneratedCollaborationEntitySpec], policy: CommitPolicy, key: PeerKey, clock: WallClock, source: impl Into<String>) -> Self
 fn clerkenwell_store::CollaborationService::proposal(&self, doc: &CollaborationDocumentId, id: &str) -> StoreResult<Proposal>
 fn clerkenwell_store::CollaborationService::proposals(&self, doc: &CollaborationDocumentId) -> StoreResult<Vec<Proposal>>
 fn clerkenwell_store::CollaborationService::propose<E: From<StoreError>>(&self, doc: &CollaborationDocumentId, proposer: &Principal, draft: ProposalDraft, validate: impl Fn(&CollaborationCandidate<'_>) -> Result<(), E>) -> Result<Proposal, E>
 fn clerkenwell_store::CollaborationService::quarantine(&self, actor: &Principal, document: &CollaborationDocumentId, reason: &str) -> StoreResult<String>
-fn clerkenwell_store::CollaborationService::read_document(&self, plan: &'static GeneratedCollaborationEntitySpec, document: &CollaborationDocumentId) -> StoreResult<Option<CollaborationDocumentRead>>
-fn clerkenwell_store::CollaborationService::read_documents(&self, plan: &'static GeneratedCollaborationEntitySpec, documents: &[CollaborationDocumentId]) -> StoreResult<Vec<Option<CollaborationDocumentRead>>>
+fn clerkenwell_store::CollaborationService::read_document(&self, document: &CollaborationDocumentId) -> StoreResult<Option<CollaborationDocumentRead>>
+fn clerkenwell_store::CollaborationService::read_documents(&self, documents: &[CollaborationDocumentId]) -> StoreResult<Vec<Option<CollaborationDocumentRead>>>
 fn clerkenwell_store::CollaborationService::reindex(&self, actor: &Principal) -> StoreResult<(usize, String)>
 fn clerkenwell_store::CollaborationService::reject_proposal(&self, doc: &CollaborationDocumentId, id: &str, actor: &Principal, reason: String) -> StoreResult<Proposal>
 fn clerkenwell_store::CollaborationService::repair(&self, actor: &Principal, document: &CollaborationDocumentId, reason: &str) -> StoreResult<String>
 fn clerkenwell_store::CollaborationService::reset(&self, actor: &Principal, document: &CollaborationDocumentId) -> StoreResult<()>
-fn clerkenwell_store::CollaborationService::resolve_text_anchor(&self, plan: &'static GeneratedCollaborationEntitySpec, document: &CollaborationDocumentId, field_path: &str, identities: &HashMap<String, String>, anchor: &str) -> StoreResult<Option<TextPlace>>
+fn clerkenwell_store::CollaborationService::resolve_text_anchor(&self, document: &CollaborationDocumentId, field_path: &str, identities: &HashMap<String, String>, anchor: &str) -> StoreResult<Option<TextPlace>>
 fn clerkenwell_store::CollaborationService::revert<E: From<StoreError>>(&self, revert: CollaborationRevert, validate: impl Fn(&CollaborationCandidate<'_>) -> Result<(), E>, validate_deletion: impl Fn(&CollaborationDocumentId) -> Result<(), E>) -> Result<Option<ChangeCursor>, E>
 fn clerkenwell_store::CollaborationService::set_proposal_policy(&self, document: &CollaborationDocumentId, policy: ProposalPolicy) -> StoreResult<()>
 fn clerkenwell_store::CollaborationService::storage(&self) -> &dyn CollaborationStoragePort
 fn clerkenwell_store::CollaborationService::summaries(&self, entity: &str) -> StoreResult<Vec<CollaborationDocumentSummary>>
 fn clerkenwell_store::CollaborationService::summary(&self, document: &CollaborationDocumentId) -> StoreResult<Option<CollaborationDocumentSummary>>
-fn clerkenwell_store::CollaborationService::text_anchor(&self, plan: &'static GeneratedCollaborationEntitySpec, document: &CollaborationDocumentId, field_path: &str, identities: &HashMap<String, String>, offset: usize, affinity: TextAffinity) -> StoreResult<String>
+fn clerkenwell_store::CollaborationService::text_anchor(&self, document: &CollaborationDocumentId, field_path: &str, identities: &HashMap<String, String>, offset: usize, affinity: TextAffinity) -> StoreResult<String>
 fn clerkenwell_store::CollaborationService::together<T, E: From<StoreError>>(&self, work: impl Fn(&CollaborationService) -> Result<T, E>) -> Result<T, E>
 fn clerkenwell_store::CollaborationService::verify(&self, document: &CollaborationDocumentId) -> CollaborationDocumentInspection
 fn clerkenwell_store::CollaborationService::watch(&self, doc: &CollaborationDocumentId, after: Option<&ChangeCursor>) -> StoreResult<DocumentWatch>

@@ -200,7 +200,6 @@ pub fn open(storage: &MemoryStorage) -> CollaborationService {
 pub fn create(service: &CollaborationService, resource_id: &str) {
     service
         .bootstrap(
-            &NOTE_PLAN,
             &note(resource_id),
             &json!({ "note_id": resource_id, "body": "Seeded.", "etag": "" }),
             accept,
@@ -212,7 +211,7 @@ pub fn create(service: &CollaborationService, resource_id: &str) {
 pub fn edit(service: &CollaborationService, resource_id: &str, operation_id: &str, body: &str) {
     let document = note(resource_id);
     let state = service
-        .authoring_state(&NOTE_PLAN, &document, None)
+        .authoring_state(&document, None)
         .expect("authoring state");
     let (mut client, block) = client(service, &document, &writer(), &state);
     let mut edited = client.materialized_document("edit").expect("document");
@@ -223,7 +222,6 @@ pub fn edit(service: &CollaborationService, resource_id: &str, operation_id: &st
         .expect("update");
     service
         .import(
-            &NOTE_PLAN,
             request(
                 &document,
                 &writer(),
@@ -275,7 +273,7 @@ pub struct Held {
 pub fn held(service: &CollaborationService, resource_id: &str) -> Option<Held> {
     let document = note(resource_id);
     let read = service
-        .read_document(&NOTE_PLAN, &document)
+        .read_document(&document)
         .expect("a readable document")?;
     let history = service
         .history(&document, None, None, NonZeroUsize::MAX)

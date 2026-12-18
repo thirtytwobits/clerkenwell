@@ -235,16 +235,6 @@ impl CollaborationService {
         Ok(records(&self.proposal_resident(doc)?.envelope))
     }
 
-    fn proposal_plan(
-        &self,
-        doc: &CollaborationDocumentId,
-    ) -> StoreResult<&'static GeneratedCollaborationEntitySpec> {
-        self.plans
-            .iter()
-            .find(|plan| plan.name == doc.entity)
-            .ok_or_else(|| not_stored(doc))
-    }
-
     /// Store the incremental operations prepared on the proposer's branch.
     /// The validator judges the document that accepting the proposal now
     /// would leave: the draft merged with every change accepted since the
@@ -256,7 +246,7 @@ impl CollaborationService {
         draft: ProposalDraft,
         validate: impl Fn(&CollaborationCandidate<'_>) -> Result<(), E>,
     ) -> Result<Proposal, E> {
-        let plan = self.proposal_plan(doc)?;
+        let plan = self.plan(doc)?;
         let resident = self.proposal_resident(doc)?;
         let base = Self::replica(plan, doc, &resident)?;
         let block = self.allocate_peers(proposer, doc);
@@ -317,7 +307,7 @@ impl CollaborationService {
         accepter: &Principal,
         validate: impl Fn(&CollaborationCandidate<'_>) -> Result<(), E>,
     ) -> Result<Proposal, E> {
-        let plan = self.proposal_plan(doc)?;
+        let plan = self.plan(doc)?;
         let resident = self.proposal_resident(doc)?;
         require_acceptance(&resident.envelope, id, accepter)?;
         let stored = &resident.envelope.proposals[id];

@@ -22,7 +22,7 @@ use clerkenwell_store::{
     StoreErrorKind, StoreResult, StoredEnvelope,
 };
 use serde_json::{json, Value};
-use support::{accept, bodies, field, key, operator, writer, NOTE_PLAN, PLANS, POLICY};
+use support::{accept, bodies, field, key, operator, writer, PLANS, POLICY};
 
 fn note() -> CollaborationDocumentId {
     CollaborationDocumentId::new("Note", "note-1")
@@ -41,7 +41,6 @@ fn seeded() -> (CollaborationService, Arc<Mutex<Vec<ChangeEvent>>>) {
     );
     service
         .bootstrap(
-            &NOTE_PLAN,
             &note(),
             &json!({ "note_id": "note-1", "body": "Seeded.", "etag": "" }),
             accept,
@@ -57,7 +56,7 @@ fn seeded() -> (CollaborationService, Arc<Mutex<Vec<ChangeEvent>>>) {
 
 fn read_note(service: &CollaborationService) -> CollaborationDocumentRead {
     service
-        .read_document(&NOTE_PLAN, &note())
+        .read_document(&note())
         .expect("read")
         .expect("the note")
 }
@@ -113,7 +112,7 @@ fn an_edit_of_the_document_read_is_accepted_as_its_principal_and_announced() {
     edit.intent = Some("tidy the note".to_owned());
 
     let edited = service
-        .edit(&NOTE_PLAN, edit, accept)
+        .edit(edit, accept)
         .expect("an edit of the document read");
 
     assert_eq!(edited.materialized["body"], "Edited.");
@@ -152,20 +151,12 @@ fn an_edit_from_a_stale_etag_is_refused_with_the_accepted_document_and_its_etag(
     let (service, _) = seeded();
     let stale = read_note(&service);
     service
-        .edit(
-            &NOTE_PLAN,
-            body_edit(&stale, &operator(), "first", "First."),
-            accept,
-        )
+        .edit(body_edit(&stale, &operator(), "first", "First."), accept)
         .expect("the first edit");
     let accepted = read_note(&service);
 
     let refused = service
-        .edit(
-            &NOTE_PLAN,
-            body_edit(&stale, &writer(), "second", "Second."),
-            accept,
-        )
+        .edit(body_edit(&stale, &writer(), "second", "Second."), accept)
         .expect_err("an edit of a document changed since it was read");
 
     assert_eq!(refused.kind, StoreErrorKind::Conflict);
@@ -187,7 +178,7 @@ fn an_edit_that_changes_nothing_commits_nothing() {
     let edit = body_edit(&read, &writer(), "unchanged", "Seeded.");
 
     let edited = service
-        .edit(&NOTE_PLAN, edit, accept)
+        .edit(edit, accept)
         .expect("an edit that changes nothing");
 
     assert_eq!(edited.etag, read.summary.etag);
@@ -202,14 +193,12 @@ fn an_edit_s_validator_is_given_the_document_the_store_holds() {
 
     service
         .edit(
-            &NOTE_PLAN,
             body_edit(&read_note(&service), &writer(), "edit-body", "Edited."),
             bodies(&seen),
         )
         .expect("the edit");
     service
         .edit_text(
-            &NOTE_PLAN,
             text_edit(&read_note(&service), &writer(), "edit-text", "Replaced."),
             bodies(&seen),
         )
@@ -237,11 +226,7 @@ fn an_edit_the_application_refuses_changes_nothing() {
     };
 
     service
-        .edit(
-            &NOTE_PLAN,
-            body_edit(&read, &writer(), "refused", "Refused."),
-            refuse,
-        )
+        .edit(body_edit(&read, &writer(), "refused", "Refused."), refuse)
         .expect_err("a document the validator refuses");
 
     assert_eq!(read_note(&service), read);
@@ -255,14 +240,12 @@ fn concurrent_text_edits_from_one_frontier_merge() {
 
     service
         .edit_text(
-            &NOTE_PLAN,
             text_edit(&read, &writer(), "writer-text", "Written."),
             accept,
         )
         .expect("the writer's replacement");
     service
         .edit_text(
-            &NOTE_PLAN,
             text_edit(&read, &operator(), "operator-text", "Operated."),
             accept,
         )
@@ -291,7 +274,6 @@ fn a_text_edit_is_written_under_a_peer_allocated_to_its_principal() {
 
     let edited = service
         .edit_text(
-            &NOTE_PLAN,
             text_edit(&read, &writer(), "writer-text", "Written."),
             accept,
         )
@@ -323,7 +305,7 @@ fn a_text_edit_of_text_other_than_what_was_read_is_refused() {
     edit.read = "Not what was read.".to_owned();
 
     let refused = service
-        .edit_text(&NOTE_PLAN, edit, accept)
+        .edit_text(edit, accept)
         .expect_err("text other than what the frontier holds");
 
     assert_eq!(refused.kind, StoreErrorKind::InvalidRequest);
@@ -339,9 +321,7 @@ fn editing_a_document_that_is_not_stored_is_refused_as_not_found() {
     let mut edit = body_edit(&read, &writer(), "absent", "Edited.");
     edit.document = CollaborationDocumentId::new("Note", "note-2");
 
-    let refused = service
-        .edit(&NOTE_PLAN, edit, accept)
-        .expect_err("no such note");
+    let refused = service.edit(edit, accept).expect_err("no such note");
 
     assert_eq!(refused.kind, StoreErrorKind::NotFound);
 }
@@ -351,13 +331,9 @@ fn a_retried_edit_is_answered_with_the_result_it_was_accepted_with() {
     let (service, heard) = seeded();
     let read = read_note(&service);
     let edit = body_edit(&read, &writer(), "edit-body", "Edited.");
-    let accepted = service
-        .edit(&NOTE_PLAN, edit.clone(), accept)
-        .expect("the edit");
+    let accepted = service.edit(edit.clone(), accept).expect("the edit");
 
-    let retried = service
-        .edit(&NOTE_PLAN, edit, accept)
-        .expect("the same edit again");
+    let retried = service.edit(edit, accept).expect("the same edit again");
 
     assert!(retried.duplicate);
     assert_eq!(retried.etag, accepted.etag);
@@ -374,22 +350,14 @@ fn a_retried_edit_is_a_duplicate_however_far_the_document_has_moved() {
     let (service, _) = seeded();
     let read = read_note(&service);
     let edit = body_edit(&read, &writer(), "edit-body", "Edited.");
-    service
-        .edit(&NOTE_PLAN, edit.clone(), accept)
-        .expect("the edit");
+    service.edit(edit.clone(), accept).expect("the edit");
     let after = read_note(&service);
     service
-        .edit(
-            &NOTE_PLAN,
-            body_edit(&after, &operator(), "later", "Later."),
-            accept,
-        )
+        .edit(body_edit(&after, &operator(), "later", "Later."), accept)
         .expect("a later edit");
     let moved = read_note(&service);
 
-    let retried = service
-        .edit(&NOTE_PLAN, edit, accept)
-        .expect("the first edit again");
+    let retried = service.edit(edit, accept).expect("the first edit again");
 
     assert!(retried.duplicate);
     assert_eq!(read_note(&service), moved, "the retry changed nothing");
@@ -401,11 +369,11 @@ fn a_retried_text_edit_is_answered_with_the_result_it_was_accepted_with() {
     let read = read_note(&service);
     let edit = text_edit(&read, &writer(), "writer-text", "Written.");
     let accepted = service
-        .edit_text(&NOTE_PLAN, edit.clone(), accept)
+        .edit_text(edit.clone(), accept)
         .expect("the replacement");
 
     let retried = service
-        .edit_text(&NOTE_PLAN, edit, accept)
+        .edit_text(edit, accept)
         .expect("the same replacement again");
 
     assert!(retried.duplicate);
@@ -424,7 +392,6 @@ fn an_edit_under_another_principals_operation_id_is_refused() {
     let read = read_note(&service);
     service
         .edit(
-            &NOTE_PLAN,
             body_edit(&read, &operator(), "shared-id", "Operated."),
             accept,
         )
@@ -433,7 +400,6 @@ fn an_edit_under_another_principals_operation_id_is_refused() {
 
     let refused = service
         .edit(
-            &NOTE_PLAN,
             body_edit(&after, &writer(), "shared-id", "Written."),
             accept,
         )
@@ -490,7 +456,6 @@ fn a_retried_text_edit_is_a_duplicate_after_a_later_edit_of_an_explicit_field() 
     );
     service
         .bootstrap(
-            &DRAFT_PLAN,
             &draft,
             &json!({ "draft_id": "draft-1", "body": "First." }),
             accept,
@@ -498,7 +463,7 @@ fn a_retried_text_edit_is_a_duplicate_after_a_later_edit_of_an_explicit_field() 
         .expect("bootstrap");
     let read = |service: &CollaborationService| {
         service
-            .read_document(&DRAFT_PLAN, &draft)
+            .read_document(&draft)
             .expect("read")
             .expect("the draft")
     };
@@ -517,19 +482,15 @@ fn a_retried_text_edit_is_a_duplicate_after_a_later_edit_of_an_explicit_field() 
     };
     let first = replace(&read(&service), "second", "Second.");
     let accepted = service
-        .edit_text(&DRAFT_PLAN, first.clone(), accept)
+        .edit_text(first.clone(), accept)
         .expect("the first replacement");
     service
-        .edit_text(
-            &DRAFT_PLAN,
-            replace(&read(&service), "third", "Third."),
-            accept,
-        )
+        .edit_text(replace(&read(&service), "third", "Third."), accept)
         .expect("a replacement from the text the first left");
     let moved = read(&service);
 
     let retried = service
-        .edit_text(&DRAFT_PLAN, first, accept)
+        .edit_text(first, accept)
         .expect("the first replacement again");
 
     assert!(retried.duplicate);
@@ -659,7 +620,6 @@ fn overlapped(
     );
     service
         .bootstrap(
-            &NOTE_PLAN,
             &note(),
             &json!({ "note_id": "note-1", "body": "Seeded.", "etag": "" }),
             accept,
@@ -685,11 +645,7 @@ fn overlapped(
 #[test]
 fn an_edit_overlapping_its_own_retry_is_answered_as_a_duplicate() {
     let (outer, after, heard) = overlapped(Arc::new(|service, seed| {
-        service.edit(
-            &NOTE_PLAN,
-            body_edit(seed, &writer(), "edit-body", "Edited."),
-            accept,
-        )
+        service.edit(body_edit(seed, &writer(), "edit-body", "Edited."), accept)
     }));
 
     let outer = outer.expect("the call the retry overlapped");
@@ -703,7 +659,6 @@ fn an_edit_overlapping_its_own_retry_is_answered_as_a_duplicate() {
 fn a_text_edit_overlapping_its_own_retry_is_answered_as_a_duplicate() {
     let (outer, after, heard) = overlapped(Arc::new(|service, seed| {
         service.edit_text(
-            &NOTE_PLAN,
             text_edit(seed, &writer(), "writer-text", "Written."),
             accept,
         )
@@ -729,11 +684,7 @@ fn short(candidate: &CollaborationCandidate<'_>) -> StoreResult<()> {
 #[test]
 fn a_text_edit_overlapping_its_own_retry_is_not_judged_merged_with_it() {
     let (outer, after, heard) = overlapped(Arc::new(|service, seed| {
-        service.edit_text(
-            &NOTE_PLAN,
-            text_edit(seed, &writer(), "writer-text", "Written."),
-            short,
-        )
+        service.edit_text(text_edit(seed, &writer(), "writer-text", "Written."), short)
     }));
 
     let outer = outer.expect("the call the retry overlapped");
@@ -769,14 +720,12 @@ fn an_edit_refused_before_its_operations_are_prepared_is_audited() {
     let mut misread = text_edit(&read, &operator(), "misread", "Written.");
     misread.read = "Not what was read.".to_owned();
 
+    service.edit(absent, accept).expect_err("no such note");
     service
-        .edit(&NOTE_PLAN, absent, accept)
-        .expect_err("no such note");
-    service
-        .edit(&NOTE_PLAN, malformed, accept)
+        .edit(malformed, accept)
         .expect_err("a body that is not text");
     service
-        .edit_text(&NOTE_PLAN, misread, accept)
+        .edit_text(misread, accept)
         .expect_err("text other than what was read");
 
     assert_eq!(
@@ -806,19 +755,11 @@ fn an_edit_refused_when_it_is_imported_is_audited_once() {
     let (service, _) = seeded();
     let stale = read_note(&service);
     service
-        .edit(
-            &NOTE_PLAN,
-            body_edit(&stale, &operator(), "first", "First."),
-            accept,
-        )
+        .edit(body_edit(&stale, &operator(), "first", "First."), accept)
         .expect("the first edit");
 
     service
-        .edit(
-            &NOTE_PLAN,
-            body_edit(&stale, &writer(), "stale", "Second."),
-            accept,
-        )
+        .edit(body_edit(&stale, &writer(), "stale", "Second."), accept)
         .expect_err("an edit of a document changed since it was read");
 
     assert_eq!(

@@ -254,7 +254,7 @@ fn write_note(service: &CollaborationService, resource_id: &str) {
         actor: writer(),
         intent: None,
     };
-    let made: StoreResult<_> = service.create(&NOTE_PLAN, creation, |_| Ok(()));
+    let made: StoreResult<_> = service.create(creation, |_| Ok(()));
     made.expect("a creation");
 }
 
@@ -262,7 +262,7 @@ fn write_note(service: &CollaborationService, resource_id: &str) {
 fn set_body(service: &CollaborationService, resource_id: &str, operation_id: &str, body: &str) {
     let document = note(resource_id);
     let read = service
-        .read_document(&NOTE_PLAN, &document)
+        .read_document(&document)
         .expect("read")
         .expect("the note");
     let mut edited = read.document;
@@ -275,7 +275,7 @@ fn set_body(service: &CollaborationService, resource_id: &str, operation_id: &st
         actor: editor(),
         intent: None,
     };
-    let made: StoreResult<_> = service.edit(&NOTE_PLAN, edit, |_| Ok(()));
+    let made: StoreResult<_> = service.edit(edit, |_| Ok(()));
     made.expect("an edit");
 }
 
