@@ -213,7 +213,6 @@ fn clerkenwell_store::CollaborationService::named_blobs(&self, after: Option<(&C
 fn clerkenwell_store::CollaborationService::new(storage: impl CollaborationStoragePort + 'static, plans: &'static [GeneratedCollaborationEntitySpec], policy: CommitPolicy, key: PeerKey, clock: WallClock, source: impl Into<String>) -> Self
 fn clerkenwell_store::CollaborationService::proposal(&self, doc: &CollaborationDocumentId, id: &str) -> StoreResult<Proposal>
 fn clerkenwell_store::CollaborationService::proposals(&self, doc: &CollaborationDocumentId) -> StoreResult<Vec<Proposal>>
-fn clerkenwell_store::CollaborationService::proposals_ahead_of(&self, copy: &dyn CollaborationStoragePort, document: &CollaborationDocumentId) -> StoreResult<bool>
 fn clerkenwell_store::CollaborationService::propose<E: From<StoreError>>(&self, doc: &CollaborationDocumentId, proposer: &Principal, draft: ProposalDraft, validate: impl Fn(&CollaborationCandidate<'_>) -> Result<(), E>) -> Result<Proposal, E>
 fn clerkenwell_store::CollaborationService::quarantine(&self, actor: &Principal, document: &CollaborationDocumentId, reason: &str) -> StoreResult<String>
 fn clerkenwell_store::CollaborationService::read_document(&self, plan: &'static GeneratedCollaborationEntitySpec, document: &CollaborationDocumentId) -> StoreResult<Option<CollaborationDocumentRead>>
@@ -232,6 +231,7 @@ fn clerkenwell_store::CollaborationService::summaries(&self, entity: &str) -> St
 fn clerkenwell_store::CollaborationService::summary(&self, document: &CollaborationDocumentId) -> StoreResult<Option<CollaborationDocumentSummary>>
 fn clerkenwell_store::CollaborationService::text_anchor(&self, plan: &'static GeneratedCollaborationEntitySpec, document: &CollaborationDocumentId, field_path: &str, identities: &HashMap<String, String>, offset: usize, affinity: TextAffinity) -> StoreResult<String>
 fn clerkenwell_store::CollaborationService::together<T, E: From<StoreError>>(&self, work: impl Fn(&CollaborationService) -> Result<T, E>) -> Result<T, E>
+fn clerkenwell_store::CollaborationService::unjournalled_ahead_of(&self, copy: &dyn CollaborationStoragePort, document: &CollaborationDocumentId, reached: Option<u64>) -> StoreResult<bool>
 fn clerkenwell_store::CollaborationService::verify(&self, document: &CollaborationDocumentId) -> CollaborationDocumentInspection
 fn clerkenwell_store::CollaborationService::verify_storage(&self) -> StoreResult<Vec<UnsoundDocument>>
 fn clerkenwell_store::CollaborationService::watch(&self, doc: &CollaborationDocumentId, after: Option<&ChangeCursor>) -> StoreResult<DocumentWatch>

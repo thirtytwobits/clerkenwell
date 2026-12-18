@@ -99,7 +99,8 @@ impl dyn BlobStore + '_ {
 
     /// Gives `target` each blob this store holds and `target` lacks, and removes nothing. A
     /// blob both hold is settled in `target`, so what a failed put left there is durable when
-    /// the copy returns.
+    /// the copy returns. Each copy lists every blob of both stores, and reads the bytes only of
+    /// a blob that `target` lacks.
     ///
     /// A copy that carries documents runs this before it writes them and
     /// `prune` after, so `target` at no point holds a document that names a

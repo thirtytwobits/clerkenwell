@@ -120,8 +120,8 @@
 - `CollaborationStores::register_once` registers a store once a caller's preparation succeeds,
   and `unregistered` serves a copy of a store kept in another storage. `CollaborationService`
   gains `name`, `log_end` and `log_cursor`, `close_to_writes`, `reopen_to_writes` and `release`,
-  which stop, resume and end the store's writes, and `proposals_ahead_of`, which reports whether
-  the store holds a proposal or a decision that a copy lacks.
+  which stop, resume and end the store's writes, and `unjournalled_ahead_of`, which reports
+  whether the store holds a proposal, a decision or a proposal policy that a copy lacks.
 - `clerkenwell-operations` holds Clerkenwell's document, history, proposal, reversal, recovery and
   generated operations without a dependency on Clapham, for a front end to offer. An `Operation`
   gives an operation's name, description, input and result schemas, scope and refusal codes.

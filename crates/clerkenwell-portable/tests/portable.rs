@@ -10,9 +10,14 @@ use std::num::NonZeroUsize;
 use std::sync::{Arc, Condvar, Mutex};
 
 use clerkenwell_events::{ActorKind, ChangeEvent, Principal};
-use clerkenwell_fs_kernel::leases::Leases;
-use clerkenwell_fs_logs::{BlobKind, BlobKinds, BlobStore, LogStore};
+use clerkenwell_fs_kernel::clock::Moment;
+use clerkenwell_fs_kernel::leases::{Lease, LeaseHolder, Leases, MemoryLeases};
+use clerkenwell_fs_kernel::{DocumentId, KernelError, KernelResult};
+use clerkenwell_fs_logs::{
+    BlobKind, BlobKinds, BlobStore, LogStore, MemoryBlobStore, MemoryLogStore, WriteId,
+};
 use clerkenwell_portable::testing::{memory_files, MemorySeals, MemoryWorking};
+use clerkenwell_portable::Working;
 use clerkenwell_portable::{
     PortableAgreement, PortableFiles, PortableRefusal, PortableWorkspace, SealStorage,
 };
@@ -20,9 +25,13 @@ use clerkenwell_store::testing::MemoryStorage;
 use clerkenwell_store::{
     CollaborationAuditQuery, CollaborationAuditRecord, CollaborationDocumentId,
     CollaborationService, CollaborationStoragePort, CollaborationStores, EnvelopeWrite,
-    LoggedChange, ProposalDraft, StoreError, StoreResult, StoredEnvelope, WorkingStorage,
+    LoggedChange, ProposalDraft, ProposalPolicy, StoreError, StoreResult, StoredEnvelope,
+    WorkingStorage,
 };
-use support::{accept, create, edit, key, note, operator, NOTE_PLAN, PLANS, POLICY};
+use support::{
+    accept, append, blob, create, edit, key, note, operator, put, records, session, NOTE_PLAN,
+    PLANS, POLICY,
+};
 
 fn stores() -> CollaborationStores {
     CollaborationStores::new(
@@ -1107,6 +1116,190 @@ fn a_working_storage_that_stopped_before_or_during_a_write_resumes() {
     }
 }
 
+/// The leases of portable files, which stop the writes they fence when the
+/// gate of the files' documents stops its writes: a fenced write takes one of
+/// the writes the gate allows.
+#[derive(Debug)]
+struct Stopping {
+    kept: MemoryLeases,
+    files: Gated,
+}
+
+impl Leases for Stopping {
+    fn acquire(&self, document: &DocumentId, holder: &LeaseHolder) -> KernelResult<Option<Lease>> {
+        self.kept.acquire(document, holder)
+    }
+
+    fn renew(&self, lease: &Lease) -> KernelResult<Option<Lease>> {
+        self.kept.renew(lease)
+    }
+
+    fn release(&self, lease: &Lease) -> KernelResult<()> {
+        self.kept.release(lease)
+    }
+
+    fn fence(
+        &self,
+        lease: &Lease,
+        write: &mut dyn FnMut() -> KernelResult<()>,
+    ) -> KernelResult<()> {
+        let stopped = match &mut self.files.gate().allowed {
+            Some(0) => true,
+            Some(allowed) => {
+                *allowed -= 1;
+                false
+            }
+            None => false,
+        };
+        if stopped {
+            return Err(KernelError::internal("The files stopped."));
+        }
+        self.kept.fence(lease, write)
+    }
+
+    fn close_to_writes(&self) {
+        self.kept.close_to_writes();
+    }
+
+    fn reopen_to_writes(&self) {
+        self.kept.reopen_to_writes();
+    }
+}
+
+/// The payload of each record of the log documents "one", "two" and "three",
+/// and the bytes kept for each of `blobs` under the log document "one".
+type Carried = (Vec<Option<Vec<serde_json::Value>>>, Vec<Option<Vec<u8>>>);
+
+fn carried(
+    logs: &dyn LogStore,
+    kept: &dyn BlobStore,
+    blobs: &[clerkenwell_fs_logs::BlobRef],
+) -> Carried {
+    (
+        ["one", "two", "three"]
+            .into_iter()
+            .map(|resource| records(logs, resource))
+            .collect(),
+        blobs.iter().map(|named| blob(kept, "one", named)).collect(),
+    )
+}
+
+/// A write of the files that stops at any one of its writes of documents,
+/// log documents and blobs leaves a workspace that opens with its working
+/// side as it was, and whose next write brings the files to what the working
+/// side holds.
+///
+/// The working side changes, after a first write, in each way a write
+/// carries: a note is edited and a note is created; a log document gains a
+/// record that names a new blob; a log document is removed and created again
+/// with fewer records, which the files replace by a removal and a creation;
+/// and a log document is removed with the blob it named. The test then runs
+/// the write once for each count of writes the files keep before they stop,
+/// from zero upwards, each over storage of its own, until a write completes
+/// with every write kept.
+#[test]
+fn a_write_of_the_files_stopped_at_any_of_its_writes_resumes() {
+    let application = LeaseHolder::new("application");
+    let mut stops = 0;
+    loop {
+        let (local, gated) = (MemoryStorage::default(), Gated::default());
+        let leases: Arc<dyn Leases> = Arc::new(Stopping {
+            kept: MemoryLeases::new(std::time::Duration::from_secs(1), || Moment::ORIGIN),
+            files: gated.clone(),
+        });
+        let clock = clerkenwell_store::WallClock::new(|| std::time::UNIX_EPOCH);
+        let file_logs: Arc<dyn LogStore> = Arc::new(MemoryLogStore::new(leases.clone(), clock));
+        let file_blobs: Arc<dyn BlobStore> =
+            Arc::new(MemoryBlobStore::new(leases.clone(), kinds()));
+        let files = PortableFiles::new(
+            gated.clone(),
+            gated.clone(),
+            file_logs.clone(),
+            file_blobs.clone(),
+            leases,
+        );
+        let working = working(local.clone());
+        let (logs, blobs, fences) = (working.logs(), working.blobs(), working.leases());
+        let say = |resource: &str, payload: &str, named: &[clerkenwell_fs_logs::BlobRef]| {
+            append(logs.as_ref(), fences.as_ref(), resource, payload, named).expect("an append");
+        };
+        let attach =
+            |bytes: &[u8]| put(blobs.as_ref(), fences.as_ref(), "one", bytes).expect("a blob");
+        let first = stores();
+        let store = PortableWorkspace::create(&first, "notes", working.clone(), files.clone())
+            .expect("a workspace in unused storage");
+        create(store.service(), "a");
+        let old = attach(b"old");
+        say("one", "first", &[]);
+        say("two", "first", &[]);
+        say("two", "second", &[]);
+        say("three", "first", std::slice::from_ref(&old));
+        store.write_files().expect("the first write");
+
+        edit(store.service(), "a", "edit", "Edited.");
+        create(store.service(), "b");
+        let new = attach(b"new");
+        say("one", "second", std::slice::from_ref(&new));
+        for resource in ["two", "three"] {
+            let document = session(resource);
+            let lease = fences
+                .acquire(&document, &application)
+                .unwrap()
+                .expect("a document that is not held");
+            let head = logs.head(&document).unwrap().expect("the document");
+            logs.remove(&lease, &head.revision, &WriteId::new("remove"))
+                .unwrap();
+            if resource == "three" {
+                blobs.remove(&lease, std::slice::from_ref(&old)).unwrap();
+            }
+            fences.release(&lease).unwrap();
+        }
+        say("two", "again", &[]);
+        let named = [old, new];
+        let held = (
+            contents(&local).envelopes,
+            carried(logs.as_ref(), blobs.as_ref(), &named),
+        );
+
+        gated.allow(Some(stops));
+        let written = store.write_files();
+        gated.allow(None);
+        if written.is_err() {
+            drop((store, first));
+            let second = stores();
+            let store = PortableWorkspace::open(&second, "notes", working.clone(), files.clone())
+                .unwrap_or_else(|refusal| panic!("after {stops} writes: {refusal}"));
+            assert_eq!(contents(&local).envelopes, held.0, "after {stops} writes");
+            assert_eq!(
+                carried(logs.as_ref(), blobs.as_ref(), &named),
+                held.1,
+                "after {stops} writes"
+            );
+            store
+                .write_files()
+                .unwrap_or_else(|error| panic!("after {stops} writes: {error:?}"));
+            assert_eq!(agreement(&store), PortableAgreement::Current);
+        }
+        assert_eq!(
+            envelopes(&gated.kept),
+            envelopes(&local),
+            "after {stops} writes"
+        );
+        assert_eq!(
+            carried(file_logs.as_ref(), file_blobs.as_ref(), &named),
+            held.1,
+            "after {stops} writes"
+        );
+        if written.is_ok() {
+            break;
+        }
+        stops += 1;
+    }
+    // A write of the notes, the new blob, the removed blob, the record of "one", the removal
+    // and the creation of "two", and the removal of "three" are each a write of their own.
+    assert!(stops >= 7, "the write completed after {stops} writes");
+}
+
 /// A working storage whose files hold their seal and nothing of a write it
 /// made is opened as it is: the files returned to the state last agreed.
 #[test]
@@ -1497,6 +1690,114 @@ fn a_proposal_the_files_lack_stops_the_working_storage_being_replaced() {
     assert_eq!((contents(&local), contents(&files)), held);
     let (_here, kept) = open_at_the_agreed_seal(&local);
     assert_eq!(kept.proposals(&note("a")).unwrap(), [proposal]);
+}
+
+/// Sets, in the working storage `local` alone, a proposal policy for the note
+/// "a" other than the one the store gives a new note.
+fn set_a_policy(local: &MemoryStorage) {
+    let (_stores, service) = open_at_the_agreed_seal(local);
+    assert_ne!(POLICY.proposals, ProposalPolicy::AgentsMustPropose);
+    service
+        .set_proposal_policy(&note("a"), ProposalPolicy::AgentsMustPropose)
+        .expect("a policy");
+}
+
+/// A proposal policy set in the working storage is a change of the working
+/// storage. Over files at the seal last agreed, the store opens with its
+/// files behind, and the next write carries the policy to the files. Over
+/// files another machine edited and sealed, the open is refused as diverged
+/// with the document, and both storages hold what they held.
+#[test]
+fn a_proposal_policy_set_in_the_working_storage_is_kept_or_refused() {
+    let (local, files) = closed(true);
+    set_a_policy(&local);
+    let held = contents(&local).envelopes;
+
+    let (_stores, store) = open(local.clone(), files.clone()).expect("an opened store");
+
+    assert_eq!(contents(&local).envelopes, held);
+    assert_eq!(agreement(&store), PortableAgreement::Behind);
+    store.write_files().expect("a write");
+    assert_eq!(envelopes(&files), envelopes(&local));
+
+    let (local, files) = closed(true);
+    let (_elsewhere, other) =
+        open(MemoryStorage::default(), files.clone()).expect("the other machine");
+    edit(other.service(), "a", "elsewhere", "Edited elsewhere.");
+    seal(other);
+    set_a_policy(&local);
+    let held = (contents(&local), contents(&files));
+
+    let stores = stores();
+    let refusal = PortableWorkspace::open(&stores, "notes", working(local.clone()), files.clone())
+        .expect_err("a policy the files lack");
+
+    assert_eq!(code(&refusal.error), Some("portable_diverged"));
+    let differing: Vec<_> = refusal
+        .differences
+        .iter()
+        .map(|differing| differing.document.clone())
+        .collect();
+    assert_eq!(differing, [note("a")]);
+    assert_eq!((contents(&local), contents(&files)), held);
+}
+
+/// A proposal policy another machine set, with an edit, and sealed is taken
+/// by a working storage that did not change: the open replaces
+/// the working storage with the files' state.
+#[test]
+fn a_proposal_policy_the_files_hold_replaces_an_unchanged_working_storage() {
+    let (local, files) = closed(true);
+    let elsewhere = MemoryStorage::default();
+    let (_stores, other) = open(elsewhere.clone(), files.clone()).expect("the other machine");
+    edit(other.service(), "a", "elsewhere", "Edited elsewhere.");
+    other
+        .service()
+        .set_proposal_policy(&note("a"), ProposalPolicy::AgentsMustPropose)
+        .expect("a policy");
+    seal(other);
+
+    open(local.clone(), files.clone()).expect("an opened store");
+
+    assert_eq!(envelopes(&local), envelopes(&files));
+    assert_eq!(envelopes(&local), envelopes(&elsewhere));
+}
+
+/// A proposal made in the working storage, of a document another machine
+/// deleted and sealed, goes with the document: the open replaces the working
+/// storage with the files' state, in which the document is deleted.
+#[test]
+fn a_proposal_of_a_document_the_files_deleted_goes_with_the_document() {
+    let (local, files) = closed(true);
+    let (_elsewhere, other) =
+        open(MemoryStorage::default(), files.clone()).expect("the other machine");
+    other
+        .service()
+        .delete(&operator(), &note("a"))
+        .expect("a deletion");
+    seal(other);
+    let (here, kept) = open_at_the_agreed_seal(&local);
+    let read = kept
+        .read_document(&NOTE_PLAN, &note("a"))
+        .unwrap()
+        .expect("the note");
+    let mut proposed = read.document.clone();
+    proposed["body"] = serde_json::json!("Proposed here.");
+    let draft = ProposalDraft {
+        base_frontier_base64: read.accepted_frontier_base64,
+        edited: proposed,
+        intent: None,
+    };
+    let agent = Principal::new("assistant", ActorKind::Agent);
+    kept.propose(&note("a"), &agent, draft, accept)
+        .expect("a proposal");
+    drop((kept, here));
+
+    let (_stores, store) = open(local.clone(), files.clone()).expect("an opened store");
+
+    assert_eq!(envelopes(&local), envelopes(&files));
+    let read = store.service().read_document(&NOTE_PLAN, &note("a"));
+    assert!(read.unwrap().is_none());
 }
 
 /// A note another writer creates in the working storage while a store is

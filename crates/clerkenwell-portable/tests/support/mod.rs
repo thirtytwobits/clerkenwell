@@ -5,6 +5,11 @@
 
 use clerkenwell_doc::CollaborationReplica;
 use clerkenwell_events::{ActorKind, Principal};
+use clerkenwell_fs_kernel::leases::{LeaseHolder, Leases};
+use clerkenwell_fs_kernel::{DocumentId, KernelResult};
+use clerkenwell_fs_logs::{
+    BlobRef, BlobStore, LogCommit, LogImage, LogStore, NewRecord, Position, WriteId,
+};
 use clerkenwell_schema::{
     CollaborationExchangeMode, GeneratedCollaborationConflict, GeneratedCollaborationEntitySpec,
     GeneratedCollaborationFieldSpec, GeneratedCollaborationStorageKind,
@@ -217,4 +222,84 @@ pub fn edit(service: &CollaborationService, resource_id: &str, operation_id: &st
             accept,
         )
         .expect("import");
+}
+
+pub fn session(resource: &str) -> DocumentId {
+    DocumentId::new("Session", resource)
+}
+
+/// Appends a record that holds `payload` and names `blobs` to the log
+/// document `resource`, which is created when the store does not hold it.
+pub fn append(
+    logs: &dyn LogStore,
+    leases: &dyn Leases,
+    resource: &str,
+    payload: &str,
+    blobs: &[BlobRef],
+) -> KernelResult<()> {
+    let document = session(resource);
+    let lease = leases
+        .acquire(&document, &LeaseHolder::new("application"))?
+        .expect("a document that is not held");
+    let base = match logs.head(&document)? {
+        Some(head) => head.revision,
+        None => logs.create(
+            &lease,
+            &LogImage {
+                id: WriteId::new(format!("create {resource}")),
+                format: 1,
+                head: json!({ "title": resource }),
+                records: Vec::new(),
+                next: Position::FIRST,
+            },
+        )?,
+    };
+    logs.commit(
+        &lease,
+        &base,
+        &LogCommit {
+            id: WriteId::new(format!("append {payload}")),
+            head: None,
+            records: vec![NewRecord {
+                author: writer(),
+                blobs: blobs.to_vec(),
+                payload: Value::from(payload),
+            }],
+        },
+    )?;
+    leases.release(&lease)
+}
+
+/// Keeps `bytes` as a blob of the log document `resource`.
+pub fn put(
+    blobs: &dyn BlobStore,
+    leases: &dyn Leases,
+    resource: &str,
+    bytes: &[u8],
+) -> KernelResult<BlobRef> {
+    let document = session(resource);
+    let lease = leases
+        .acquire(&document, &LeaseHolder::new("application"))?
+        .expect("a document that is not held");
+    let blob = blobs.put(&lease, "text", bytes)?;
+    leases.release(&lease)?;
+    Ok(blob)
+}
+
+/// The payload of each record of the log document `resource`, or `None`
+/// when `logs` do not hold the document.
+pub fn records(logs: &dyn LogStore, resource: &str) -> Option<Vec<Value>> {
+    let document = session(resource);
+    let head = logs.head(&document).unwrap()?;
+    Some(
+        logs.records(&document, &head.revision, Position::FIRST, usize::MAX)
+            .unwrap()
+            .into_iter()
+            .map(|record| record.payload)
+            .collect(),
+    )
+}
+
+pub fn blob(blobs: &dyn BlobStore, resource: &str, blob: &BlobRef) -> Option<Vec<u8>> {
+    blobs.get(&session(resource), blob).unwrap()
 }
