@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use clerkenwell_store::testing::MemoryStorage;
 use clerkenwell_store::{CollaborationDocumentId, CollaborationStores};
 use serde_json::{json, Value};
-use support::{accept, key, request, writer, Renamed, NOTE_PLAN, PLANS, POLICY};
+use support::{accept, key, request, writer, Renamed, PLANS, POLICY};
 
 fn note() -> CollaborationDocumentId {
     CollaborationDocumentId::new("Note", "note-1")
@@ -29,7 +29,7 @@ fn a_name_the_set_holds_is_the_store_it_keeps() {
     let again = stores.store_or_register("tasks", MemoryStorage::default);
 
     first
-        .bootstrap(&NOTE_PLAN, &note(), &seed(), accept)
+        .bootstrap(&note(), &seed(), accept)
         .expect("bootstrap");
     assert!(again.summary(&note()).expect("summary").is_some());
     assert_eq!(stores.stores().len(), 1);
@@ -69,7 +69,7 @@ fn one_set_holds_stores_kept_by_different_kinds_of_storage() {
 
     for store in [&memory, &renamed] {
         store
-            .bootstrap(&NOTE_PLAN, &note(), &seed(), accept)
+            .bootstrap(&note(), &seed(), accept)
             .expect("bootstrap");
     }
 
@@ -121,7 +121,7 @@ fn every_store_announces_on_the_sets_feed_under_its_own_name() {
         stores
             .register(name, MemoryStorage::default())
             .expect("register")
-            .bootstrap(&NOTE_PLAN, &note(), &seed(), accept)
+            .bootstrap(&note(), &seed(), accept)
             .expect("bootstrap");
     }
     assert_eq!(*sources.lock().unwrap(), ["first", "second"]);
@@ -139,10 +139,10 @@ fn the_set_counts_what_every_store_in_it_counts() {
         .register("tasks", MemoryStorage::default())
         .expect("register");
     store
-        .bootstrap(&NOTE_PLAN, &note(), &seed(), accept)
+        .bootstrap(&note(), &seed(), accept)
         .expect("bootstrap");
     let state = store
-        .authoring_state(&NOTE_PLAN, &note(), None)
+        .authoring_state(&note(), None)
         .expect("authoring state");
     let request = request(
         &note(),
@@ -154,9 +154,7 @@ fn the_set_counts_what_every_store_in_it_counts() {
     );
     let before = stores.counters().duplicate_imports;
     for _ in 0..2 {
-        store
-            .import(&NOTE_PLAN, request.clone(), accept)
-            .expect("import");
+        store.import(request.clone(), accept).expect("import");
     }
     assert!(stores.counters().duplicate_imports > before);
     assert_eq!(stores.counters(), store.counters());

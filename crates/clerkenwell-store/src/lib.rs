@@ -1139,6 +1139,10 @@ impl CollaborationService {
     /// A service for documents of `plans` committing through `storage`, whose
     /// writers write under peers `key` allocates, which reads the time from
     /// `clock`, and whose changes name `source` as their source.
+    ///
+    /// The service reads and writes each document under the plan of its
+    /// entity. A document of an entity none of `plans` names is refused as
+    /// `collaboration_document_not_found`.
     pub fn new(
         storage: impl CollaborationStoragePort + 'static,
         plans: &'static [GeneratedCollaborationEntitySpec],
@@ -1419,13 +1423,25 @@ impl CollaborationService {
         Ok(summaries)
     }
 
+    /// The plan of `document`'s entity. A document of an entity none of the
+    /// service's plans names is refused as `collaboration_document_not_found`.
+    pub(crate) fn plan(
+        &self,
+        document: &CollaborationDocumentId,
+    ) -> StoreResult<&'static GeneratedCollaborationEntitySpec> {
+        self.plans
+            .iter()
+            .find(|plan| plan.name == document.entity)
+            .ok_or_else(|| not_stored(document))
+    }
+
     /// `document`'s accepted state materialised with what it is, or `None`
     /// when none is stored.
     pub fn read_document(
         &self,
-        plan: &'static GeneratedCollaborationEntitySpec,
         document: &CollaborationDocumentId,
     ) -> StoreResult<Option<CollaborationDocumentRead>> {
+        let plan = self.plan(document)?;
         let Some(resident) = self.read_envelope(document)? else {
             return Ok(None);
         };
@@ -1451,7 +1467,6 @@ impl CollaborationService {
     /// can check its manifest revision after reading the members.
     pub fn read_documents(
         &self,
-        plan: &'static GeneratedCollaborationEntitySpec,
         documents: &[CollaborationDocumentId],
     ) -> StoreResult<Vec<Option<CollaborationDocumentRead>>> {
         let sources: Vec<_> = documents
@@ -1470,7 +1485,8 @@ impl CollaborationService {
                 let Some(resident) = self.hold_read(source, Some(doc), None, row)? else {
                     return Ok(None);
                 };
-                self.materialized_read(plan, doc, &resident).map(Some)
+                self.materialized_read(self.plan(doc)?, doc, &resident)
+                    .map(Some)
             })
             .collect()
     }
@@ -1482,13 +1498,13 @@ impl CollaborationService {
     /// document.
     pub fn text_anchor(
         &self,
-        plan: &'static GeneratedCollaborationEntitySpec,
         document: &CollaborationDocumentId,
         field_path: &str,
         identities: &HashMap<String, String>,
         offset: usize,
         affinity: TextAffinity,
     ) -> StoreResult<String> {
+        let plan = self.plan(document)?;
         let resident = self
             .read_envelope(document)?
             .ok_or_else(|| not_stored(document))?;
@@ -1503,12 +1519,12 @@ impl CollaborationService {
     /// incarnation of the document.
     pub fn resolve_text_anchor(
         &self,
-        plan: &'static GeneratedCollaborationEntitySpec,
         document: &CollaborationDocumentId,
         field_path: &str,
         identities: &HashMap<String, String>,
         anchor: &str,
     ) -> StoreResult<Option<TextPlace>> {
+        let plan = self.plan(document)?;
         let resident = self
             .read_envelope(document)?
             .ok_or_else(|| not_stored(document))?;
@@ -1924,11 +1940,8 @@ impl CollaborationService {
         })
     }
 
-    pub fn detail(
-        &self,
-        plan: &'static GeneratedCollaborationEntitySpec,
-        document: &CollaborationDocumentId,
-    ) -> StoreResult<Option<Value>> {
+    pub fn detail(&self, document: &CollaborationDocumentId) -> StoreResult<Option<Value>> {
+        let plan = self.plan(document)?;
         let Some(resident) = self.read_envelope(document)? else {
             return Ok(None);
         };
@@ -1964,10 +1977,10 @@ impl CollaborationService {
     /// nothing when it is `None`.
     pub fn authoring_state(
         &self,
-        plan: &'static GeneratedCollaborationEntitySpec,
         document: &CollaborationDocumentId,
         held: Option<CollaborationHeld<'_>>,
     ) -> StoreResult<CollaborationAuthoringState> {
+        let plan = self.plan(document)?;
         self.read_authoring_state(plan, document, held, false)
     }
 
@@ -2028,10 +2041,10 @@ impl CollaborationService {
     /// refusal is audited; an import whose refusal cannot be audited fails.
     pub fn import<E: From<StoreError>>(
         &self,
-        plan: &'static GeneratedCollaborationEntitySpec,
         request: CollaborationImportRequest,
         validate: impl Fn(&CollaborationCandidate<'_>) -> Result<(), E>,
     ) -> Result<CollaborationImportResult, E> {
+        let plan = self.plan(&request.document)?;
         self.import_recognising(plan, request, Retried::ByUpdate, validate)
     }
 
@@ -2042,13 +2055,13 @@ impl CollaborationService {
     /// one without a base frontier.
     pub fn import_update<E: From<StoreError>>(
         &self,
-        plan: &'static GeneratedCollaborationEntitySpec,
         document: CollaborationDocumentId,
         actor: &Principal,
         update: impl Into<CollaborationImportUpdate>,
         validate: impl Fn(&CollaborationCandidate<'_>) -> Result<(), E>,
     ) -> Result<CollaborationImportResult, E> {
         let mut update = update.into();
+        let plan = self.plan(&document)?;
         let Ok(schema_version) = u32::try_from(update.collaboration_schema_version) else {
             let error = unsupported_schema_version(
                 &document,
@@ -2074,7 +2087,6 @@ impl CollaborationService {
             }
         };
         self.import(
-            plan,
             CollaborationImportRequest {
                 document,
                 schema_version,
@@ -2190,10 +2202,10 @@ impl CollaborationService {
     /// store holds it.
     pub fn create<E: From<StoreError>>(
         &self,
-        plan: &'static GeneratedCollaborationEntitySpec,
         creation: CollaborationDocumentCreation,
         validate: impl Fn(&CollaborationCandidate<'_>) -> Result<(), E>,
     ) -> Result<CollaborationImportResult, E> {
+        let plan = self.plan(&creation.document)?;
         let mut request = CollaborationImportRequest {
             document: creation.document,
             schema_version: plan.schema_version,
@@ -2245,10 +2257,10 @@ impl CollaborationService {
     /// as the store holds it.
     pub fn edit<E: From<StoreError>>(
         &self,
-        plan: &'static GeneratedCollaborationEntitySpec,
         edit: CollaborationDocumentEdit,
         validate: impl Fn(&CollaborationCandidate<'_>) -> Result<(), E>,
     ) -> Result<CollaborationImportResult, E> {
+        let plan = self.plan(&edit.document)?;
         let mut request = CollaborationImportRequest {
             document: edit.document,
             schema_version: plan.schema_version,
@@ -2306,10 +2318,10 @@ impl CollaborationService {
     /// holds it.
     pub fn edit_text<E: From<StoreError>>(
         &self,
-        plan: &'static GeneratedCollaborationEntitySpec,
         edit: CollaborationTextEdit,
         validate: impl Fn(&CollaborationCandidate<'_>) -> Result<(), E>,
     ) -> Result<CollaborationImportResult, E> {
+        let plan = self.plan(&edit.document)?;
         let mut request = CollaborationImportRequest {
             document: edit.document,
             schema_version: plan.schema_version,
@@ -3435,11 +3447,11 @@ impl CollaborationService {
 
     pub fn bootstrap<E: From<StoreError>>(
         &self,
-        plan: &'static GeneratedCollaborationEntitySpec,
         document: &CollaborationDocumentId,
         seed: &Value,
         validate: impl Fn(&CollaborationCandidate<'_>) -> Result<(), E>,
     ) -> Result<CollaborationDocumentSummary, E> {
+        let plan = self.plan(document)?;
         if let Some(current) = self.read_envelope(document)? {
             return Ok(CollaborationDocumentSummary::of(&current));
         }
@@ -3464,14 +3476,20 @@ impl CollaborationService {
         Ok(CollaborationDocumentSummary::of(&seeded))
     }
 
+    /// Replaces `document`, held at `from_schema_version` of its entity's
+    /// plan, with `migrated_update_base64`, its history rewritten at the
+    /// plan's schema version, as a new incarnation, and returns what the
+    /// document is. A document already at the plan's schema version is
+    /// answered as it is held, and one at another version is refused as
+    /// `collaboration_migration_required`.
     pub fn migrate<E: From<StoreError>>(
         &self,
-        plan: &'static GeneratedCollaborationEntitySpec,
         document: &CollaborationDocumentId,
         from_schema_version: u32,
         migrated_update_base64: &str,
         validate: impl Fn(&CollaborationCandidate<'_>) -> Result<(), E>,
     ) -> Result<CollaborationDocumentSummary, E> {
+        let plan = self.plan(document)?;
         let migrated = CollaborationReplica::from_versioned_update_base64(
             plan,
             plan.schema_version,

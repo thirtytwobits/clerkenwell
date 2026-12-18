@@ -34,7 +34,7 @@ fn seeded() -> CollaborationService {
     let service = service();
     let seed = json!({ "note_id": "note-1", "body": "Seeded.", "etag": "" });
     service
-        .bootstrap(&NOTE_PLAN, &note(), &seed, accept)
+        .bootstrap(&note(), &seed, accept)
         .expect("bootstrap");
     service
 }
@@ -47,7 +47,7 @@ fn edit(
     body: &str,
 ) -> CollaborationImportUpdate {
     let state = service
-        .authoring_state(&NOTE_PLAN, &note(), None)
+        .authoring_state(&note(), None)
         .expect("authoring state");
     let (mut replica, block) = client(service, &note(), &writer(), &state);
     let mut edited = replica
@@ -71,7 +71,7 @@ fn edit(
 
 fn body(service: &CollaborationService) -> Value {
     service
-        .read_document(&NOTE_PLAN, &note())
+        .read_document(&note())
         .expect("read store")
         .expect("a note")
         .document["body"]
@@ -115,7 +115,7 @@ fn an_update_is_committed_as_its_actors_and_a_retry_is_acknowledged_as_a_duplica
     let update = edit(&service, "edit-body", "Edited.");
 
     let imported = service
-        .import_update::<StoreError>(&NOTE_PLAN, note(), &writer(), update.clone(), accept)
+        .import_update::<StoreError>(note(), &writer(), update.clone(), accept)
         .expect("accepted");
     assert_eq!(imported.operation_id, "edit-body");
     assert!(!imported.duplicate);
@@ -131,7 +131,7 @@ fn an_update_is_committed_as_its_actors_and_a_retry_is_acknowledged_as_a_duplica
         .any(|operation| operation.operation_id == "edit-body" && operation.actor == writer()));
 
     let retried = service
-        .import_update::<StoreError>(&NOTE_PLAN, note(), &writer(), update, accept)
+        .import_update::<StoreError>(note(), &writer(), update, accept)
         .expect("acknowledged");
     assert!(retried.duplicate);
     assert_eq!(retried.etag, imported.etag);
@@ -147,10 +147,10 @@ fn an_update_that_expects_an_etag_is_committed_only_while_the_document_is_read_a
     first.expected_etag = Some(read_at);
 
     service
-        .import_update::<StoreError>(&NOTE_PLAN, note(), &writer(), first, accept)
+        .import_update::<StoreError>(note(), &writer(), first, accept)
         .expect("the document is still read at the etag");
     let refused = service
-        .import_update::<StoreError>(&NOTE_PLAN, note(), &writer(), late, accept)
+        .import_update::<StoreError>(note(), &writer(), late, accept)
         .expect_err("the document has changed since the etag");
 
     assert_eq!(refused.kind, StoreErrorKind::Conflict);
@@ -180,7 +180,7 @@ fn a_bootstrap_update_creates_its_document_without_a_base_frontier() {
     };
 
     service
-        .import_update::<StoreError>(&NOTE_PLAN, note(), &writer(), update, accept)
+        .import_update::<StoreError>(note(), &writer(), update, accept)
         .expect("created");
 
     assert_eq!(body(&service), "Created.");
@@ -193,7 +193,7 @@ fn an_incremental_update_without_a_base_frontier_is_refused_and_audited() {
     update.base_frontier_base64 = None;
 
     let refused = service
-        .import_update::<StoreError>(&NOTE_PLAN, note(), &writer(), update, accept)
+        .import_update::<StoreError>(note(), &writer(), update, accept)
         .expect_err("refused");
 
     assert_eq!(refused.kind, StoreErrorKind::InvalidRequest);
@@ -217,7 +217,7 @@ fn an_update_whose_schema_version_is_out_of_a_versions_range_is_refused_and_audi
         update.collaboration_schema_version = version;
 
         let refused = service
-            .import_update::<StoreError>(&NOTE_PLAN, note(), &writer(), update, accept)
+            .import_update::<StoreError>(note(), &writer(), update, accept)
             .expect_err("refused");
 
         assert_eq!(refused.kind, StoreErrorKind::InvalidRequest);
@@ -246,7 +246,6 @@ fn an_acknowledgement_carries_what_the_import_left_accepted() {
     let service = seeded();
     let imported = service
         .import_update::<StoreError>(
-            &NOTE_PLAN,
             note(),
             &writer(),
             edit(&service, "edit-body", "Edited."),

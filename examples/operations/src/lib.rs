@@ -141,9 +141,7 @@ impl Tasks {
         for (id, title) in seeded {
             tasks
                 .service
-                .bootstrap(
-                    TASK,
-                    &task(id),
+                .bootstrap(&task(id),
                     &json!({ "task_id": id, "etag": "", "title": title, "notes": "", "status": "open" }),
                     validate,
                 )
@@ -207,7 +205,7 @@ impl Tasks {
         for summary in self.shared()? {
             let Some(read) = self
                 .service
-                .read_document(TASK, &summary.document)
+                .read_document(&summary.document)
                 .map_err(refused)?
             else {
                 continue;
@@ -240,7 +238,6 @@ impl Tasks {
         let imported = self
             .service
             .import(
-                TASK,
                 CollaborationImportRequest {
                     document,
                     schema_version: TASK.schema_version,
@@ -283,7 +280,6 @@ impl Tasks {
         let imported = self
             .service
             .import(
-                TASK,
                 CollaborationImportRequest {
                     document: task(&params.task_id),
                     schema_version: TASK.schema_version,
@@ -314,7 +310,7 @@ impl Tasks {
         for summary in self.shared()? {
             let Some(read) = self
                 .service
-                .read_document(TASK, &summary.document)
+                .read_document(&summary.document)
                 .map_err(refused)?
             else {
                 continue;
@@ -326,7 +322,6 @@ impl Tasks {
             edited["status"] = Value::from("closed");
             self.service
                 .edit(
-                    TASK,
                     CollaborationDocumentEdit {
                         operation_id: format!("close-{}", read.summary.etag),
                         document: summary.document,

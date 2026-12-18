@@ -76,7 +76,6 @@ pub struct AuthoringStates {
 /// The document an authoring-state subscription follows, and the store that
 /// keeps it.
 pub(crate) struct FollowedDocument {
-    pub plan: &'static GeneratedCollaborationEntitySpec,
     pub id: CollaborationDocumentId,
     pub store: String,
 }
@@ -136,7 +135,7 @@ impl AuthoringStates {
                     Some(json!({ "entity": id.entity, "resource_id": id.resource_id })),
                 )
             })?;
-            Ok(FollowedDocument { plan, id, store })
+            Ok(FollowedDocument { id, store })
         }))
     }
 
@@ -159,7 +158,7 @@ impl AuthoringStates {
                 Some(json!({ "store": document.store, "entity": document.id.entity })),
             )
         })?;
-        match service.authoring_state(document.plan, &document.id, held) {
+        match service.authoring_state(&document.id, held) {
             Ok(read) => {
                 let peers = service.allocate_peers(principal, &document.id);
                 Ok(Some(read.into_authoring_state(peers)))

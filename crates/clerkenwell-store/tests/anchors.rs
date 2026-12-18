@@ -12,7 +12,7 @@ use clerkenwell_store::{
     TextPlace,
 };
 use serde_json::json;
-use support::{accept, key, writer, NOTE_PLAN, PLANS, POLICY};
+use support::{accept, key, writer, PLANS, POLICY};
 
 fn note() -> CollaborationDocumentId {
     CollaborationDocumentId::new("Note", "note-1")
@@ -30,7 +30,6 @@ fn seeded(body: &str) -> CollaborationService {
     );
     service
         .bootstrap(
-            &NOTE_PLAN,
             &note(),
             &json!({ "note_id": "note-1", "body": body, "etag": "" }),
             accept,
@@ -43,7 +42,7 @@ fn seeded(body: &str) -> CollaborationService {
 /// which the store writes as the edits between the two bodies.
 fn edit(service: &CollaborationService, body: &str) {
     let read = service
-        .read_document(&NOTE_PLAN, &note())
+        .read_document(&note())
         .expect("read")
         .expect("the note");
     let mut edited = read.document.clone();
@@ -56,7 +55,7 @@ fn edit(service: &CollaborationService, body: &str) {
         actor: writer(),
         intent: None,
     };
-    service.edit(&NOTE_PLAN, edit, accept).expect("the edit");
+    service.edit(edit, accept).expect("the edit");
 }
 
 // An anchor the store makes in a document's accepted state resolves, after a
@@ -66,20 +65,13 @@ fn edit(service: &CollaborationService, body: &str) {
 fn an_anchor_the_store_makes_follows_its_character_through_an_edit() {
     let service = seeded("Rain fell.");
     let anchor = service
-        .text_anchor(
-            &NOTE_PLAN,
-            &note(),
-            "body",
-            &HashMap::new(),
-            5,
-            TextAffinity::After,
-        )
+        .text_anchor(&note(), "body", &HashMap::new(), 5, TextAffinity::After)
         .expect("an anchor");
 
     edit(&service, "The rain fell.");
 
     let place = service
-        .resolve_text_anchor(&NOTE_PLAN, &note(), "body", &HashMap::new(), &anchor)
+        .resolve_text_anchor(&note(), "body", &HashMap::new(), &anchor)
         .expect("the anchor resolves");
     assert_eq!(
         place,
@@ -102,16 +94,8 @@ fn the_store_refuses_an_anchor_of_no_document_or_no_anchor() {
             .and_then(|data| data["code"].as_str().map(str::to_owned))
     };
 
-    let made = service.text_anchor(
-        &NOTE_PLAN,
-        &absent,
-        "body",
-        &HashMap::new(),
-        0,
-        TextAffinity::After,
-    );
-    let resolved =
-        service.resolve_text_anchor(&NOTE_PLAN, &note(), "body", &HashMap::new(), "no anchor");
+    let made = service.text_anchor(&absent, "body", &HashMap::new(), 0, TextAffinity::After);
+    let resolved = service.resolve_text_anchor(&note(), "body", &HashMap::new(), "no anchor");
 
     assert_eq!(
         made.map_err(code),

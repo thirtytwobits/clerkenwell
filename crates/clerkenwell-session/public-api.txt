@@ -225,7 +225,7 @@ fn clerkenwell_session::documents::DocumentTarget::document(&self) -> Collaborat
 field clerkenwell_session::documents::DocumentTarget::entity: String
 field clerkenwell_session::documents::DocumentTarget::id: String
 field clerkenwell_session::documents::DocumentTarget::store: BTreeMap<String, String>
-fn clerkenwell_session::documents::create<E: From<StoreError>>(request: CreateRequest, actor: &Principal, plan: impl FnOnce(&str) -> Result<&'static GeneratedCollaborationEntitySpec, E>, store: impl FnOnce(&DocumentTarget) -> Result<CollaborationService, E>, validate: impl Fn(&DocumentTarget, &CollaborationCandidate<'_>) -> Result<(), E>) -> Result<DocumentChanged, E>
+fn clerkenwell_session::documents::create<E: From<StoreError>>(request: CreateRequest, actor: &Principal, store: impl FnOnce(&DocumentTarget) -> Result<CollaborationService, E>, validate: impl Fn(&DocumentTarget, &CollaborationCandidate<'_>) -> Result<(), E>) -> Result<DocumentChanged, E>
 fn clerkenwell_session::documents::delete<E: From<StoreError>>(request: DeleteRequest, actor: &Principal, store: impl FnOnce(&DocumentTarget) -> Result<CollaborationService, E>, validate: impl FnOnce(&DocumentTarget) -> Result<(), E>) -> Result<DocumentChanged, E>
 const clerkenwell_session::history::UNWATCH: &str
 const clerkenwell_session::history::UPDATE: &str

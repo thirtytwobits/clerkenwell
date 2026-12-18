@@ -52,7 +52,7 @@ fn creation(actor: &Principal, operation_id: &str, body: &str) -> CollaborationD
 }
 
 fn stored(service: &CollaborationService) -> Option<CollaborationDocumentRead> {
-    service.read_document(&NOTE_PLAN, &note()).expect("read")
+    service.read_document(&note()).expect("read")
 }
 
 /// Commits `actor`'s edit of the stored note's body to `body`.
@@ -62,7 +62,6 @@ fn edit_body(service: &CollaborationService, actor: &Principal, operation_id: &s
     edited["body"] = Value::from(body);
     service
         .edit(
-            &NOTE_PLAN,
             CollaborationDocumentEdit {
                 document: note(),
                 operation_id: operation_id.to_owned(),
@@ -103,7 +102,7 @@ fn a_created_document_is_stored_as_its_principal_and_announced() {
     creation.intent = Some("start the note".to_owned());
 
     let created = service
-        .create(&NOTE_PLAN, creation, accept)
+        .create(creation, accept)
         .expect("a document the store does not hold");
 
     assert!(!created.duplicate);
@@ -155,7 +154,7 @@ fn a_created_document_is_stored_as_its_principal_and_announced() {
 fn creating_a_document_the_store_holds_is_refused_and_changes_nothing() {
     let (service, heard) = empty();
     service
-        .create(&NOTE_PLAN, creation(&writer(), "first", "First."), accept)
+        .create(creation(&writer(), "first", "First."), accept)
         .expect("the note");
     let held = stored(&service);
 
@@ -163,11 +162,7 @@ fn creating_a_document_the_store_holds_is_refused_and_changes_nothing() {
     // principal, which is no retry of it.
     for (actor, operation_id) in [(writer(), "second"), (operator(), "first")] {
         let refused = service
-            .create(
-                &NOTE_PLAN,
-                creation(&actor, operation_id, "Second."),
-                accept,
-            )
+            .create(creation(&actor, operation_id, "Second."), accept)
             .expect_err("the store holds the note");
 
         assert_eq!(refused.kind, StoreErrorKind::Conflict, "{operation_id}");
@@ -205,12 +200,10 @@ fn creating_a_document_the_store_holds_is_refused_and_changes_nothing() {
 fn a_retried_creation_is_answered_as_a_duplicate() {
     let (service, heard) = empty();
     let creation = creation(&writer(), "create-note", "Created.");
-    let accepted = service
-        .create(&NOTE_PLAN, creation.clone(), accept)
-        .expect("the note");
+    let accepted = service.create(creation.clone(), accept).expect("the note");
 
     let retried = service
-        .create(&NOTE_PLAN, creation, accept)
+        .create(creation, accept)
         .expect("the same creation again");
 
     assert!(retried.duplicate);
@@ -229,14 +222,12 @@ fn a_retried_creation_is_answered_as_a_duplicate() {
 fn a_retried_creation_is_a_duplicate_however_far_the_document_has_moved() {
     let (service, heard) = empty();
     let creation = creation(&writer(), "create-note", "Created.");
-    service
-        .create(&NOTE_PLAN, creation.clone(), accept)
-        .expect("the note");
+    service.create(creation.clone(), accept).expect("the note");
     edit_body(&service, &operator(), "later", "Later.");
     let moved = stored(&service).expect("the note");
 
     let retried = service
-        .create(&NOTE_PLAN, creation, accept)
+        .create(creation, accept)
         .expect("the same creation again");
 
     assert!(retried.duplicate);
@@ -260,21 +251,13 @@ fn a_retried_creation_is_a_duplicate_however_far_the_document_has_moved() {
 fn a_creation_under_the_operation_id_of_an_edit_is_refused_and_changes_nothing() {
     let (service, _) = empty();
     service
-        .create(
-            &NOTE_PLAN,
-            creation(&writer(), "create-note", "Created."),
-            accept,
-        )
+        .create(creation(&writer(), "create-note", "Created."), accept)
         .expect("the note");
     edit_body(&service, &writer(), "rewrite", "Rewritten.");
     let held = stored(&service);
 
     let refused = service
-        .create(
-            &NOTE_PLAN,
-            creation(&writer(), "rewrite", "Created."),
-            accept,
-        )
+        .create(creation(&writer(), "rewrite", "Created."), accept)
         .expect_err("the store holds the note");
 
     assert_eq!(
@@ -290,11 +273,7 @@ fn a_creation_s_validator_is_given_no_stored_document() {
     let seen = Mutex::new(Vec::new());
 
     service
-        .create(
-            &NOTE_PLAN,
-            creation(&writer(), "create", "Written."),
-            bodies(&seen),
-        )
+        .create(creation(&writer(), "create", "Written."), bodies(&seen))
         .expect("the creation");
 
     assert_eq!(*seen.lock().unwrap(), [(None, "Written.".to_owned())]);
@@ -312,11 +291,7 @@ fn a_creation_the_application_refuses_stores_nothing() {
     };
 
     service
-        .create(
-            &NOTE_PLAN,
-            creation(&writer(), "refused", "Refused."),
-            refuse,
-        )
+        .create(creation(&writer(), "refused", "Refused."), refuse)
         .expect_err("a document the validator refuses");
 
     assert_eq!(stored(&service), None);
@@ -338,7 +313,7 @@ fn a_document_its_plan_cannot_hold_is_refused_and_stores_nothing() {
     creation.created["body"] = json!(7);
 
     let refused = service
-        .create(&NOTE_PLAN, creation, accept)
+        .create(creation, accept)
         .expect_err("a body that is no text");
 
     assert_eq!(refused.kind, StoreErrorKind::InvalidRequest);
@@ -353,7 +328,7 @@ fn a_creation_under_a_blank_operation_id_is_refused() {
     let (service, _) = empty();
 
     let refused = service
-        .create(&NOTE_PLAN, creation(&writer(), " ", "Created."), accept)
+        .create(creation(&writer(), " ", "Created."), accept)
         .expect_err("an operation id that names nothing");
 
     assert_eq!(
@@ -387,14 +362,14 @@ fn a_retried_import_of_a_new_document_is_answered_as_a_duplicate() {
     };
     let sent = history("Imported.");
     let accepted = service
-        .import(&NOTE_PLAN, bootstrap(sent.clone()), accept)
+        .import(bootstrap(sent.clone()), accept)
         .expect("the note");
 
     let retried = service
-        .import(&NOTE_PLAN, bootstrap(sent), accept)
+        .import(bootstrap(sent), accept)
         .expect("the same import again");
     let other = service
-        .import(&NOTE_PLAN, bootstrap(history("Another.")), accept)
+        .import(bootstrap(history("Another.")), accept)
         .expect_err("another history under the same operation id");
 
     assert!(retried.duplicate);
@@ -414,14 +389,10 @@ fn a_retried_import_of_a_new_document_is_answered_as_a_duplicate() {
 fn an_edit_s_update_imported_as_a_new_document_is_refused_and_changes_nothing() {
     let (service, _) = empty();
     service
-        .create(
-            &NOTE_PLAN,
-            creation(&writer(), "create-note", "Created."),
-            accept,
-        )
+        .create(creation(&writer(), "create-note", "Created."), accept)
         .expect("the note");
     let state = service
-        .authoring_state(&NOTE_PLAN, &note(), None)
+        .authoring_state(&note(), None)
         .expect("authoring state");
     let (mut replica, block) = client(&service, &note(), &writer(), &state);
     let mut edited = replica.materialized_document("edit").expect("document");
@@ -440,16 +411,14 @@ fn an_edit_s_update_imported_as_a_new_document_is_refused_and_changes_nothing() 
             update.clone(),
         )
     };
-    service
-        .import(&NOTE_PLAN, edit(), accept)
-        .expect("the edit");
+    service.import(edit(), accept).expect("the edit");
     let held = stored(&service);
 
     let mut bootstrap = edit();
     bootstrap.exchange_mode = CollaborationExchangeMode::Bootstrap;
     bootstrap.base_frontier_base64 = String::new();
     let refused = service
-        .import(&NOTE_PLAN, bootstrap, accept)
+        .import(bootstrap, accept)
         .expect_err("the store holds the note");
 
     assert_eq!(

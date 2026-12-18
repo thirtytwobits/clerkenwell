@@ -296,23 +296,9 @@ async fn document_request<A: ProjectionHost + Send + 'static>(
         };
         let changed = if method == d::CREATE {
             let request: d::CreateRequest = serde_json::from_value(params).map_err(invalid)?;
-            d::create(
-                request,
-                caller.principal(),
-                |entity| {
-                    host.authoring_states()
-                        .and_then(|states| states.entity(entity))
-                        .ok_or_else(|| {
-                            ProjectionRefusal::new(
-                                ProjectionErrorCode::NotFound,
-                                "No collaborative entity has that name.",
-                                None,
-                            )
-                        })
-                },
-                store,
-                |target, candidate| host.validate_creation(target, candidate),
-            )
+            d::create(request, caller.principal(), store, |target, candidate| {
+                host.validate_creation(target, candidate)
+            })
         } else {
             let request: d::DeleteRequest = serde_json::from_value(params).map_err(invalid)?;
             d::delete(request, caller.principal(), store, |target| {

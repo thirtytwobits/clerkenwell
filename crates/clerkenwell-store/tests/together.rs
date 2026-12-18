@@ -9,14 +9,12 @@ use std::sync::{Arc, Mutex};
 
 use clerkenwell_store::testing::MemoryStorage;
 use clerkenwell_store::{CollaborationService, StoreError, StoreResult};
-use support::{create, edit, note, open, writer, NOTE_PLAN, POLICY};
+use support::{create, edit, note, open, writer, POLICY};
 
 /// The body of the note `resource_id` as `service` reads it, or `None` when
 /// it reads no such note.
 fn body(service: &CollaborationService, resource_id: &str) -> Option<String> {
-    let read = service
-        .read_document(&NOTE_PLAN, &note(resource_id))
-        .expect("read")?;
+    let read = service.read_document(&note(resource_id)).expect("read")?;
     Some(read.document["body"].as_str().expect("a body").to_owned())
 }
 
@@ -251,7 +249,7 @@ fn declared_writes_share_a_fence_and_retry_from_the_winning_versions() {
     });
     updated.unwrap();
     assert_eq!(runs.load(Ordering::SeqCst), 2);
-    let loaded = open(&storage).read_documents(&NOTE_PLAN, &docs).unwrap();
+    let loaded = open(&storage).read_documents(&docs).unwrap();
     assert_eq!(loaded[0].as_ref().unwrap().document["body"], "one!");
     assert_eq!(loaded[1].as_ref().unwrap().document["body"], "outside!");
 }

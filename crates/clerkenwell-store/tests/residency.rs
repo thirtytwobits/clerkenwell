@@ -9,7 +9,7 @@ use clerkenwell_store::{
     CollaborationStores, StoreError, StoreResult,
 };
 use serde_json::{json, Value};
-use support::{accept, client, key, operator, request, writer, NOTE_PLAN, PLANS, POLICY};
+use support::{accept, client, key, operator, request, writer, PLANS, POLICY};
 
 fn note(resource_id: &str) -> CollaborationDocumentId {
     CollaborationDocumentId::new("Note", resource_id)
@@ -29,7 +29,6 @@ fn service(port: &MemoryStorage) -> CollaborationService {
 fn bootstrap(service: &CollaborationService, resource_id: &str) {
     service
         .bootstrap(
-            &NOTE_PLAN,
             &note(resource_id),
             &json!({ "note_id": resource_id, "body": "Seeded.", "etag": "" }),
             accept,
@@ -45,7 +44,7 @@ fn edit(
     validate: impl Fn(&CollaborationCandidate<'_>) -> StoreResult<()>,
 ) -> StoreResult<String> {
     let state = service
-        .authoring_state(&NOTE_PLAN, &note("note-1"), None)
+        .authoring_state(&note("note-1"), None)
         .expect("authoring state");
     let (mut client, block) = client(service, &note("note-1"), &writer(), &state);
     let mut edited = client.materialized_document("edit").expect("document");
@@ -53,7 +52,6 @@ fn edit(
     client.replace_document(&edited).expect("edit");
     service
         .import(
-            &NOTE_PLAN,
             request(
                 &note("note-1"),
                 &writer(),
@@ -71,7 +69,7 @@ fn edit(
 
 fn body(service: &CollaborationService) -> Value {
     service
-        .detail(&NOTE_PLAN, &note("note-1"))
+        .detail(&note("note-1"))
         .expect("detail")
         .expect("a note")["body"]
         .clone()
@@ -83,12 +81,12 @@ fn a_document_read_again_is_served_without_reading_its_bytes() {
     let service = service(&port);
     bootstrap(&service, "note-1");
     let first = service
-        .authoring_state(&NOTE_PLAN, &note("note-1"), None)
+        .authoring_state(&note("note-1"), None)
         .expect("authoring state");
     let reads = port.reads();
 
     let again = service
-        .authoring_state(&NOTE_PLAN, &note("note-1"), None)
+        .authoring_state(&note("note-1"), None)
         .expect("authoring state");
     body(&service);
 
@@ -102,14 +100,13 @@ fn a_commit_is_served_to_the_next_read_as_it_was_accepted() {
     let service = service(&port);
     bootstrap(&service, "note-1");
     let before = service
-        .authoring_state(&NOTE_PLAN, &note("note-1"), None)
+        .authoring_state(&note("note-1"), None)
         .expect("authoring state");
 
     let etag = edit(&service, "Edited.", accept).expect("import");
 
     let after = service
         .authoring_state(
-            &NOTE_PLAN,
             &note("note-1"),
             Some(CollaborationHeld::Frontier(
                 &before.accepted_frontier_base64,
@@ -137,7 +134,7 @@ fn a_write_that_bypasses_the_service_is_seen_by_its_next_read() {
         assert_eq!(body(&reader), "Written elsewhere.");
         assert_eq!(
             reader
-                .authoring_state(&NOTE_PLAN, &note("note-1"), None)
+                .authoring_state(&note("note-1"), None)
                 .expect("authoring state")
                 .etag,
             etag
@@ -151,12 +148,12 @@ fn without_a_stamp_the_service_reads_the_bytes_and_keeps_what_they_match() {
     let service = service(&port);
     bootstrap(&service, "note-1");
     let first = service
-        .authoring_state(&NOTE_PLAN, &note("note-1"), None)
+        .authoring_state(&note("note-1"), None)
         .expect("authoring state");
     let reads = port.reads();
 
     let again = service
-        .authoring_state(&NOTE_PLAN, &note("note-1"), None)
+        .authoring_state(&note("note-1"), None)
         .expect("authoring state");
 
     assert!(port.reads() > reads);
@@ -169,7 +166,7 @@ fn a_refused_import_leaves_what_readers_are_served_unchanged() {
     let service = service(&port);
     bootstrap(&service, "note-1");
     let before = service
-        .authoring_state(&NOTE_PLAN, &note("note-1"), None)
+        .authoring_state(&note("note-1"), None)
         .expect("authoring state");
 
     let refused = edit(&service, "Refused.", |_| {
@@ -179,7 +176,7 @@ fn a_refused_import_leaves_what_readers_are_served_unchanged() {
     assert!(refused.is_err());
     assert_eq!(
         service
-            .authoring_state(&NOTE_PLAN, &note("note-1"), None)
+            .authoring_state(&note("note-1"), None)
             .expect("authoring state"),
         before
     );
@@ -197,10 +194,7 @@ fn a_deleted_document_is_no_longer_served() {
         .delete(&operator(), &note("note-1"))
         .expect("delete");
 
-    assert!(service
-        .detail(&NOTE_PLAN, &note("note-1"))
-        .expect("detail")
-        .is_none());
+    assert!(service.detail(&note("note-1")).expect("detail").is_none());
 }
 
 #[test]
@@ -294,13 +288,13 @@ fn a_read_document_and_its_summary_are_of_one_version() {
     let etag = edit(&service, "Read together.", accept).expect("import");
 
     let read = service
-        .read_document(&NOTE_PLAN, &note("note-1"))
+        .read_document(&note("note-1"))
         .expect("read")
         .expect("a document");
     assert_eq!(read.summary.etag, etag);
     assert_eq!(read.document["body"], "Read together.");
     assert_eq!(
         Some(read.document),
-        service.detail(&NOTE_PLAN, &note("note-1")).expect("detail")
+        service.detail(&note("note-1")).expect("detail")
     );
 }

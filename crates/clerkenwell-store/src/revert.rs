@@ -57,11 +57,7 @@ impl CollaborationService {
     ) -> Result<Option<ChangeCursor>, E> {
         let change = &revert.change;
         let document = CollaborationDocumentId::new(&change.entity, &change.resource_id);
-        let plan = self
-            .plans
-            .iter()
-            .find(|plan| plan.name == change.entity)
-            .ok_or_else(|| not_stored(&document))?;
+        let plan = self.plan(&document)?;
         let mut request = CollaborationImportRequest {
             document,
             schema_version: plan.schema_version,

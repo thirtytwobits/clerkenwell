@@ -32,7 +32,7 @@ fn seeded() -> CollaborationService {
         "notes",
     );
     service
-        .bootstrap(&NOTE_PLAN, &note(), &seed(), accept)
+        .bootstrap(&note(), &seed(), accept)
         .expect("bootstrap");
     service
 }
@@ -54,7 +54,7 @@ fn encode(bytes: &[u8]) -> String {
 /// replica without checking: what a re-seed leaves a client sending.
 fn reseeded_client_edit(service: &CollaborationService) -> CollaborationImportRequest {
     let state = service
-        .authoring_state(&NOTE_PLAN, &note(), None)
+        .authoring_state(&note(), None)
         .expect("authoring state");
     let history = testing::load(service, &note())
         .expect("a read")
@@ -105,7 +105,7 @@ fn conflict_kind(error: &StoreError) -> Option<&str> {
 fn assert_refused_unchanged(service: &CollaborationService, request: CollaborationImportRequest) {
     let before = service.summary(&note()).expect("summary");
     let refused = service
-        .import(&NOTE_PLAN, request, accept)
+        .import(request, accept)
         .expect_err("a history built apart from the store's");
     assert_eq!(refusal_code(&refused), Some("conflict"));
     assert_eq!(
@@ -114,10 +114,7 @@ fn assert_refused_unchanged(service: &CollaborationService, request: Collaborati
     );
     assert_eq!(service.summary(&note()).expect("summary"), before);
     assert_eq!(
-        service
-            .detail(&NOTE_PLAN, &note())
-            .expect("detail")
-            .expect("the note")["body"],
+        service.detail(&note()).expect("detail").expect("the note")["body"],
         "Seeded."
     );
 }
@@ -134,7 +131,7 @@ fn a_reseeded_clients_edit_fenced_on_the_stores_etag_is_refused() {
     let service = seeded();
     let mut request = reseeded_client_edit(&service);
     let etag = service
-        .authoring_state(&NOTE_PLAN, &note(), None)
+        .authoring_state(&note(), None)
         .expect("authoring state")
         .etag;
     request.fence = ImportFence::Etag(etag);
@@ -162,7 +159,7 @@ fn a_separately_built_history_sent_on_an_empty_base_is_refused() {
 fn an_edit_made_on_the_stores_history_is_still_accepted() {
     let service = seeded();
     let state = service
-        .authoring_state(&NOTE_PLAN, &note(), None)
+        .authoring_state(&note(), None)
         .expect("authoring state");
     let (mut replica, block) = client(&service, &note(), &writer(), &state);
     let mut edited = replica.materialized_document("edit").expect("document");
@@ -171,7 +168,6 @@ fn an_edit_made_on_the_stores_history_is_still_accepted() {
 
     service
         .import(
-            &NOTE_PLAN,
             request(
                 &note(),
                 &writer(),
@@ -186,10 +182,7 @@ fn an_edit_made_on_the_stores_history_is_still_accepted() {
         )
         .expect("an edit on the store's history");
     assert_eq!(
-        service
-            .detail(&NOTE_PLAN, &note())
-            .expect("detail")
-            .expect("the note")["body"],
+        service.detail(&note()).expect("detail").expect("the note")["body"],
         "Seeded. Edited online."
     );
 }

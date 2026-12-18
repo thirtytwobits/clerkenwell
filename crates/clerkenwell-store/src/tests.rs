@@ -158,10 +158,10 @@ fn initialise(
     let resource_id = seed["note_id"].as_str().expect("note ID").to_string();
     let document = CollaborationDocumentId::new("Note", resource_id);
     service
-        .bootstrap(&NOTE_PLAN, &document, &seed, accept)
+        .bootstrap(&document, &seed, accept)
         .expect("bootstrap collaboration document");
     let state = service
-        .authoring_state(&NOTE_PLAN, &document, None)
+        .authoring_state(&document, None)
         .expect("read collaboration document");
     (service, document, seed, state)
 }
@@ -230,10 +230,10 @@ fn concurrent_explicit_scalar_edits_block_until_rebased_resolution() {
     );
 
     let current = service
-        .authoring_state(&NOTE_PLAN, &document, None)
+        .authoring_state(&document, None)
         .expect("fresh accepted state");
     let accepted_document = service
-        .detail(&NOTE_PLAN, &document)
+        .detail(&document)
         .expect("current projection")
         .expect("current document");
     let resolved = edit_request(
@@ -247,7 +247,7 @@ fn concurrent_explicit_scalar_edits_block_until_rebased_resolution() {
     import(&service, resolved, &seed).expect("rebased explicit resolution");
     assert_eq!(
         service
-            .detail(&NOTE_PLAN, &document)
+            .detail(&document)
             .expect("resolved projection")
             .expect("resolved document")["title"],
         json!("Resolved Writer")
@@ -281,7 +281,7 @@ fn an_edit_refused_under_conflict_policy_is_accepted_once_rebased_on_what_the_re
         .data
         .expect("refusal data");
     let accepted = service
-        .authoring_state(&NOTE_PLAN, &document, None)
+        .authoring_state(&document, None)
         .expect("accepted state");
     assert_eq!(
         refusal["accepted_frontier_base64"],
@@ -325,7 +325,7 @@ fn an_edit_refused_under_conflict_policy_is_accepted_once_rebased_on_what_the_re
     import(&service, rebased, &seed).expect("the rebased edit is accepted");
     assert_eq!(
         service
-            .detail(&NOTE_PLAN, &document)
+            .detail(&document)
             .expect("accepted projection")
             .expect("accepted document")["title"],
         client
@@ -379,7 +379,7 @@ fn an_envelope_names_the_accepted_state_it_holds_by_the_etag_readers_are_given()
         .expect("read the note")
         .expect("the note");
     let read = service
-        .authoring_state(&NOTE_PLAN, &document, None)
+        .authoring_state(&document, None)
         .expect("authoring state");
 
     assert_eq!(stored.etag(), imported.etag);
@@ -435,7 +435,7 @@ fn import(
     request: CollaborationImportRequest,
     _seed: &Value,
 ) -> StoreResult<CollaborationImportResult> {
-    service.import(&NOTE_PLAN, request, accept)
+    service.import(request, accept)
 }
 
 #[test]
@@ -465,9 +465,9 @@ fn bootstrap_size_tracks_visible_state_while_the_checkpoint_retains_old_edits() 
             intent: None,
         };
         service
-            .import_update::<StoreError>(&NOTE_PLAN, id.clone(), &writer(), created, accept)
+            .import_update::<StoreError>(id.clone(), &writer(), created, accept)
             .unwrap();
-        let snapshot = service.authoring_state(&NOTE_PLAN, &id, None).unwrap();
+        let snapshot = service.authoring_state(&id, None).unwrap();
         let checkpoint = crate::testing::load(&service, &id).unwrap().unwrap();
         let snapshot_bytes = BASE64.decode(&snapshot.update_base64).unwrap();
         assert_eq!(
@@ -487,7 +487,7 @@ fn bootstrap_size_tracks_visible_state_while_the_checkpoint_retains_old_edits() 
             author.materialized_document("test").unwrap()
         );
         let delta = service
-            .authoring_state(&NOTE_PLAN, &id, Some(CollaborationHeld::Frontier(&initial)))
+            .authoring_state(&id, Some(CollaborationHeld::Frontier(&initial)))
             .unwrap();
         assert!(!delta.replaces_held);
         assert_eq!(delta.version, snapshot.version);
@@ -519,12 +519,9 @@ fn a_peer_holding_an_accepted_frontier_receives_only_the_operations_after_it() {
         json!("Errands"),
     );
     import(&service, later, &seed).expect("later edit");
-    let accepted = service
-        .authoring_state(&NOTE_PLAN, &document, None)
-        .unwrap();
+    let accepted = service.authoring_state(&document, None).unwrap();
     let delivered = service
         .authoring_state(
-            &NOTE_PLAN,
             &document,
             Some(CollaborationHeld::Frontier(&held.accepted_frontier_base64)),
         )
@@ -570,12 +567,9 @@ fn a_peer_holding_a_frontier_from_another_history_receives_every_operation_in_pl
     let storage = MemoryStorage::default();
     let (service, document, _seed, _) = initialise(&storage);
     let (_, _, _, foreign) = initialise(&MemoryStorage::default());
-    let accepted = service
-        .authoring_state(&NOTE_PLAN, &document, None)
-        .unwrap();
+    let accepted = service.authoring_state(&document, None).unwrap();
     let delivered = service
         .authoring_state(
-            &NOTE_PLAN,
             &document,
             Some(CollaborationHeld::Frontier(
                 &foreign.accepted_frontier_base64,
@@ -655,18 +649,16 @@ fn captured_text_consumption_preserves_later_edits_across_restart_and_retry() {
     };
     import(&service, prepared_request("later-text", replacement), &seed).unwrap();
     let request = prepared_request("captured-consumption", prepared);
-    let before = service
-        .authoring_state(&NOTE_PLAN, &document, None)
-        .unwrap();
+    let before = service.authoring_state(&document, None).unwrap();
     // Rejection must leave accepted text and the durable frontier untouched.
     assert!(service
-        .import(&NOTE_PLAN, request.clone(), |_| {
+        .import(request.clone(), |_| {
             Err(StoreError::invalid_request("Rejected test acceptance"))
         })
         .is_err());
     assert_eq!(
         service
-            .authoring_state(&NOTE_PLAN, &document, None)
+            .authoring_state(&document, None)
             .unwrap()
             .accepted_frontier_base64,
         before.accepted_frontier_base64
@@ -676,7 +668,7 @@ fn captured_text_consumption_preserves_later_edits_across_restart_and_retry() {
     let restarted = open_service(&storage);
     let retry = import(&restarted, request, &seed).unwrap();
     assert!(retry.duplicate);
-    let actual = restarted.detail(&NOTE_PLAN, &document).unwrap().unwrap();
+    let actual = restarted.detail(&document).unwrap().unwrap();
     assert_eq!(actual["body"], later);
     let mut expected = seed;
     expected["body"] = later.into();
@@ -814,7 +806,7 @@ fn a_fault_after_the_commit_leaves_the_new_generation_accepted() {
     assert!(import(&restarted, request, &seed).unwrap().duplicate);
     assert_eq!(read(), events);
     let materialized = service
-        .detail(&NOTE_PLAN, &document)
+        .detail(&document)
         .expect("materialize accepted generation")
         .expect("accepted detail");
     assert_eq!(materialized["body"], replacement);
@@ -875,11 +867,11 @@ fn two_services_over_one_store_serialise_concurrent_commits_and_converge() {
         ));
     }
     let converged_a = open_service(&storage)
-        .detail(&NOTE_PLAN, &document)
+        .detail(&document)
         .expect("writer A projection")
         .expect("writer A detail");
     let converged_b = writer_b
-        .detail(&NOTE_PLAN, &document)
+        .detail(&document)
         .expect("writer B projection")
         .expect("writer B detail");
     assert_eq!(converged_a, converged_b);
@@ -914,14 +906,14 @@ fn corruption_is_reported_and_checkpoint_repair_preserves_evidence() {
 
     let inspection = service.verify(&document);
     assert!(!inspection.valid);
-    assert!(service.detail(&NOTE_PLAN, &document).is_err());
+    assert!(service.detail(&document).is_err());
     service
         .repair(&operator(), &document, "checksum verification failed")
         .expect("repair from valid checkpoint");
     assert_eq!(storage.evidence(), vec![corrupt_bytes]);
     assert!(service.verify(&document).valid);
     assert!(service
-        .detail(&NOTE_PLAN, &document)
+        .detail(&document)
         .expect("materialize repaired checkpoint")
         .is_some());
 }
@@ -1082,16 +1074,14 @@ fn reads_leave_every_stored_byte_unchanged() {
     let before = (storage.envelopes(), storage.writes());
 
     for _ in 0..2 {
-        service.detail(&NOTE_PLAN, &document).expect("detail");
+        service.detail(&document).expect("detail");
         service
-            .authoring_state(&NOTE_PLAN, &document, None)
+            .authoring_state(&document, None)
             .expect("authoring state");
         service.load(&document).expect("load");
         service.summary(&document).expect("summary");
         service.summaries("Note").expect("summaries");
-        service
-            .read_document(&NOTE_PLAN, &document)
-            .expect("read document");
+        service.read_document(&document).expect("read document");
         service.inspect(None, None, None).expect("inspect");
         service.verify(&document);
         service
@@ -1203,7 +1193,7 @@ fn an_etag_fenced_import_of_the_current_read_commits() {
     import(&service, request, &seed).expect("the read is current");
 
     assert_eq!(
-        service.detail(&NOTE_PLAN, &document).unwrap().unwrap()["body"],
+        service.detail(&document).unwrap().unwrap()["body"],
         replacement
     );
 }
@@ -1231,9 +1221,7 @@ fn an_etag_fenced_import_of_a_superseded_read_is_refused_and_changes_nothing() {
 
     assert_eq!(error.kind, StoreErrorKind::Conflict);
     let data = error.data.expect("the refusal carries data");
-    let accepted = service
-        .authoring_state(&NOTE_PLAN, &document, None)
-        .unwrap();
+    let accepted = service.authoring_state(&document, None).unwrap();
     assert_eq!(data["conflict_kind"], "collaboration_revision");
     assert_eq!(data["expected_etag"], json!(state.etag));
     assert_eq!(data["current_etag"], json!(accepted.etag));
@@ -1451,18 +1439,15 @@ fn shifting_a_positional_list_attributes_changes_to_the_selected_descendant() {
         {"name":"first","meta":{"same":"stable","changed":"before","removed":null}},
         {"name":"second","meta":{"same":"stable","changed":"after","added":null}}
     ]});
-    service
-        .bootstrap(&ATTACHMENTS, &doc, &seed, accept)
-        .unwrap();
+    service.bootstrap(&doc, &seed, accept).unwrap();
     let initial = service.watch(&doc, None).unwrap().cursor().clone();
-    let mut read = service.read_document(&ATTACHMENTS, &doc).unwrap().unwrap();
+    let mut read = service.read_document(&doc).unwrap().unwrap();
     read.document["attachments"]
         .as_array_mut()
         .unwrap()
         .remove(0);
     let shift = service
         .edit(
-            &ATTACHMENTS,
             CollaborationDocumentEdit {
                 document: doc.clone(),
                 edited: read.document,

@@ -8,7 +8,6 @@
 use std::collections::BTreeMap;
 
 use clerkenwell_events::{ChangeCursor, Principal};
-use clerkenwell_schema::GeneratedCollaborationEntitySpec;
 use clerkenwell_store::{
     CollaborationCandidate, CollaborationDocumentCreation, CollaborationDocumentDeletion,
     CollaborationDocumentId, CollaborationService, StoreError,
@@ -118,23 +117,19 @@ pub struct DocumentChanged {
 }
 
 /// Creates the document `request` names as `actor`, and answers with the
-/// change the store journalled. `plan` gives the plan of the request's
-/// entity. `store` routes the request to the store that keeps the document,
+/// change the store journalled. `store` routes the request to the store that keeps the document,
 /// once `actor` may write it. `validate` judges the document the creation
 /// would leave. A document the store holds is refused as
 /// `collaboration_document_exists`.
 pub fn create<E: From<StoreError>>(
     request: CreateRequest,
     actor: &Principal,
-    plan: impl FnOnce(&str) -> Result<&'static GeneratedCollaborationEntitySpec, E>,
     store: impl FnOnce(&DocumentTarget) -> Result<CollaborationService, E>,
     validate: impl Fn(&DocumentTarget, &CollaborationCandidate<'_>) -> Result<(), E>,
 ) -> Result<DocumentChanged, E> {
     let target = request.target();
-    let plan = plan(&target.entity)?;
     let service = store(&target)?;
     let created = service.create(
-        plan,
         CollaborationDocumentCreation {
             document: target.document(),
             operation_id: request.operation_id,

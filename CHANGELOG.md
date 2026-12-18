@@ -32,6 +32,12 @@
   `collaboration_storage_conformance!` runs the rules of `conformance::inspection`.
   `clerkenwell_doc::named_blobs` is removed. A document is created from a writer's history by an
   import in `Bootstrap` mode.
+- `CollaborationService` reads and writes each document under the plan of its entity.
+  `read_document`, `read_documents`, `detail`, `authoring_state`, `text_anchor`,
+  `resolve_text_anchor`, `bootstrap`, `migrate`, `create`, `edit`, `edit_text`, `import` and
+  `import_update` do not take a plan, and `clerkenwell_session::documents::create` does not
+  take a lookup of one. A document of an entity none of the service's plans names is refused
+  as `collaboration_document_not_found`.
 - `clerkenwell-rpc` holds the projection server: `ProjectionServer`, `RpcFailure`,
   `ServerStopping` and the wire-protocol record move to it from `clerkenwell-axum`.
   `ProjectionServer::admit` and `Admission::serve` replace `ProjectionServer::try_serve_frames`.

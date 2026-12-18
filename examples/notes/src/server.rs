@@ -109,7 +109,7 @@ impl NotesServer {
         for summary in self.service.summaries(NOTE.name).map_err(refused)? {
             if let Some(read) = self
                 .service
-                .read_document(NOTE, &summary.document)
+                .read_document(&summary.document)
                 .map_err(refused)?
             {
                 let row = json!({
@@ -138,7 +138,6 @@ impl NotesServer {
         let created = self
             .service
             .create(
-                NOTE,
                 CollaborationDocumentCreation {
                     document: note(&note_id),
                     operation_id: format!("create-{note_id}"),
@@ -164,7 +163,7 @@ impl NotesServer {
         let note_id = params.note_id.clone();
         let imported = self
             .service
-            .import_update(NOTE, note(&note_id), principal, params, validate)
+            .import_update(note(&note_id), principal, params, validate)
             .map_err(refused)?;
         Ok(ReplicaUpdateResult::acknowledging(note_id, imported))
     }

@@ -656,12 +656,11 @@ async fn the_note_list_follows_store_changes_and_deletions() {
     let service = server.application().service();
     let document = CollaborationDocumentId::new(NOTE.name, &id);
     let change = |operation: &str, field: &str, value: &str| {
-        let read = service.read_document(NOTE, &document).unwrap().unwrap();
+        let read = service.read_document(&document).unwrap().unwrap();
         let mut edited = read.document;
         edited[field] = json!(value);
         service
             .edit(
-                NOTE,
                 clerkenwell_store::CollaborationDocumentEdit {
                     document: document.clone(),
                     operation_id: operation.into(),

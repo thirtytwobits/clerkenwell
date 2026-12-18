@@ -168,13 +168,13 @@ impl Notes {
     /// The accepted note.
     pub fn read(&self) -> Result<Value> {
         self.service
-            .detail(NOTE, &self.note)?
+            .detail(&self.note)?
             .ok_or_else(|| StoreError::not_found(format!("No note {NOTE_ID}.")).into())
     }
 
     /// `actor`'s writer, holding the note as accepted now.
     pub fn writer(&self, actor: Principal) -> Result<Writer> {
-        let read = self.service.authoring_state(NOTE, &self.note, None)?;
+        let read = self.service.authoring_state(&self.note, None)?;
         let replica = CollaborationReplica::from_versioned_update_base64(
             NOTE,
             read.schema_version,
@@ -221,7 +221,6 @@ impl Notes {
             .replica
             .export_incremental_update_base64(&writer.base_frontier)?;
         Ok(self.service.import(
-            NOTE,
             CollaborationImportRequest {
                 document: self.note.clone(),
                 schema_version: NOTE.schema_version,
@@ -254,7 +253,7 @@ pub fn create_note(clock: WallClock) -> Result<Notes> {
         "notes",
     );
     let note = CollaborationDocumentId::new(NOTE.name, NOTE_ID);
-    service.bootstrap(NOTE, &note, &seed(), validate)?;
+    service.bootstrap(&note, &seed(), validate)?;
     Ok(Notes { service, note })
 }
 
