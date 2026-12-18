@@ -41,29 +41,6 @@ impl HistoryNode {
             skip: None,
         }
     }
-
-    /// This node as a store named `source` journals it: its event names
-    /// `source`, and each link it holds names the node at the link's
-    /// sequence by that node's digest in `digests`, which holds the digest of
-    /// each earlier node of the journal, oldest first. `None` when a link
-    /// is to no earlier node.
-    fn journalled_by(&self, source: &str, digests: &[[u8; 32]]) -> Option<Self> {
-        let sequence = self.event.data.sequence;
-        let before = sequence.checked_sub(1)?;
-        let at = |sequence: u64| {
-            let index = usize::try_from(sequence.checked_sub(1)?).ok()?;
-            digests.get(index).copied()
-        };
-        let mut node = self.clone();
-        node.event.source = source.to_owned();
-        if self.previous.is_some() {
-            node.previous = Some(at(before)?);
-        }
-        if self.skip.is_some() {
-            node.skip = Some(at(sequence & before)?);
-        }
-        Some(node)
-    }
 }
 
 /// The checkpoint a deletion removed, with the principal each of its peers
@@ -117,40 +94,6 @@ fn encoding(error: serde_json::Error) -> StoreError {
     StoreError::internal(error.to_string())
 }
 
-/// `bytes`, the envelope or the tombstone of `doc` kept at `source`, with
-/// `head` as the head of the journal they hold.
-pub(super) fn with_head(
-    doc: &CollaborationDocumentId,
-    source: &str,
-    bytes: &[u8],
-    head: HistoryNode,
-) -> StoreResult<Vec<u8>> {
-    if let Ok(tombstone) = serde_json::from_slice::<Tombstone>(bytes) {
-        return serde_json::to_vec(&Tombstone {
-            deleted_history: head,
-            ..tombstone
-        })
-        .map_err(encoding);
-    }
-    let mut envelope = parse_envelope(Some(doc), source, bytes)?;
-    envelope.history = Some(head);
-    encode_envelope(&envelope)
-}
-
-/// What stored bytes say of themselves, as an envelope or as a tombstone: the
-/// document they are of, and the head of its journal when they hold one.
-/// `None` when the bytes are neither.
-pub(super) fn identify(bytes: &[u8]) -> Option<(CollaborationDocumentId, Option<HistoryNode>)> {
-    if let Ok(tombstone) = serde_json::from_slice::<Tombstone>(bytes) {
-        let data = &tombstone.deleted_history.event.data;
-        let document = CollaborationDocumentId::new(&data.entity, &data.resource_id);
-        return Some((document, Some(tombstone.deleted_history)));
-    }
-    let envelope = decode_envelope(bytes).ok()?;
-    let document = CollaborationDocumentId::new(&envelope.entity, &envelope.resource_id);
-    Some((document, envelope.history))
-}
-
 /// Why a journal lacks a block one of its links names.
 pub(super) enum BlockFault {
     /// The storage does not hold the block.
@@ -173,16 +116,6 @@ impl BlockFault {
             Self::Unreadable(error) | Self::Corrupt(error) => error,
         }
     }
-}
-
-/// The part of a journal one store holds and another lacks.
-#[derive(Default)]
-pub(super) struct JournalSince {
-    /// Each block the other store lacks, under its digest, oldest first.
-    pub blocks: Vec<HistoryBlock>,
-    /// The position of each event the other store's journal lacks, oldest
-    /// first.
-    pub events: Vec<JournalPosition>,
 }
 
 /// One bounded page through a fixed upper cursor.
@@ -445,39 +378,6 @@ impl Journals<'_> {
         Ok(())
     }
 
-    /// What `doc`'s journal under `head` holds that a store whose journal of
-    /// `doc` ends at the event `known` lacks: every event after `known`, and
-    /// the block of `known` and of each event after it but the head's, which
-    /// an envelope holds. With no `known`, or one this journal does not
-    /// hold, that is the whole journal.
-    pub(super) fn journal_since(
-        self,
-        doc: &CollaborationDocumentId,
-        head: &HistoryNode,
-        known: Option<&ChangeEvent>,
-    ) -> StoreResult<JournalSince> {
-        let mut since = JournalSince::default();
-        if known == Some(&head.event) {
-            return Ok(since);
-        }
-        self.validate_node(doc, head)?;
-        since.events.push(JournalPosition::of(&head.event));
-        let (mut link, mut sequence) = (head.previous, head.event.data.sequence);
-        while let Some(digest) = link {
-            sequence -= 1;
-            let (bytes, node) = self.read_block(doc, digest, sequence)?;
-            since.blocks.push((digest, bytes));
-            if known == Some(&node.event) {
-                break;
-            }
-            since.events.push(JournalPosition::of(&node.event));
-            link = node.previous;
-        }
-        since.blocks.reverse();
-        since.events.reverse();
-        Ok(since)
-    }
-
     /// The content address at an earlier sequence of this fixed head.
     pub(super) fn ancestor_link(
         self,
@@ -556,15 +456,6 @@ impl CollaborationService {
         self.journals().previous(doc, node)
     }
 
-    pub(super) fn journal_since(
-        &self,
-        doc: &CollaborationDocumentId,
-        head: &HistoryNode,
-        known: Option<&ChangeEvent>,
-    ) -> StoreResult<JournalSince> {
-        self.journals().journal_since(doc, head, known)
-    }
-
     fn seek(
         &self,
         doc: &CollaborationDocumentId,
@@ -616,32 +507,6 @@ impl CollaborationService {
         accepted: Option<(&str, u64)>,
     ) -> StoreResult<()> {
         self.journals().validate_live_head(doc, node, accepted)
-    }
-
-    /// `doc`'s journal under `head` as a store named `source` journals it:
-    /// each event names `source` as its source, and is otherwise the event
-    /// this store holds. Returns the head of that journal, with each of its
-    /// other blocks and the position of each of its events, oldest first.
-    pub(super) fn journal_as(
-        &self,
-        doc: &CollaborationDocumentId,
-        head: &HistoryNode,
-        source: &str,
-    ) -> StoreResult<(HistoryNode, JournalSince)> {
-        let mut journal = self.journal_since(doc, head, None)?;
-        let mut digests = Vec::with_capacity(journal.blocks.len());
-        let journalled = |node: &HistoryNode, digests: &[[u8; 32]]| {
-            node.journalled_by(source, digests)
-                .ok_or_else(|| corrupt_state(doc, "invalid journal index"))
-        };
-        for (digest, bytes) in &mut journal.blocks {
-            let node: HistoryNode =
-                serde_json::from_slice(bytes).map_err(|e| corrupt_state(doc, e.to_string()))?;
-            *bytes = serde_json::to_vec(&journalled(&node, &digests)?).map_err(encoding)?;
-            *digest = Sha256::digest(&*bytes).into();
-            digests.push(*digest);
-        }
-        Ok((journalled(head, &digests)?, journal))
     }
 
     fn first_generation(

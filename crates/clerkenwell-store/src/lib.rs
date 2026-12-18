@@ -31,22 +31,12 @@
 mod change_log;
 pub mod clock;
 pub use clock::{Pause, WallClock};
-mod copy;
-mod digest;
-pub use digest::StoreDigest;
 #[cfg(any(test, feature = "conformance"))]
 pub mod conformance;
 pub use change_log::{StoreChange, StoreWatch};
 mod envelope;
 mod history;
 pub use history::{ChangePage, DocumentWatch};
-mod blobs;
-pub use blobs::{BlobNaming, NamedBlob};
-mod merge;
-pub use merge::{
-    DifferingDocument, DocumentDifference, HeldDocument, MergeReport, MergedDocument, NewerChanges,
-    Unmerged, UnmergedDocument,
-};
 mod error;
 mod peers;
 mod proposals;
@@ -58,7 +48,6 @@ mod revert;
 mod several;
 mod soundness;
 pub use revert::CollaborationRevert;
-pub use soundness::{DocumentFault, JournalBlock, UnsoundDocument};
 mod version;
 
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
@@ -968,9 +957,6 @@ pub struct CollaborationService {
     source: Arc<str>,
     residency: Arc<Residency>,
     journal_wake: tokio::sync::watch::Sender<()>,
-    /// What the service keeps to report the store's digest, once it has
-    /// reported one.
-    digests: Arc<std::sync::Mutex<Option<digest::KeptDigests>>>,
     presence: Arc<RwLock<proposals::Presence>>,
     traceparent: Option<String>,
     #[cfg(test)]
@@ -1191,7 +1177,6 @@ impl CollaborationService {
             clock,
             pause: Pause::default(),
             journal_wake: tokio::sync::watch::channel(()).0,
-            digests: Default::default(),
             presence: Default::default(),
             traceparent: None,
             residency: Arc::new(Residency::new(counters.clone())),
@@ -1973,15 +1958,6 @@ impl CollaborationService {
                     .collect(),
             }
         }))
-    }
-
-    /// Reads the complete accepted operations, version and etag together for store replication.
-    pub fn checkpoint(
-        &self,
-        plan: &'static GeneratedCollaborationEntitySpec,
-        document: &CollaborationDocumentId,
-    ) -> StoreResult<CollaborationAuthoringState> {
-        self.read_authoring_state(plan, document, None, true)
     }
 
     /// The accepted state for a peer that holds what `held` names, or
@@ -3484,60 +3460,7 @@ impl CollaborationService {
             document: &materialized,
             accepted: None,
         })?;
-        let seeded = self.seed(plan, document, None, accepted_update, &materialized)?;
-        Ok(CollaborationDocumentSummary::of(&seeded))
-    }
-
-    /// Creates `document` holding the history `update_base64` is, made by
-    /// the service itself, and returns what the document is either way.
-    /// `incarnation` names the history when it was read from another store
-    /// that holds it; `None` gives the document a new one.
-    pub fn bootstrap_update<E: From<StoreError>>(
-        &self,
-        plan: &'static GeneratedCollaborationEntitySpec,
-        document: &CollaborationDocumentId,
-        schema_version: u32,
-        update_base64: &str,
-        incarnation: Option<&str>,
-        validate: impl Fn(&CollaborationCandidate<'_>) -> Result<(), E>,
-    ) -> Result<CollaborationDocumentSummary, E> {
-        if let Some(current) = self.read_envelope(document)? {
-            return Ok(CollaborationDocumentSummary::of(&current));
-        }
-        if incarnation.is_some_and(|incarnation| incarnation.trim().is_empty()) {
-            return Err(StoreError::invalid_request(
-                "A collaboration incarnation must not be empty.",
-            )
-            .with_data(serde_json::json!({
-                "code": "invalid_collaboration_incarnation",
-                "entity": document.entity,
-                "resource_id": document.resource_id,
-            }))
-            .into());
-        }
-        let authoring =
-            CollaborationReplica::from_versioned_update_base64(plan, schema_version, update_base64)
-                .map_err(|error| replica_error(document, error))?;
-        let accepted_update = BASE64
-            .decode(update_base64)
-            .map_err(|error| StoreError::invalid_request(error.to_string()))?;
-        CollaborationReplica::require_untrimmed_update(&accepted_update)
-            .map_err(|error| replica_error(document, error))?;
-        let etag = collaboration_etag(&accepted_update);
-        let materialized = authoring
-            .materialized_document(&etag)
-            .map_err(|error| replica_error(document, error))?;
-        validate(&CollaborationCandidate {
-            document: &materialized,
-            accepted: None,
-        })?;
-        let seeded = self.seed(
-            plan,
-            document,
-            incarnation.map(str::to_owned),
-            accepted_update,
-            &materialized,
-        )?;
+        let seeded = self.seed(plan, document, accepted_update, &materialized)?;
         Ok(CollaborationDocumentSummary::of(&seeded))
     }
 
@@ -3639,13 +3562,11 @@ impl CollaborationService {
 
     /// Stores `accepted_update` as the first checkpoint of a document that
     /// has none, made by the service itself, and returns the document as the
-    /// service holds it either way. `incarnation` names the history the
-    /// update is; `None` mints one.
+    /// service holds it either way, under a new incarnation.
     fn seed(
         &self,
         plan: &'static GeneratedCollaborationEntitySpec,
         document: &CollaborationDocumentId,
-        incarnation: Option<String>,
         accepted_update: Vec<u8>,
         materialized: &Value,
     ) -> StoreResult<Arc<Resident>> {
@@ -3661,7 +3582,7 @@ impl CollaborationService {
                 CollaborationCommit {
                     accepter: None,
                     document: document.clone(),
-                    incarnation: incarnation.clone(),
+                    incarnation: None,
                     schema_version: plan.schema_version,
                     operation_id: operation_id.clone(),
                     actor: self.system(),

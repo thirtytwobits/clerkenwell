@@ -7,10 +7,6 @@ field clerkenwell_store::AttributedOperation::actor: Principal
 field clerkenwell_store::AttributedOperation::intent: Option<String>
 field clerkenwell_store::AttributedOperation::operation_id: String
 field clerkenwell_store::AttributedOperation::sequence: u64
-enum clerkenwell_store::BlobNaming
-derive clerkenwell_store::BlobNaming: Clone, Copy, Debug, Eq, PartialEq
-variant clerkenwell_store::BlobNaming::Accepted
-variant clerkenwell_store::BlobNaming::History
 struct clerkenwell_store::ChangePage
 derive clerkenwell_store::ChangePage: Clone, Debug, Deserialize, JsonSchema, Serialize
 field clerkenwell_store::ChangePage::more: bool
@@ -178,21 +174,14 @@ fn clerkenwell_store::CollaborationService::audit(&self, query: &CollaborationAu
 fn clerkenwell_store::CollaborationService::authoring_state(&self, plan: &'static GeneratedCollaborationEntitySpec, document: &CollaborationDocumentId, held: Option<CollaborationHeld<'_>>) -> StoreResult<CollaborationAuthoringState>
 fn clerkenwell_store::CollaborationService::blame(&self, doc: &CollaborationDocumentId, path: &[ChangeSegment], at: Option<&ChangeCursor>) -> StoreResult<Option<ChangeEvent>>
 fn clerkenwell_store::CollaborationService::bootstrap<E: From<StoreError>>(&self, plan: &'static GeneratedCollaborationEntitySpec, document: &CollaborationDocumentId, seed: &Value, validate: impl Fn(&CollaborationCandidate<'_>) -> Result<(), E>) -> Result<CollaborationDocumentSummary, E>
-fn clerkenwell_store::CollaborationService::bootstrap_update<E: From<StoreError>>(&self, plan: &'static GeneratedCollaborationEntitySpec, document: &CollaborationDocumentId, schema_version: u32, update_base64: &str, incarnation: Option<&str>, validate: impl Fn(&CollaborationCandidate<'_>) -> Result<(), E>) -> Result<CollaborationDocumentSummary, E>
 fn clerkenwell_store::CollaborationService::change(&self, at: &ChangeCursor) -> StoreResult<ChangeEvent>
 fn clerkenwell_store::CollaborationService::change_log(&self, after: Option<&StoreCursor>, limit: NonZeroUsize) -> StoreResult<Vec<StoreChange>>
 fn clerkenwell_store::CollaborationService::changes(&self) -> &ChangeFeed
-fn clerkenwell_store::CollaborationService::checkpoint(&self, plan: &'static GeneratedCollaborationEntitySpec, document: &CollaborationDocumentId) -> StoreResult<CollaborationAuthoringState>
-fn clerkenwell_store::CollaborationService::compare(&self, copy: &dyn CollaborationStoragePort) -> StoreResult<Vec<DifferingDocument>>
-fn clerkenwell_store::CollaborationService::copy_as(&self, target: &dyn CollaborationStoragePort, name: &str) -> StoreResult<()>
-fn clerkenwell_store::CollaborationService::copy_to(&self, target: &dyn CollaborationStoragePort, after: Option<&StoreCursor>) -> StoreResult<StoreCursor>
 fn clerkenwell_store::CollaborationService::counters(&self) -> CollaborationRuntimeCountersSnapshot
 fn clerkenwell_store::CollaborationService::create<E: From<StoreError>>(&self, plan: &'static GeneratedCollaborationEntitySpec, creation: CollaborationDocumentCreation, validate: impl Fn(&CollaborationCandidate<'_>) -> Result<(), E>) -> Result<CollaborationImportResult, E>
 fn clerkenwell_store::CollaborationService::delete(&self, actor: &Principal, document: &CollaborationDocumentId) -> StoreResult<Option<CollaborationDeletion>>
 fn clerkenwell_store::CollaborationService::delete_document(&self, deletion: CollaborationDocumentDeletion) -> StoreResult<Option<CollaborationDeletion>>
 fn clerkenwell_store::CollaborationService::detail(&self, plan: &'static GeneratedCollaborationEntitySpec, document: &CollaborationDocumentId) -> StoreResult<Option<Value>>
-fn clerkenwell_store::CollaborationService::digest(&self) -> StoreResult<StoreDigest>
-fn clerkenwell_store::CollaborationService::digest_of_storage(&self) -> StoreResult<String>
 fn clerkenwell_store::CollaborationService::discard_audit_before(&self, cutoff: SystemTime) -> StoreResult<usize>
 fn clerkenwell_store::CollaborationService::edit<E: From<StoreError>>(&self, plan: &'static GeneratedCollaborationEntitySpec, edit: CollaborationDocumentEdit, validate: impl Fn(&CollaborationCandidate<'_>) -> Result<(), E>) -> Result<CollaborationImportResult, E>
 fn clerkenwell_store::CollaborationService::edit_text<E: From<StoreError>>(&self, plan: &'static GeneratedCollaborationEntitySpec, edit: CollaborationTextEdit, validate: impl Fn(&CollaborationCandidate<'_>) -> Result<(), E>) -> Result<CollaborationImportResult, E>
@@ -203,9 +192,7 @@ fn clerkenwell_store::CollaborationService::import<E: From<StoreError>>(&self, p
 fn clerkenwell_store::CollaborationService::import_update<E: From<StoreError>>(&self, plan: &'static GeneratedCollaborationEntitySpec, document: CollaborationDocumentId, actor: &Principal, update: impl Into<CollaborationImportUpdate>, validate: impl Fn(&CollaborationCandidate<'_>) -> Result<(), E>) -> Result<CollaborationImportResult, E>
 fn clerkenwell_store::CollaborationService::initialise_history(&self, doc: &CollaborationDocumentId) -> StoreResult<()>
 fn clerkenwell_store::CollaborationService::inspect(&self, entity: Option<&str>, resource_id: Option<&str>, limit: Option<usize>) -> StoreResult<(Vec<CollaborationDocumentInspection>, bool)>
-fn clerkenwell_store::CollaborationService::merge<E: From<StoreError>>(&self, copy: &dyn CollaborationStoragePort, merger: &Principal, validate: impl Fn(&CollaborationDocumentId, &CollaborationCandidate<'_>) -> Result<(), E>) -> Result<MergeReport<E>, E>
 fn clerkenwell_store::CollaborationService::migrate<E: From<StoreError>>(&self, plan: &'static GeneratedCollaborationEntitySpec, document: &CollaborationDocumentId, from_schema_version: u32, migrated_update_base64: &str, validate: impl Fn(&CollaborationCandidate<'_>) -> Result<(), E>) -> Result<CollaborationDocumentSummary, E>
-fn clerkenwell_store::CollaborationService::named_blobs(&self, after: Option<(&CollaborationDocumentId, &BlobRef)>, limit: usize) -> StoreResult<Vec<NamedBlob>>
 fn clerkenwell_store::CollaborationService::new(storage: impl CollaborationStoragePort + 'static, plans: &'static [GeneratedCollaborationEntitySpec], policy: CommitPolicy, key: PeerKey, clock: WallClock, source: impl Into<String>) -> Self
 fn clerkenwell_store::CollaborationService::proposal(&self, doc: &CollaborationDocumentId, id: &str) -> StoreResult<Proposal>
 fn clerkenwell_store::CollaborationService::proposals(&self, doc: &CollaborationDocumentId) -> StoreResult<Vec<Proposal>>
@@ -226,7 +213,6 @@ fn clerkenwell_store::CollaborationService::summary(&self, document: &Collaborat
 fn clerkenwell_store::CollaborationService::text_anchor(&self, plan: &'static GeneratedCollaborationEntitySpec, document: &CollaborationDocumentId, field_path: &str, identities: &HashMap<String, String>, offset: usize, affinity: TextAffinity) -> StoreResult<String>
 fn clerkenwell_store::CollaborationService::together<T, E: From<StoreError>>(&self, work: impl Fn(&CollaborationService) -> Result<T, E>) -> Result<T, E>
 fn clerkenwell_store::CollaborationService::verify(&self, document: &CollaborationDocumentId) -> CollaborationDocumentInspection
-fn clerkenwell_store::CollaborationService::verify_storage(&self) -> StoreResult<Vec<UnsoundDocument>>
 fn clerkenwell_store::CollaborationService::watch(&self, doc: &CollaborationDocumentId, after: Option<&ChangeCursor>) -> StoreResult<DocumentWatch>
 fn clerkenwell_store::CollaborationService::watch_proposals(&self, doc: &CollaborationDocumentId) -> StoreResult<ProposalWatch>
 fn clerkenwell_store::CollaborationService::watch_store(&self, after: Option<&StoreCursor>) -> StoreResult<StoreWatch>
@@ -285,21 +271,6 @@ field clerkenwell_store::CommitPolicy::attempts: NonZeroU32
 field clerkenwell_store::CommitPolicy::backoff: Duration
 field clerkenwell_store::CommitPolicy::proposals: ProposalPolicy
 field clerkenwell_store::CommitPolicy::retained_operations: usize
-struct clerkenwell_store::DifferingDocument
-derive clerkenwell_store::DifferingDocument: Clone, Debug, Eq, PartialEq
-field clerkenwell_store::DifferingDocument::difference: DocumentDifference
-field clerkenwell_store::DifferingDocument::document: CollaborationDocumentId
-enum clerkenwell_store::DocumentDifference
-derive clerkenwell_store::DocumentDifference: Clone, Debug, Eq, PartialEq
-variant clerkenwell_store::DocumentDifference::Held { store: HeldDocument, copy: HeldDocument, newer: NewerChanges }
-variant clerkenwell_store::DocumentDifference::Unreadable
-enum clerkenwell_store::DocumentFault
-derive clerkenwell_store::DocumentFault: Clone, Debug, Eq, PartialEq, Serialize
-variant clerkenwell_store::DocumentFault::BlockCorrupt(JournalBlock)
-variant clerkenwell_store::DocumentFault::BlockMissing(JournalBlock)
-variant clerkenwell_store::DocumentFault::BlockUnreadable(JournalBlock)
-variant clerkenwell_store::DocumentFault::EnvelopeCorrupt
-variant clerkenwell_store::DocumentFault::EnvelopeUnreadable
 struct clerkenwell_store::DocumentPresence { .. }
 derive clerkenwell_store::DocumentPresence: Debug
 impl Drop for clerkenwell_store::DocumentPresence
@@ -317,20 +288,11 @@ impl<'a> fn clerkenwell_store::EnvelopeWrite::expected(&self) -> Option<&'a str>
 impl<'a> fn clerkenwell_store::EnvelopeWrite::history(&self) -> &'a [HistoryBlock]
 impl<'a> fn clerkenwell_store::EnvelopeWrite::logged(&self) -> Vec<Option<JournalPosition>>
 impl<'a> fn clerkenwell_store::EnvelopeWrite::validate_history(writes: &[Self]) -> StoreResult<()>
-enum clerkenwell_store::HeldDocument
-derive clerkenwell_store::HeldDocument: Clone, Debug, Eq, PartialEq
-variant clerkenwell_store::HeldDocument::Absent
-variant clerkenwell_store::HeldDocument::Deleted { incarnation: String }
-variant clerkenwell_store::HeldDocument::Live { incarnation: String }
 type clerkenwell_store::HistoryBlock = ([u8; 32], Vec<u8>)
 enum clerkenwell_store::ImportFence
 derive clerkenwell_store::ImportFence: Clone, Debug, Eq, PartialEq
 variant clerkenwell_store::ImportFence::Etag(String)
 variant clerkenwell_store::ImportFence::Frontier
-struct clerkenwell_store::JournalBlock
-derive clerkenwell_store::JournalBlock: Clone, Debug, Eq, PartialEq, Serialize
-field clerkenwell_store::JournalBlock::digest: String
-field clerkenwell_store::JournalBlock::sequence: u64
 struct clerkenwell_store::JournalPosition
 derive clerkenwell_store::JournalPosition: Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize
 field clerkenwell_store::JournalPosition::generation: u64
@@ -341,26 +303,6 @@ derive clerkenwell_store::LoggedChange: Clone, Debug, Eq, PartialEq
 field clerkenwell_store::LoggedChange::document: CollaborationDocumentId
 field clerkenwell_store::LoggedChange::position: Option<JournalPosition>
 field clerkenwell_store::LoggedChange::sequence: u64
-struct clerkenwell_store::MergeReport<E>
-derive clerkenwell_store::MergeReport: Debug
-field clerkenwell_store::MergeReport::merged: Vec<MergedDocument>
-field clerkenwell_store::MergeReport::unmerged: Vec<UnmergedDocument<E>>
-struct clerkenwell_store::MergedDocument
-derive clerkenwell_store::MergedDocument: Clone, Debug, Eq, PartialEq
-field clerkenwell_store::MergedDocument::change: Option<ChangeCursor>
-field clerkenwell_store::MergedDocument::document: CollaborationDocumentId
-struct clerkenwell_store::NamedBlob
-derive clerkenwell_store::NamedBlob: Clone, Debug, Eq, PartialEq
-field clerkenwell_store::NamedBlob::blob: BlobRef
-field clerkenwell_store::NamedBlob::document: CollaborationDocumentId
-field clerkenwell_store::NamedBlob::naming: BlobNaming
-enum clerkenwell_store::NewerChanges
-derive clerkenwell_store::NewerChanges: Clone, Copy, Debug, Eq, PartialEq
-variant clerkenwell_store::NewerChanges::Both
-variant clerkenwell_store::NewerChanges::Copy
-variant clerkenwell_store::NewerChanges::Neither
-variant clerkenwell_store::NewerChanges::Store
-variant clerkenwell_store::NewerChanges::Unrelated
 const clerkenwell_store::PEER_INDEX_BITS: u32
 const clerkenwell_store::PEER_KEY_MIN_BYTES: usize
 struct clerkenwell_store::Pause { .. }
@@ -410,10 +352,6 @@ derive clerkenwell_store::StoreChange: Clone, Debug, Deserialize, Eq, JsonSchema
 field clerkenwell_store::StoreChange::change: Option<ChangeCursor>
 field clerkenwell_store::StoreChange::cursor: StoreCursor
 field clerkenwell_store::StoreChange::document: CollaborationDocumentId
-struct clerkenwell_store::StoreDigest
-derive clerkenwell_store::StoreDigest: Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize
-field clerkenwell_store::StoreDigest::cursor: StoreCursor
-field clerkenwell_store::StoreDigest::digest: String
 struct clerkenwell_store::StoreError
 derive clerkenwell_store::StoreError: Clone, Debug
 impl std::error::Error for clerkenwell_store::StoreError
@@ -442,23 +380,6 @@ field clerkenwell_store::StoredEnvelope::bytes: Vec<u8>
 field clerkenwell_store::StoredEnvelope::version: String
 use clerkenwell_store::TextAffinity = clerkenwell_doc::TextAffinity
 use clerkenwell_store::TextPlace = clerkenwell_doc::TextPlace
-enum clerkenwell_store::Unmerged<E>
-derive clerkenwell_store::Unmerged: Debug
-variant clerkenwell_store::Unmerged::Conflict { paths: Vec<String> }
-variant clerkenwell_store::Unmerged::Deleted
-variant clerkenwell_store::Unmerged::Incarnation
-variant clerkenwell_store::Unmerged::Invalid(E)
-variant clerkenwell_store::Unmerged::Unreadable
-variant clerkenwell_store::Unmerged::Unrelated
-struct clerkenwell_store::UnmergedDocument<E>
-derive clerkenwell_store::UnmergedDocument: Debug
-field clerkenwell_store::UnmergedDocument::document: CollaborationDocumentId
-field clerkenwell_store::UnmergedDocument::reason: Unmerged<E>
-struct clerkenwell_store::UnsoundDocument
-derive clerkenwell_store::UnsoundDocument: Clone, Debug, Eq, PartialEq, Serialize
-field clerkenwell_store::UnsoundDocument::entity: String
-field clerkenwell_store::UnsoundDocument::fault: DocumentFault
-field clerkenwell_store::UnsoundDocument::resource_id: String
 struct clerkenwell_store::WallClock { .. }
 derive clerkenwell_store::WallClock: Clone
 impl Default for clerkenwell_store::WallClock
@@ -470,24 +391,12 @@ struct clerkenwell_store::clock::Pause { .. }
 derive clerkenwell_store::clock::Pause: Clone
 struct clerkenwell_store::clock::WallClock { .. }
 derive clerkenwell_store::clock::WallClock: Clone
-#[cfg(any(test, feature = "conformance"))] macro clerkenwell_store::collaboration_merge_conformance!
-#[cfg(any(test, feature = "conformance"))] macro clerkenwell_store::collaboration_soundness_conformance!
 #[cfg(any(test, feature = "conformance"))] macro clerkenwell_store::collaboration_storage_conformance!
 #[cfg(any(test, feature = "conformance"))] trait clerkenwell_store::conformance::Harness
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::Harness::evidence(&self, place: &str) -> Option<Vec<u8>>
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::Harness::storage(&self) -> Box<dyn CollaborationStoragePort>
-#[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::merge::a_change_the_store_would_refuse_is_journalled_and_then_reversed_by_the_merger(harness: &dyn Harness)
-#[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::merge::a_changed_document_is_reported_with_the_side_that_holds_changes_the_other_lacks(harness: &dyn Harness)
-#[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::merge::a_comparison_changes_neither_side(harness: &dyn Harness)
-#[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::merge::a_copy_missing_a_journal_block_its_envelope_names_is_reported_unreadable(harness: &dyn Harness)
-#[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::merge::a_document_both_sides_changed_holds_both_changes_and_the_principal_of_each(harness: &dyn Harness)
-#[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::merge::a_document_the_copy_alone_holds_joins_the_store_with_its_history(harness: &dyn Harness)
-#[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::merge::a_document_the_store_deleted_and_the_copy_edited_is_held_with_the_edit(harness: &dyn Harness)
-#[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::merge::a_member_a_person_and_an_agent_changed_apart_holds_what_concurrent_writers_leave(harness: &dyn Harness)
-#[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::merge::a_second_merge_writes_nothing_and_a_copy_brought_to_the_merged_store_reports_its_digest(harness: &dyn Harness)
-#[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::merge::a_store_and_an_unchanged_copy_differ_in_nothing(harness: &dyn Harness)
-#[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::merge::documents_created_deleted_or_made_again_on_one_side_are_reported_as_each_side_holds_them(harness: &dyn Harness)
-#[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::merge::documents_the_merge_cannot_take_are_reported_and_left_as_the_store_holds_them(harness: &dyn Harness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::inspection::an_inspection_reports_a_deleted_document_that_lacks_a_block_as_invalid(harness: &dyn Harness)
+#[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::inspection::an_inspection_reports_a_document_that_lacks_a_block_as_invalid(harness: &dyn Harness)
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::property::the_port_agrees_with_the_reference_model(harness: &dyn Harness)
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::rules::a_batch_keeps_history_with_its_heads(harness: &dyn Harness)
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::rules::a_history_block_never_staged_reads_as_none(harness: &dyn Harness)
@@ -522,15 +431,6 @@ derive clerkenwell_store::clock::WallClock: Clone
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::rules::sources_names_each_stored_envelope_of_an_entity_once(harness: &dyn Harness)
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::rules::the_change_log_is_read_after_a_sequence_up_to_a_limit(harness: &dyn Harness)
 #[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::rules::writers_at_once_log_an_entry_for_each_write_the_port_keeps(harness: &dyn Harness)
-#[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::soundness::a_block_no_journal_names_leaves_a_storage_whole(harness: &dyn Harness)
-#[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::soundness::a_block_withheld_restored_and_replaced_fails_passes_and_fails(harness: &dyn Harness)
-#[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::soundness::a_check_changes_nothing_the_storage_holds(harness: &dyn Harness)
-#[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::soundness::a_copy_is_whole_and_a_store_made_from_it_holds_every_change(harness: &dyn Harness)
-#[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::soundness::a_deleted_document_that_lacks_a_block_of_its_journal_is_not_whole(harness: &dyn Harness)
-#[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::soundness::a_skip_link_that_names_another_block_is_reported_by_the_digest_it_names(harness: &dyn Harness)
-#[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::soundness::an_inspection_reports_a_deleted_document_that_lacks_a_block_as_invalid(harness: &dyn Harness)
-#[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::soundness::an_inspection_reports_a_document_that_lacks_a_block_as_invalid(harness: &dyn Harness)
-#[cfg(any(test, feature = "conformance"))] fn clerkenwell_store::conformance::soundness::bytes_that_are_no_envelope_of_their_document_are_reported(harness: &dyn Harness)
 fn clerkenwell_store::missing_block(document: &CollaborationDocumentId) -> StoreError
 #[cfg(feature = "testing")] struct clerkenwell_store::testing::CollaborationOperation
 #[cfg(feature = "testing")] derive clerkenwell_store::testing::CollaborationOperation: Clone, Debug, Deserialize, Serialize

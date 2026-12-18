@@ -5,7 +5,7 @@
 mod support;
 
 use clerkenwell_doc::CollaborationReplica;
-use clerkenwell_store::testing::MemoryStorage;
+use clerkenwell_store::testing::{self, MemoryStorage};
 use clerkenwell_store::{
     CollaborationDocumentId, CollaborationImportRequest, CollaborationService, ImportFence,
     StoreError,
@@ -54,8 +54,13 @@ fn encode(bytes: &[u8]) -> String {
 /// replica without checking: what a re-seed leaves a client sending.
 fn reseeded_client_edit(service: &CollaborationService) -> CollaborationImportRequest {
     let state = service
-        .checkpoint(&NOTE_PLAN, &note())
+        .authoring_state(&NOTE_PLAN, &note(), None)
         .expect("authoring state");
+    let history = testing::load(service, &note())
+        .expect("a read")
+        .expect("the note")
+        .checkpoint_update(&note())
+        .expect("the store's history");
     let block = service.allocate_peers(&writer(), &note());
     let mut own = CollaborationReplica::from_document(&NOTE_PLAN, &seed(), block.base)
         .expect("the client's own seeding");
@@ -64,10 +69,10 @@ fn reseeded_client_edit(service: &CollaborationService) -> CollaborationImportRe
     own.replace_document(&edited).expect("edit");
     let both = LoroDoc::new();
     for update in [
-        own.export_update_base64().expect("export"),
-        state.update_base64.clone(),
+        decode(&own.export_update_base64().expect("export")),
+        history,
     ] {
-        both.import(&decode(&update)).expect("import");
+        both.import(&update).expect("import");
     }
     let both = CollaborationReplica::from_versioned_update_base64(
         &NOTE_PLAN,

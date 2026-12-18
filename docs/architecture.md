@@ -123,45 +123,9 @@ store and a sequence, and `watch_store` replays them and then follows the log. T
 appends a write's entries in the same step as it changes the envelope: every write to an envelope
 has an entry, and no entry names a change the store did not accept.
 
-`CollaborationService::copy_to` copies a store into another storage port, and keeps the copy by
-following the change log from the cursor the copy last reported. For each document the log
-names, the copy supplies the journal blocks the target lacks with the envelope, so the
-target holds no envelope whose journal it lacks. A copy without a cursor copies every document. A
-service opened on the target under the store's name serves what the store serves. A copy refuses
-an envelope of the store that does not name its document.
-
-`CollaborationService::copy_as` copies a store into another storage port as a store of another
-name. Each change of a document's journal names that store as its source and is otherwise the
-change the first store holds, and a service opened on the target under the name serves each
-document the first store holds. The copy supplies a journal's blocks with its envelope,
-and refuses a document the target already holds.
-
-`CollaborationService::compare` reports each document whose state differs between a store and a
-copy of it, as `copy_to` keeps one: what each side holds of the document, and which side holds
-changes the other lacks. The comparison writes to neither side. `CollaborationService::merge`
-takes into the store each change the copy holds that the store lacks. A document the copy holds
-alone, or holds ahead of the store, takes the copy's envelope and journal. A document both sides
-changed after they parted takes each change the copy made as a change of the store by the
-principal that made it. A change the store would refuse from a concurrent writer is taken and
-then reversed by the principal that merges. A document the store deleted and the copy changed is
-restored before it takes the copy's changes. The merge reports each document it takes nothing
-of: one held in another incarnation, one the copy cannot give whole, one both sides deleted, and
-one the application's validator refuses.
-
-`CollaborationService::digest` reports one value for a store's state, and the position in the
-change log that state is at. The digest is a SHA-256 over each document's entity, resource id and
-the SHA-256 of its envelope, in order, so two stores report the same digest exactly when they hold
-the same envelopes, whatever adapters keep them. A service keeps the digest by following the
-change log, and `digest_of_storage` computes it from every stored envelope. Each refuses an
-envelope that does not name its document.
-
-The digest covers envelopes, and an envelope names its journal's blocks without holding them, so
-two storages of one digest can differ in the blocks they hold. `verify_storage` reads every
-envelope and tombstone of every entity the storage keeps and every block each journal reaches,
-and reports each document that is not whole: one whose stored bytes the store does not read, or
-whose journal names a block the storage does not hold, fails to read, or holds other bytes for.
-`verify` and `inspect` apply the same check to the documents they inspect. The check writes
-nothing.
+`CollaborationService::verify` and `inspect` report each document that is not whole: one whose
+stored bytes the store does not read, or whose journal names a block the storage does not hold,
+fails to read, or holds other bytes for. The check writes nothing.
 
 A `Database` of `clerkenwell-sqlite` holds its file against every other connection for as long as
 it or a clone of it lives: a second `Database::open` of the file fails with `database_held`,

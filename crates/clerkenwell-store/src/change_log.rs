@@ -113,29 +113,6 @@ impl CollaborationService {
         })
     }
 
-    /// The sequence of the change log's last entry, or 0 while the log holds
-    /// none.
-    pub(crate) fn log_end(&self) -> StoreResult<u64> {
-        let followed =
-            |sequence| Ok::<_, StoreError>(!self.storage.change_log(sequence, 1)?.is_empty());
-        // An entry follows every sequence before `low`, and none follows
-        // `high`.
-        let (mut low, mut high) = (0, 1u64);
-        while followed(high)? {
-            low = high + 1;
-            high = high.saturating_mul(2);
-        }
-        while low < high {
-            let middle = low + (high - low) / 2;
-            if followed(middle)? {
-                low = middle + 1;
-            } else {
-                high = middle;
-            }
-        }
-        Ok(low)
-    }
-
     /// The cursor of this store at `sequence` of its change log, as a copy
     /// that reached that entry returns it.
     pub(crate) fn log_cursor(&self, sequence: u64) -> StoreCursor {

@@ -443,27 +443,32 @@ fn bootstrap_size_tracks_visible_state_while_the_checkpoint_retains_old_edits() 
     fn sizes(edits: usize) -> (usize, usize) {
         let seed = note_seed();
         let mut document = seed.clone();
-        let mut author = CollaborationReplica::from_document(&NOTE_PLAN, &seed, 7).unwrap();
+        let service = open_service(&MemoryStorage::default());
+        let id = CollaborationDocumentId::new("Note", seed["note_id"].as_str().unwrap());
+        let block = service.allocate_peers(&writer(), &id);
+        let mut author =
+            CollaborationReplica::from_document(&NOTE_PLAN, &seed, block.base).unwrap();
         let initial = author.accepted_frontier_base64();
         for revision in 0..edits {
             document["title"] = json!(format!("Revision {revision}"));
             author.replace_document(&document).unwrap();
         }
         author.replace_document(&seed).unwrap();
-        let service = open_service(&MemoryStorage::default());
-        let id = CollaborationDocumentId::new("Note", seed["note_id"].as_str().unwrap());
+        let created = CollaborationImportUpdate {
+            operation_id: "create".to_string(),
+            collaboration_schema_version: NOTE_PLAN.schema_version.into(),
+            expected_etag: None,
+            exchange_mode: CollaborationExchangeMode::Bootstrap,
+            base_frontier_base64: None,
+            update_base64: author.export_update_base64().unwrap(),
+            peer_nonces: vec![block.nonce],
+            intent: None,
+        };
         service
-            .bootstrap_update(
-                &NOTE_PLAN,
-                &id,
-                NOTE_PLAN.schema_version,
-                &author.export_update_base64().unwrap(),
-                None,
-                accept,
-            )
+            .import_update::<StoreError>(&NOTE_PLAN, id.clone(), &writer(), created, accept)
             .unwrap();
         let snapshot = service.authoring_state(&NOTE_PLAN, &id, None).unwrap();
-        let checkpoint = service.checkpoint(&NOTE_PLAN, &id).unwrap();
+        let checkpoint = crate::testing::load(&service, &id).unwrap().unwrap();
         let snapshot_bytes = BASE64.decode(&snapshot.update_base64).unwrap();
         assert_eq!(
             loro::LoroDoc::decode_import_blob_meta(&snapshot_bytes, true)
@@ -486,10 +491,10 @@ fn bootstrap_size_tracks_visible_state_while_the_checkpoint_retains_old_edits() 
             .unwrap();
         assert!(!delta.replaces_held);
         assert_eq!(delta.version, snapshot.version);
-        assert_eq!(snapshot.etag, checkpoint.etag);
+        assert_eq!(snapshot.etag, checkpoint.etag());
         (
             snapshot_bytes.len(),
-            BASE64.decode(checkpoint.update_base64).unwrap().len(),
+            checkpoint.checkpoint_update(&id).unwrap().len(),
         )
     }
     let (short_snapshot, short_checkpoint) = sizes(100);

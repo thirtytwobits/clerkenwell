@@ -22,6 +22,16 @@
   `reopen_to_writes`, `release` and `unjournalled_ahead_of`. A store does not refuse a write as
   `collaboration_store_closing` or `collaboration_store_released`. `WallClock::rfc3339`,
   `WallClock::epoch_ms` and `clock::utc_rfc3339` are removed.
+- The copy, comparison and merge of a store, its digest and the check of its storage are
+  removed from `clerkenwell-store`: `CollaborationService`'s `copy_to`, `copy_as`, `compare`,
+  `merge`, `digest`, `digest_of_storage`, `verify_storage`, `named_blobs`, `checkpoint` and
+  `bootstrap_update`, with `StoreDigest`, `MergeReport`, `MergedDocument`, `UnmergedDocument`,
+  `Unmerged`, `DifferingDocument`, `DocumentDifference`, `HeldDocument`, `NewerChanges`,
+  `UnsoundDocument`, `DocumentFault`, `JournalBlock`, `NamedBlob` and `BlobNaming`.
+  `collaboration_merge_conformance!` and `collaboration_soundness_conformance!` are removed, and
+  `collaboration_storage_conformance!` runs the rules of `conformance::inspection`.
+  `clerkenwell_doc::named_blobs` is removed. A document is created from a writer's history by an
+  import in `Bootstrap` mode.
 - `clerkenwell-rpc` holds the projection server: `ProjectionServer`, `RpcFailure`,
   `ServerStopping` and the wire-protocol record move to it from `clerkenwell-axum`.
   `ProjectionServer::admit` and `Admission::serve` replace `ProjectionServer::try_serve_frames`.
