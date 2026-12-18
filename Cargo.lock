@@ -824,7 +824,6 @@ dependencies = [
  "clerkenwell-rpc",
  "clerkenwell-schema",
  "clerkenwell-session",
- "clerkenwell-sqlite",
  "clerkenwell-store",
  "futures-channel",
  "futures-util",

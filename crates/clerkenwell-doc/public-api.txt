@@ -75,4 +75,3 @@ field clerkenwell_doc::TextPlace::offset: usize
 fn clerkenwell_doc::conflicting_field_paths(plan: &GeneratedCollaborationEntitySpec, base: &Value, client: &Value, current: &Value, kind: ActorKind) -> Vec<String>
 fn clerkenwell_doc::creation_conflicting_field_paths(plan: &GeneratedCollaborationEntitySpec, created: &Value, kind: ActorKind) -> Vec<String>
 fn clerkenwell_doc::document_changes(plan: &GeneratedCollaborationEntitySpec, before: Option<&Value>, after: Option<&Value>) -> Result<Vec<ChangeDelta>, CollaborationReplicaError>
-fn clerkenwell_doc::named_blobs(plan: &GeneratedCollaborationEntitySpec, document: &Value) -> Result<BTreeSet<BlobRef>, CollaborationReplicaError>

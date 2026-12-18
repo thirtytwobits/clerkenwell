@@ -6,7 +6,6 @@
 //! frontier, and judges concurrent edits against each field's conflict policy.
 
 mod anchor;
-mod blobs;
 mod changes;
 mod policy;
 mod reversal;
@@ -14,7 +13,6 @@ mod rich_text;
 mod substrate;
 mod tree;
 pub use anchor::{TextAffinity, TextPlace};
-pub use blobs::named_blobs;
 pub use changes::document_changes;
 
 pub use policy::{conflicting_field_paths, creation_conflicting_field_paths, FieldDecision};

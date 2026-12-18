@@ -6,23 +6,14 @@
 //!
 //! An adapter's tests implement [`Harness`] and invoke
 //! [`collaboration_storage_conformance!`](crate::collaboration_storage_conformance)`(harness = ...)`.
-//! The suite reads no clock and never sleeps.
-//!
-//! [`collaboration_merge_conformance!`](crate::collaboration_merge_conformance)`(harness = ...)`
-//! runs [`merge`]: the comparison of a store with a copy of it and the merge
-//! of the copy into the store, each kept in a storage the harness builds. Its
-//! stores stamp each change with the time it is made, and no rule's outcome
-//! depends on the time.
-//!
-//! [`collaboration_soundness_conformance!`](crate::collaboration_soundness_conformance)`(harness = ...)`
-//! runs [`soundness`]: the check that a storage holds each of its documents
-//! whole, over storages the harness builds.
+//! The suite reads no clock and never sleeps. [`inspection`] runs the
+//! inspection of documents whose journal lacks a block over storages the
+//! harness builds.
 
-pub mod merge;
+pub mod inspection;
 mod model;
 pub mod property;
 pub mod rules;
-pub mod soundness;
 
 use crate::{
     CollaborationAuditEvent, CollaborationAuditQuery, CollaborationAuditRecord,
@@ -85,80 +76,28 @@ macro_rules! collaboration_storage_conformance {
             reads_change_nothing,
             entities_names_each_entity_the_port_keeps_an_envelope_of,
         );
+        $crate::collaboration_storage_conformance!(@inspection $harness;
+            an_inspection_reports_a_document_that_lacks_a_block_as_invalid,
+            an_inspection_reports_a_deleted_document_that_lacks_a_block_as_invalid,
+        );
         #[test]
         fn the_port_agrees_with_the_reference_model() {
             $crate::conformance::property::the_port_agrees_with_the_reference_model(&$harness);
         }
+    };
+    (@inspection $harness:expr; $($rule:ident),* $(,)?) => {
+        $(
+            #[test]
+            fn $rule() {
+                $crate::conformance::inspection::$rule(&$harness);
+            }
+        )*
     };
     (@rules $harness:expr; $($rule:ident),* $(,)?) => {
         $(
             #[test]
             fn $rule() {
                 $crate::conformance::rules::$rule(&$harness);
-            }
-        )*
-    };
-}
-
-/// Runs the comparison and merge rules as one test per rule.
-///
-/// `collaboration_merge_conformance!(harness = expr)` runs every rule of
-/// [`merge`](crate::conformance::merge) over the [`Harness`] `expr`. Each
-/// test evaluates `expr` afresh.
-#[macro_export]
-macro_rules! collaboration_merge_conformance {
-    (harness = $harness:expr) => {
-        $crate::collaboration_merge_conformance!(@rules $harness;
-            a_store_and_an_unchanged_copy_differ_in_nothing,
-            a_changed_document_is_reported_with_the_side_that_holds_changes_the_other_lacks,
-            documents_created_deleted_or_made_again_on_one_side_are_reported_as_each_side_holds_them,
-            a_copy_missing_a_journal_block_its_envelope_names_is_reported_unreadable,
-            a_comparison_changes_neither_side,
-            a_document_both_sides_changed_holds_both_changes_and_the_principal_of_each,
-            a_member_a_person_and_an_agent_changed_apart_holds_what_concurrent_writers_leave,
-            a_change_the_store_would_refuse_is_journalled_and_then_reversed_by_the_merger,
-            a_document_the_copy_alone_holds_joins_the_store_with_its_history,
-            a_document_the_store_deleted_and_the_copy_edited_is_held_with_the_edit,
-            documents_the_merge_cannot_take_are_reported_and_left_as_the_store_holds_them,
-            a_second_merge_writes_nothing_and_a_copy_brought_to_the_merged_store_reports_its_digest,
-        );
-    };
-    (@rules $harness:expr; $($rule:ident),* $(,)?) => {
-        $(
-            #[test]
-            fn $rule() {
-                $crate::conformance::merge::$rule(&$harness);
-            }
-        )*
-    };
-}
-
-/// Runs the rules of the check that a storage holds each document whole as
-/// one test per rule.
-///
-/// `collaboration_soundness_conformance!(harness = expr)` runs every rule of
-/// [`soundness`](crate::conformance::soundness) over the [`Harness`] `expr`.
-/// Each test evaluates `expr` afresh.
-#[macro_export]
-macro_rules! collaboration_soundness_conformance {
-    (harness = $harness:expr) => {
-        $crate::collaboration_soundness_conformance!(@rules $harness;
-            a_copy_is_whole_and_a_store_made_from_it_holds_every_change,
-            a_block_withheld_restored_and_replaced_fails_passes_and_fails,
-            a_deleted_document_that_lacks_a_block_of_its_journal_is_not_whole,
-            a_block_no_journal_names_leaves_a_storage_whole,
-            bytes_that_are_no_envelope_of_their_document_are_reported,
-            an_inspection_reports_a_document_that_lacks_a_block_as_invalid,
-            an_inspection_reports_a_deleted_document_that_lacks_a_block_as_invalid,
-            a_skip_link_that_names_another_block_is_reported_by_the_digest_it_names,
-            a_check_changes_nothing_the_storage_holds,
-        );
-    };
-    (@rules $harness:expr; $($rule:ident),* $(,)?) => {
-        $(
-            #[test]
-            fn $rule() {
-                $crate::conformance::soundness::$rule(&$harness);
             }
         )*
     };

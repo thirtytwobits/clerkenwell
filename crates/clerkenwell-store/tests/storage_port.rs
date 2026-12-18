@@ -4,20 +4,18 @@
 mod support;
 
 use clerkenwell_doc::CollaborationReplica;
+use clerkenwell_schema::{CollaborationExchangeMode, CollaborationImportUpdate};
 use clerkenwell_store::testing::{self, DurableCollaborationEnvelope, MemoryStorage};
 use clerkenwell_store::{
     CollaborationAuditEvent, CollaborationAuditQuery, CollaborationDocumentId,
     CollaborationImportRequest, CollaborationService, CollaborationStoragePort, CommitPolicy,
-    Pause, PeerBlock,
+    Pause, PeerBlock, StoreError,
 };
 use serde_json::{json, Value};
 use std::num::NonZeroU32;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use support::{accept, key, operator, writer, Renamed, NOTE_PLAN, PLANS, POLICY};
-
-/// The peer the seed is written under, outside every block the tests allocate.
-const SEED_PEER: u64 = 1;
 
 fn note() -> CollaborationDocumentId {
     CollaborationDocumentId::new("Note", "note-1")
@@ -33,7 +31,8 @@ fn seed_document() -> Value {
 }
 
 /// One client's history of a note: its seed, then each edit as an operation
-/// id, the frontier it was made on and the operations it made under `block`.
+/// id, the frontier it was made on and the operations it made, all under
+/// `block`.
 struct Edits {
     seed_update: String,
     block: PeerBlock,
@@ -52,10 +51,9 @@ fn edits(count: usize) -> Edits {
         "any",
     )
     .allocate_peers(&writer(), &note());
-    let mut client = CollaborationReplica::from_document(&NOTE_PLAN, &seed_document(), SEED_PEER)
+    let mut client = CollaborationReplica::from_document(&NOTE_PLAN, &seed_document(), block.base)
         .expect("seed client");
     let seed_update = client.export_update_base64().expect("seed update");
-    client.set_peer(block.base).expect("allocated peer");
     let mut edits = Vec::new();
     for index in 0..count {
         let base = client.accepted_frontier_base64();
@@ -72,6 +70,23 @@ fn edits(count: usize) -> Edits {
         block,
         edits,
     }
+}
+
+/// Creates the note from the seed of `edits`, as the writer.
+fn seed(service: &CollaborationService, edits: &Edits) {
+    let update = CollaborationImportUpdate {
+        operation_id: "seed".to_string(),
+        collaboration_schema_version: NOTE_PLAN.schema_version.into(),
+        expected_etag: None,
+        exchange_mode: CollaborationExchangeMode::Bootstrap,
+        base_frontier_base64: None,
+        update_base64: edits.seed_update.clone(),
+        peer_nonces: vec![edits.block.nonce.clone()],
+        intent: None,
+    };
+    service
+        .import_update::<StoreError>(&NOTE_PLAN, note(), &writer(), update, accept)
+        .expect("seed");
 }
 
 fn request(
@@ -112,16 +127,7 @@ fn history(envelope: &DurableCollaborationEnvelope) -> Value {
 fn drive(service: &CollaborationService, edits: &Edits) -> Value {
     let mut observed = Vec::new();
     let document = note();
-    service
-        .bootstrap_update(
-            &NOTE_PLAN,
-            &document,
-            NOTE_PLAN.schema_version,
-            &edits.seed_update,
-            None,
-            accept,
-        )
-        .expect("seed");
+    seed(service, edits);
     for (operation_id, base, update) in &edits.edits {
         let imported = service
             .import(
@@ -310,16 +316,7 @@ fn an_import_that_keeps_losing_its_commit_is_refused_after_the_attempts_its_poli
         "memory",
     )
     .with_pause(no_wait());
-    service
-        .bootstrap_update(
-            &NOTE_PLAN,
-            &note(),
-            NOTE_PLAN.schema_version,
-            &edits.seed_update,
-            None,
-            accept,
-        )
-        .expect("seed");
+    seed(&service, &edits);
     port.lose_swaps(true);
     let writes = port.writes();
 
@@ -362,16 +359,7 @@ fn an_import_waits_by_the_services_pause_within_a_doubling_bound_before_each_lat
     .with_pause(Pause::new(move |bound| {
         waited.lock().unwrap().push((bound, counted.writes()));
     }));
-    service
-        .bootstrap_update(
-            &NOTE_PLAN,
-            &note(),
-            NOTE_PLAN.schema_version,
-            &edits.seed_update,
-            None,
-            accept,
-        )
-        .expect("seed");
+    seed(&service, &edits);
     port.lose_swaps(true);
     let writes = port.writes();
 
@@ -411,16 +399,7 @@ fn an_envelope_keeps_the_latest_operations_its_policy_retains() {
         clerkenwell_store::WallClock::new(|| std::time::UNIX_EPOCH),
         "memory",
     );
-    service
-        .bootstrap_update(
-            &NOTE_PLAN,
-            &note(),
-            NOTE_PLAN.schema_version,
-            &edits.seed_update,
-            None,
-            accept,
-        )
-        .expect("seed");
+    seed(&service, &edits);
     for (operation_id, base, update) in &edits.edits {
         service
             .import(

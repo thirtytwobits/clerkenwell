@@ -409,7 +409,6 @@ impl CollaborationService {
             let within = CollaborationService {
                 storage: storage.clone(),
                 residency: Arc::new(Residency::new(Arc::default())),
-                digests: Arc::default(),
                 changes,
                 journal_wake: tokio::sync::watch::Sender::new(()),
                 ..self.clone()
