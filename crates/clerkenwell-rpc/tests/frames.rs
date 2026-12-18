@@ -4,8 +4,8 @@ use std::convert::Infallible;
 use std::sync::Arc;
 use std::time::Duration;
 
-use clerkenwell_axum::{ProjectionServer, ServerStopping};
 use clerkenwell_events::{ActorKind, Principal};
+use clerkenwell_rpc::{ProjectionServer, ServerStopping};
 use clerkenwell_session::{Caller, ConnectionId};
 use futures_channel::mpsc;
 use futures_util::{SinkExt, StreamExt};
@@ -31,10 +31,11 @@ async fn connect_as(server: &Endpoint, id: &str) -> Socket {
     let (send, incoming) = mpsc::channel(16);
     let (outgoing, receive) = mpsc::channel(16);
     let principal = Principal::new(id, ActorKind::Human);
-    let driver = server
-        .clone()
-        .try_serve_frames(incoming.map(Ok::<_, Infallible>), outgoing, principal)
-        .expect("an admitted session");
+    let driver = server.admit().expect("an admission").serve(
+        incoming.map(Ok::<_, Infallible>),
+        outgoing,
+        principal,
+    );
     tokio::spawn(driver);
     Socket {
         send,
@@ -59,11 +60,13 @@ async fn disconnect(mut socket: Socket) {
 async fn shutdown_counts_an_unpolled_driver_and_refuses_new_sessions() {
     let (_, server) = start(8).await;
     let admit = || {
-        server.clone().try_serve_frames(
-            futures_util::stream::pending::<Result<String, Infallible>>(),
-            futures_util::sink::drain(),
-            Principal::new("writer", ActorKind::Human),
-        )
+        server.admit().map(|admission| {
+            admission.serve(
+                futures_util::stream::pending::<Result<String, Infallible>>(),
+                futures_util::sink::drain(),
+                Principal::new("writer", ActorKind::Human),
+            )
+        })
     };
     let driver = admit().expect("admitted");
     let shutdown = begin_shutting_down(&server).await;
@@ -77,31 +80,43 @@ async fn shutdown_counts_an_unpolled_driver_and_refuses_new_sessions() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn shutdown_waits_for_an_admission_until_it_is_dropped() {
+    let (_, server) = start(8).await;
+    let admission = server.admit().expect("admitted");
+    let shutdown = begin_shutting_down(&server).await;
+    assert!(matches!(server.admit(), Err(ServerStopping)));
+    assert!(!shutdown.is_finished());
+    drop(admission);
+    tokio::time::timeout(Duration::from_secs(5), shutdown)
+        .await
+        .expect("shutdown after drop")
+        .expect("shutdown");
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_failed_input_or_output_ends_the_session() {
     let (_, server) = start(8).await;
     let (mut input, requests) = mpsc::channel::<Result<String, ()>>(1);
     let (output, responses) = mpsc::channel(1);
     let principal = Principal::new("writer", ActorKind::Human);
     let run = server
-        .clone()
-        .try_serve_frames(requests, output, principal.clone())
-        .expect("admitted");
+        .admit()
+        .expect("admitted")
+        .serve(requests, output, principal.clone());
     input.send(Err(())).await.expect("input error");
     tokio::time::timeout(Duration::from_secs(5), run)
         .await
         .expect("input error ends the session");
     drop(responses);
 
-    let (mut input, requests) = mpsc::channel(1);
+    let (mut input, requests) = mpsc::channel::<Result<String, Infallible>>(1);
     let (output, responses) = mpsc::channel(1);
     let run = server
-        .try_serve_frames(requests, output, principal)
-        .expect("admitted");
+        .admit()
+        .expect("admitted")
+        .serve(requests, output, principal);
     drop(responses);
-    input
-        .send(Ok::<_, Infallible>("invalid".into()))
-        .await
-        .expect("request");
+    input.send(Ok("invalid".into())).await.expect("request");
     tokio::time::timeout(Duration::from_secs(5), run)
         .await
         .expect("output error ends the session");

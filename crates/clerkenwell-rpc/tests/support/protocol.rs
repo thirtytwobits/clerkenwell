@@ -4,8 +4,8 @@ use std::num::NonZeroUsize;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use clerkenwell_axum::{ProjectionServer, RpcFailure};
 use clerkenwell_events::{ActorKind, Principal};
+use clerkenwell_rpc::{ProjectionServer, RpcFailure};
 use clerkenwell_schema::{
     GeneratedCommandSpec, GeneratedMaterializationPlan, GeneratedMutationSpec,
     GeneratedProjectionSpec,

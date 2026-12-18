@@ -10,7 +10,7 @@ rust-version.workspace = true
 [dependencies]
 tokio.workspace = true
 base64.workspace = true
-clerkenwell-axum = { path = "../clerkenwell-axum", default-features = false }
+clerkenwell-rpc = { path = "../clerkenwell-rpc" }
 clerkenwell-events = { path = "../clerkenwell-events" }
 clerkenwell-schema = { path = "../clerkenwell-schema" }
 clerkenwell-session = { path = "../clerkenwell-session" }

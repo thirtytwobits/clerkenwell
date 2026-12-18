@@ -1,13 +1,12 @@
 //! The projection protocol served over WebSocket connections.
-#![cfg(feature = "websocket")]
 
 use std::collections::VecDeque;
 use std::num::NonZeroUsize;
 use std::sync::{Arc, Mutex};
 
 use axum::http::request::Parts;
-use clerkenwell_axum::ProjectionServer;
 use clerkenwell_events::{ActorKind, Principal};
+use clerkenwell_rpc::ProjectionServer;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::json;
 use tokio::net::TcpStream;
@@ -15,7 +14,7 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
-#[path = "support/protocol.rs"]
+#[path = "../../clerkenwell-rpc/tests/support/protocol.rs"]
 mod protocol;
 use protocol::{
     begin_shutting_down, begin_shutting_down_and_wait, closed, connect, increment, next,
@@ -53,7 +52,7 @@ async fn serve_with(
         .await
         .expect("a listener");
     let address = listener.local_addr().expect("an address");
-    let router = Arc::clone(server).router("/projections", authenticate);
+    let router = clerkenwell_axum::router(Arc::clone(server), "/projections", authenticate);
     tokio::spawn(async move { axum::serve(listener, router).await.expect("serve") });
     format!("ws://{address}/projections")
 }

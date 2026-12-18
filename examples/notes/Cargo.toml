@@ -14,6 +14,7 @@ axum = { version = "0.8.8", default-features = false, features = ["tokio", "http
 base64.workspace = true
 clap.workspace = true
 clerkenwell-axum = { path = "../../crates/clerkenwell-axum" }
+clerkenwell-rpc = { path = "../../crates/clerkenwell-rpc" }
 clerkenwell-doc = { path = "../../crates/clerkenwell-doc" }
 clerkenwell-events = { path = "../../crates/clerkenwell-events" }
 clerkenwell-schema = { path = "../../crates/clerkenwell-schema" }

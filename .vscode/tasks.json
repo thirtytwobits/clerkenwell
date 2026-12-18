@@ -78,7 +78,7 @@
         {
             "label": "records: write wire protocol",
             "type": "shell",
-            "command": "cargo test -p clerkenwell-session --test wire_protocol && cargo test -p clerkenwell-axum --test wire_protocol",
+            "command": "cargo test -p clerkenwell-session --test wire_protocol && cargo test -p clerkenwell-rpc --test wire_protocol",
             "options": { "env": { "CLERKENWELL_WRITE_RECORDS": "1" } },
             "problemMatcher": ["$rustc"]
         },
@@ -145,6 +145,7 @@
                 "clerkenwell-doc",
                 "clerkenwell-events",
                 "clerkenwell-notebook",
+                "clerkenwell-rpc",
                 "clerkenwell-schema",
                 "clerkenwell-session",
                 "clerkenwell-store",

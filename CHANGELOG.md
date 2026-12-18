@@ -22,6 +22,12 @@
   `reopen_to_writes`, `release` and `unjournalled_ahead_of`. A store does not refuse a write as
   `collaboration_store_closing` or `collaboration_store_released`. `WallClock::rfc3339`,
   `WallClock::epoch_ms` and `clock::utc_rfc3339` are removed.
+- `clerkenwell-rpc` holds the projection server: `ProjectionServer`, `RpcFailure`,
+  `ServerStopping` and the wire-protocol record move to it from `clerkenwell-axum`.
+  `ProjectionServer::admit` and `Admission::serve` replace `ProjectionServer::try_serve_frames`.
+  `clerkenwell-axum` serves a server over WebSockets with `router` and `serve_socket`, which take
+  the server as their first argument, and has no `websocket` feature. `clerkenwell-tauri`,
+  `clerkenwell-operations` and `clerkenwell-clapham` depend on `clerkenwell-rpc`.
 
 ## 0.29.0
 

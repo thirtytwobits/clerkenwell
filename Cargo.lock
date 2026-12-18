@@ -687,15 +687,11 @@ name = "clerkenwell-axum"
 version = "0.29.0"
 dependencies = [
  "axum",
- "clerkenwell-axum",
  "clerkenwell-events",
+ "clerkenwell-rpc",
  "clerkenwell-schema",
  "clerkenwell-session",
- "clerkenwell-store",
- "futures-channel",
  "futures-util",
- "schemars 1.2.3",
- "serde",
  "serde_json",
  "tokio",
  "tokio-tungstenite 0.30.0",
@@ -706,8 +702,8 @@ name = "clerkenwell-clapham"
 version = "0.29.0"
 dependencies = [
  "clapham",
- "clerkenwell-axum",
  "clerkenwell-operations",
+ "clerkenwell-rpc",
  "clerkenwell-session",
  "schemars 1.2.3",
  "serde",
@@ -743,6 +739,7 @@ dependencies = [
  "clerkenwell-doc",
  "clerkenwell-example-notes",
  "clerkenwell-notebook",
+ "clerkenwell-rpc",
  "clerkenwell-schema",
  "clerkenwell-session",
  "clerkenwell-store",
@@ -794,6 +791,7 @@ dependencies = [
  "clerkenwell-codegen",
  "clerkenwell-doc",
  "clerkenwell-events",
+ "clerkenwell-rpc",
  "clerkenwell-schema",
  "clerkenwell-session",
  "clerkenwell-store",
@@ -823,6 +821,7 @@ dependencies = [
  "clerkenwell-doc",
  "clerkenwell-events",
  "clerkenwell-operations",
+ "clerkenwell-rpc",
  "clerkenwell-schema",
  "clerkenwell-session",
  "clerkenwell-sqlite",
@@ -852,8 +851,8 @@ name = "clerkenwell-operations"
 version = "0.29.0"
 dependencies = [
  "base64 0.23.1",
- "clerkenwell-axum",
  "clerkenwell-events",
+ "clerkenwell-rpc",
  "clerkenwell-schema",
  "clerkenwell-session",
  "clerkenwell-store",
@@ -887,6 +886,23 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "toml_edit",
+]
+
+[[package]]
+name = "clerkenwell-rpc"
+version = "0.29.0"
+dependencies = [
+ "clerkenwell-events",
+ "clerkenwell-rpc",
+ "clerkenwell-schema",
+ "clerkenwell-session",
+ "clerkenwell-store",
+ "futures-channel",
+ "futures-util",
+ "schemars 1.2.3",
+ "serde",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]
@@ -953,8 +969,8 @@ dependencies = [
 name = "clerkenwell-tauri"
 version = "0.29.0"
 dependencies = [
- "clerkenwell-axum",
  "clerkenwell-events",
+ "clerkenwell-rpc",
  "clerkenwell-schema",
  "clerkenwell-session",
  "clerkenwell-tauri",

@@ -1,6 +1,6 @@
 //! What the application supplies.
 
-use clerkenwell_axum::RpcFailure;
+use clerkenwell_rpc::RpcFailure;
 use clerkenwell_schema::GeneratedTransportValue;
 use clerkenwell_session::{Caller, ProjectionHost};
 use clerkenwell_store::CollaborationCandidate;
@@ -69,7 +69,7 @@ impl Unavailable {
 
 /// A projection host whose projections, mutations and commands Clerkenwell
 /// offers as operations: one built on the transport types generated from its
-/// definition, served by a [`clerkenwell_axum::ProjectionServer`].
+/// definition, served by a [`clerkenwell_rpc::ProjectionServer`].
 pub trait GeneratedHost:
     ProjectionHost<
         Failure = RpcFailure,

@@ -10,7 +10,7 @@ repository.workspace = true
 links = "clerkenwell-tauri"
 
 [dependencies]
-clerkenwell-axum = { path = "../clerkenwell-axum", default-features = false }
+clerkenwell-rpc = { path = "../clerkenwell-rpc" }
 clerkenwell-events = { path = "../clerkenwell-events" }
 clerkenwell-session = { path = "../clerkenwell-session" }
 futures-util = { version = "0.3.32", default-features = false, features = ["sink", "std"] }

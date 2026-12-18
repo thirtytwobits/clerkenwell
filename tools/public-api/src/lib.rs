@@ -23,6 +23,7 @@ pub const RECORDED: &[&str] = &[
     "clerkenwell-doc",
     "clerkenwell-events",
     "clerkenwell-operations",
+    "clerkenwell-rpc",
     "clerkenwell-schema",
     "clerkenwell-session",
     "clerkenwell-sqlite",

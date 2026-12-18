@@ -16,6 +16,7 @@ clapham-cli.workspace = true
 clapham-conformance.workspace = true
 clapham-mcp-server.workspace = true
 clerkenwell-axum = { path = "../../crates/clerkenwell-axum" }
+clerkenwell-rpc = { path = "../../crates/clerkenwell-rpc" }
 clerkenwell-doc = { path = "../../crates/clerkenwell-doc" }
 clerkenwell-events = { path = "../../crates/clerkenwell-events" }
 clerkenwell-operations = { path = "../../crates/clerkenwell-operations" }

@@ -76,6 +76,7 @@ definition, its generated bindings, its store, its server and a TypeScript clien
   +--------------------------------------------------------+
   | the application's server                               |
   | clerkenwell-axum or clerkenwell-tauri                  |
+  | clerkenwell-rpc                                        |
   | clerkenwell-session                                    |
   +--------------------------------------------------------+
                              |
@@ -98,8 +99,9 @@ definition, its generated bindings, its store, its server and a TypeScript clien
 | generates bindings from its definition | `clerkenwell-codegen`, as a tool, and `clerkenwell-schema` |
 | keeps documents in a store | `clerkenwell-store`, with `clerkenwell-events` for principals and change events |
 | holds a replica in Rust | `clerkenwell-doc` |
-| serves clients over WebSocket | `clerkenwell-session` and `clerkenwell-axum` |
-| serves the webviews of a Tauri application | `clerkenwell-session`, `clerkenwell-axum` and `clerkenwell-tauri` |
+| serves clients over ordered text frames | `clerkenwell-session` and `clerkenwell-rpc` |
+| serves clients over WebSocket | `clerkenwell-session`, `clerkenwell-rpc` and `clerkenwell-axum` |
+| serves the webviews of a Tauri application | `clerkenwell-session`, `clerkenwell-rpc` and `clerkenwell-tauri` |
 | keeps its stores in SQLite | `clerkenwell-sqlite` |
 | offers its documents to agents through a CLI or an MCP server | `clerkenwell-operations` |
 | checks that its Rust and TypeScript replicas converge | `clerkenwell-conformance` |

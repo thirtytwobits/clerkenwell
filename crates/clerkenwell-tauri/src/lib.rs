@@ -26,8 +26,8 @@ use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use clerkenwell_axum::{ProjectionServer, RpcFailure, ServerStopping};
 use clerkenwell_events::Principal;
+use clerkenwell_rpc::{ProjectionServer, RpcFailure, ServerStopping};
 use clerkenwell_session::ProjectionHost;
 use futures_util::{sink, stream, Sink, Stream};
 use serde::Serialize;
@@ -269,9 +269,9 @@ where
     A::Announcement: 'static,
 {
     let sessions = Sessions::new(move |incoming, outgoing, principal| {
-        Arc::clone(&server)
-            .try_serve_frames(incoming, outgoing, principal)
-            .map(|serving| Box::pin(serving) as Serving)
+        server
+            .admit()
+            .map(|admission| Box::pin(admission.serve(incoming, outgoing, principal)) as Serving)
     });
     let (loading, destroyed) = (Arc::clone(&sessions), Arc::clone(&sessions));
     Builder::new(PLUGIN)

@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use clerkenwell_axum::ProjectionServer;
+use clerkenwell_rpc::ProjectionServer;
 use clerkenwell_schema::GeneratedTransportValue;
 use clerkenwell_session::AuthoringStates;
 use futures_util::future::{select, Either};
