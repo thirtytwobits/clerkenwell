@@ -48,7 +48,6 @@
 - A `clerkenwell-sqlite` database is in format 2, which holds the identity the database is given
   when it is created and the record of a portable store. `Database::open` refuses a database in
   format 1.
-
 - `ProjectionHost` gains `clock`, which gives the `MonotonicClock` the session measures how long
   each mutation takes by. `MonotonicClock::default()` reads the system's monotonic clock.
 
