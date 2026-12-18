@@ -407,7 +407,7 @@
   and `documentDelete`.
 - The blob conformance suite runs over a collaborative document's blobs, which `FileBlobStore`
   keeps under a layout that registers the document's entity with no files.
-  [`docs/filesystem-contract.md`](docs/filesystem-contract.md#blobs) describes where.
+  [`docs/filesystem-contract.md`](https://github.com/thirtytwobits/clerkenwell/blob/v0.28.0/docs/filesystem-contract.md#blobs) describes where.
 
 ### Fixed
 
