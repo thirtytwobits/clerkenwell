@@ -199,10 +199,6 @@ impl CollaborationStoragePort for MemoryStorage {
             .collect())
     }
 
-    fn settle(&self, _: &CollaborationDocumentId) -> StoreResult<()> {
-        Ok(())
-    }
-
     fn discard_audit_before(&self, unix_ms: u128) -> StoreResult<usize> {
         let mut kept = self.kept();
         let held = kept.audit.len();

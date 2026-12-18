@@ -628,10 +628,6 @@ impl CollaborationStoragePort for Overlapping {
         self.storage.audit(query)
     }
 
-    fn settle(&self, document: &CollaborationDocumentId) -> StoreResult<()> {
-        self.storage.settle(document)
-    }
-
     fn discard_audit_before(&self, unix_ms: u128) -> StoreResult<usize> {
         self.storage.discard_audit_before(unix_ms)
     }

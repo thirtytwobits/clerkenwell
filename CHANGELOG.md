@@ -16,6 +16,12 @@
 - `Kind::Workspace` of `clerkenwell-operations` and `Contributor::unattributed` of
   `clerkenwell-clapham` are removed. A `Contributor` calls each operation as the caller its
   `GrantHost` maps the grant to.
+- `WorkingStorage`, `working_storage_conformance!`, `CollaborationStoragePort::settle`,
+  `CollaborationStores::register_once` and `unregistered` are removed from `clerkenwell-store`, with
+  `CollaborationService`'s `name`, `log_end`, `log_cursor`, `close_to_writes`,
+  `reopen_to_writes`, `release` and `unjournalled_ahead_of`. A store does not refuse a write as
+  `collaboration_store_closing` or `collaboration_store_released`. `WallClock::rfc3339`,
+  `WallClock::epoch_ms` and `clock::utc_rfc3339` are removed.
 
 ## 0.29.0
 

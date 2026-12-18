@@ -407,10 +407,6 @@ impl CollaborationStoragePort for Renamed {
         self.0.audit(query)
     }
 
-    fn settle(&self, document: &CollaborationDocumentId) -> StoreResult<()> {
-        self.0.settle(document)
-    }
-
     fn discard_audit_before(&self, unix_ms: u128) -> StoreResult<usize> {
         self.0.discard_audit_before(unix_ms)
     }
