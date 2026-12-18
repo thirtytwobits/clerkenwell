@@ -88,7 +88,7 @@ definition, its generated bindings, its store, its server and a TypeScript clien
                              |
                              | storage port
                              v
-  clerkenwell-sqlite, clerkenwell-fs-kernel or the application's own
+  clerkenwell-sqlite or the application's own
 ```
 
 ### Rust crates
@@ -101,8 +101,7 @@ definition, its generated bindings, its store, its server and a TypeScript clien
 | serves clients over WebSocket | `clerkenwell-session` and `clerkenwell-axum` |
 | serves the webviews of a Tauri application | `clerkenwell-session`, `clerkenwell-axum` and `clerkenwell-tauri` |
 | keeps its stores in SQLite | `clerkenwell-sqlite` |
-| keeps its stores in files, as a workspace of typed documents | `clerkenwell-fs-kernel`, `clerkenwell-fs-workspace`, `clerkenwell-fs-logs` and `clerkenwell-fs-upgrades`, which implement the [filesystem contract](docs/filesystem-contract.md) |
-| offers its documents to agents through a CLI or an MCP server | `clerkenwell-operations`, and `clerkenwell-fs-ops` for a workspace |
+| offers its documents to agents through a CLI or an MCP server | `clerkenwell-operations` |
 | checks that its Rust and TypeScript replicas converge | `clerkenwell-conformance` |
 
 ### npm packages
@@ -128,9 +127,9 @@ Clerkenwell is one piece of the [London Project](https://github.com/thirtytwobit
 set of modular technologies for assembling agentic and agent-enabled applications.
 [Clapham](https://github.com/thirtytwobits/clapham), another piece, is the operations contract
 each piece contributes to, and the CLI and MCP server an application assembles from it.
-`clerkenwell-clapham` contributes the operations of `clerkenwell-operations` and
-`clerkenwell-fs-ops` to Clapham. An application with another CLI or MCP framework offers the
-same operations from those two crates, which do not depend on Clapham.
+`clerkenwell-clapham` contributes the operations of `clerkenwell-operations` to Clapham. An
+application with another CLI or MCP framework offers the same operations from
+`clerkenwell-operations`, which does not depend on Clapham.
 
 ## Documentation
 
@@ -141,7 +140,6 @@ same operations from those two crates, which do not depend on Clapham.
 | [`examples/notes/README.md`](examples/notes/README.md) | the walk-through step by step, and the notes server |
 | [`docs/architecture.md`](docs/architecture.md) | crates, packages and directories |
 | [`docs/schema-types.md`](docs/schema-types.md) | the schema types a definition declares and imports, and their bindings |
-| [`docs/filesystem-contract.md`](docs/filesystem-contract.md) | what the file-backed storage and workspace crates guarantee |
 | [`docs/using-a-release.md`](docs/using-a-release.md) | depending on a released crate, package or generator |
 | [`CHANGELOG.md`](CHANGELOG.md) | what each release changed |
 

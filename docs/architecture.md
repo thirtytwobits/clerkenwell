@@ -16,15 +16,7 @@
 | `clerkenwell-conformance` | cross-language conformance: Rust and TypeScript replicas of one definition's entities exchange the generated fixture operations, concurrent edits and text consumption, and must converge on the wire document a replica holds of what was written; the TypeScript compiler checks each document TypeScript materialises against its entity's generated `CollaborationDocument`; TypeScript clients sync a note through the Rust notes server. An application runs it in its npm project, against the `@clerkenwell/client` installed there |
 | `clerkenwell-operations` | Clerkenwell's operations, for a front end to offer: history, watch, blame, creating, reading, editing and deleting an application's collaborative documents, each deletion judged by the application, their proposals, reversing their journalled changes and recovering its stores' documents, and one operation per projection, mutation and command of its definition, run by its server; each operation's name, description, input and result schemas, scope and refusal codes, as typed operations and as a catalogue that takes and gives JSON, which another crate's operations join; each runs as the caller the front end authenticated, each operation that reaches a store has the application ready the store for that caller first, and each document operation names the documents its input reaches |
 | `clerkenwell-clapham` | the operations of `clerkenwell-operations` contributed to Clapham: each runs under the caller's verified OAuth grant, as the caller the application maps it to, and each document operation names the resource policy the application registers for it; a `Contributor` contributes the operations another crate makes with `clerkenwell-operations`' types |
-| `clerkenwell-fs-kernel` | file-backed collaboration storage, fenced file publication, local records, leases and daemon lifecycle |
-| `clerkenwell-fs-workspace` | typed workspace documents, mounts, schema guidance and pending publications |
-| `clerkenwell-fs-logs` | ordered log documents, blobs, their storage ports and adapter conformance suites |
-| `clerkenwell-fs-upgrades` | journalled workspace upgrades and recovery |
-| `clerkenwell-fs-ops` | workspace, upgrade, journal and recovery operations, as `clerkenwell-operations` describes an operation, for a front end to offer |
-| `clerkenwell-portable` | a workspace kept in agreement between a working storage and portable files under one seal |
-| `clerkenwell-sqlite` | a store held in one SQLite database: collaboration storage and log documents as rows, and the working side of a portable workspace |
-
-The filesystem crates implement the [filesystem contract](filesystem-contract.md).
+| `clerkenwell-sqlite` | a store held in one SQLite database: collaboration storage as rows, and the database held against every other connection |
 
 ## Other directories
 
@@ -33,7 +25,6 @@ The filesystem crates implement the [filesystem contract](filesystem-contract.md
 | `clients/typescript/` | the TypeScript packages below |
 | `conformance/` | the Node scripts Clerkenwell's own conformance tests run |
 | `examples/notes` | a runnable walk-through of the framework over one note, and a server of notes |
-| `examples/ops` | a workspace daemon and CLI that contribute `clerkenwell-fs-ops`' operations to Clapham through `clerkenwell-clapham`, with Clapham conformance and composition tests |
 | `examples/operations` | Clerkenwell's operations over a store of tasks, called through their catalogue and assembled into Clapham's CLI and MCP server, and the fixture Clapham's conformance harness drives through every front end |
 | `tools/public-api` | each crate's public API record |
 | `tools/release` | the one version every crate and package is released at, and the contracts a patch release keeps |
@@ -92,8 +83,7 @@ entity's replicas, which `CollaborationDrafts` of `@clerkenwell/client/replica` 
 
 A change carries the history blocks each document needs with its conditional write.
 SQLite checks the versions and commits the blocks, envelopes and log in one transaction.
-The file adapter checks all versions under the write lock and makes the blocks durable
-before publishing the change. A change that reads its own journal sees its pending blocks.
+A change that reads its own journal sees its pending blocks.
 
 `write_together` declares documents the change must write. It takes held versions as
 optimistic bases and fetches missing bases with `read_many`. The final comparison fences
@@ -174,99 +164,9 @@ whose journal names a block the storage does not hold, fails to read, or holds o
 `verify` and `inspect` apply the same check to the documents they inspect. The check writes
 nothing.
 
-`PortableWorkspace` of `clerkenwell-portable` keeps one store, its log documents and its blobs
-in a working side, where they are edited, and in portable files, which hold a copy that alone
-recovers them. A `Working` is the working side: the working storage of the store's documents, a
-log store, a blob store and the leases that fence the last two. The seal's digest covers the
-documents, the log documents and the blobs. A write of the files copies all three, an open
-compares the log documents with the store's documents and replaces both in one adoption, and
-`prepare_close` closes the working side's leases to writes, so each write of a log document or a
-blob is refused as `leases_closed` until the workspace is resumed or opened again. The files hold a seal, which names a verified
-state of the store by its digest and names the seal before it, and, while a working storage
-writes changes after that state, a mark, which names the working storage and the seal it started
-from. The working storage holds its own identity and a record of the seal it last agreed and the
-position in its change log the files have reached. `PortableWorkspace::create` takes storage that
-holds no envelope of any entity, and a name its `CollaborationStores` does not hold, seals the files at the store's first state, and
-registers the store once the seal and the record are written.
-`write_files` refuses with `portable_files_changed` unless the files hold the agreed seal and no
-mark of another writer. Sealed files must hold the state their seal names, and take the mark
-before they change; files the working storage has marked must still hold its mark. The write
-then keeps the copy as `copy_to` does. The position is recorded once the copy succeeds, so a write that failed is run
-again from the position before it. One write of a store's files runs at a time, and edits through
-`PortableWorkspace::service` do not wait for a write. `status` reports `Behind` while the working
-storage holds changes the files lack, `Current` once the files hold every change under the mark,
-and `Sealed` while they hold the sealed state, with the failure of the last write until a write
-succeeds. From a write refused as `portable_files_changed` until a write succeeds, it reports
-`Changed`. The caller chooses the name and both storages, and chooses when `write_files` runs.
-
-`PortableWorkspace::open` opens the store that files hold, and registers the working storage once
-the two storages agree. The files must hold a seal of the store's name in a format the release
-reads, every document whole, and, when they hold no mark, the state their seal names. `open`
-then compares the working storage with the files, document by document, and decides by which
-side holds changes the other lacks; it reads no time. A proposal, or the decision of a proposal,
-that the working storage holds and the files lack is a change the files lack.
-
-| The working storage | The files | `open` |
-|---|---|---|
-| holds nothing, and no record | sealed, without a mark | builds the store from the files |
-| holds nothing the files lack | hold later changes | replaces the working storage with the files' state |
-| agrees with the files | any seal that follows the store's | records the seal the files hold |
-| holds later changes | hold the seal last agreed, and nothing the working storage lacks | keeps the working storage; the next `write_files` compares every document |
-| holds later changes | hold later changes | refuses with `portable_diverged` |
-
-A proposal, the decision of a proposal or a proposal policy that the working storage holds of a
-document and the files lack is a change of the working storage. A document that the files hold
-deleted takes its proposals with it.
-
-A working storage is built or replaced apart from what it holds: `open` copies the files into
-the working storage's replacement, verifies the copy, reads the files again, and the working
-storage then takes the replacement and its record in one step. That step is refused as
-`portable_working_changed` when the working storage's change log has grown since `open` first
-read it, and a record that `open` writes names that first position, so a change another writer
-keeps during an open is neither replaced nor skipped by the next `write_files`. A failure before
-that step leaves the working storage as it was, and a working storage that is replaced keeps its
-identity. A working storage that holds a document that is not whole is replaced when the files
-hold everything it holds, and is otherwise refused as `portable_working_damaged`.
-`open` also refuses files that hold no seal, which a directory that does not exist is
-(`portable_files_unsealed`), metadata in another format (`portable_format_unsupported`), files
-of another store (`portable_files_replaced`), files that are not whole
-(`portable_files_incomplete`), a working storage that holds documents and no record
-(`portable_working_damaged`), and files under the mark of another working storage
-(`portable_files_marked`). A refusal is a `PortableRefusal`, which carries each document that
-differs when the refusal compared the two storages, and it registers no store and changes no
-document of either storage. `PortableWorkspace::take_over` opens files under another working
-storage's mark and replaces that mark with the mark of the working storage it is given; it
-refuses changes on both sides as `open` does.
-
-`PortableWorkspace::prepare_close` takes the store and seals its files. From the call, every clone
-of the store's service is refused a write as `collaboration_store_closing`; a write operation
-that began before the call ends first, and a refused operation writes nothing. The files are
-then brought to what the working storage holds, as `write_files` brings them, and verified:
-every document whole and the digest the working storage's. Files under the store's mark take a
-seal that names the state and follows the seal before it, the mark is removed, and the working
-storage records the seal. Files that were sealed and hold every change keep their seal. The
-result is a `PreparedClose`. `resume` returns the store, which accepts writes from the sealed
-state. `release` gives up both storages and the store's name in its set and writes to neither
-storage; a clone of the released store's service is refused a write as
-`collaboration_store_released`, including after the name is opened again. Dropping a
-`PreparedClose` resumes the store's writes and drops the store. A preparation that fails returns
-the store with the error, and `status` reports the error. After a failure before the seal is
-published the store accepts writes. After a failure once the seal is published the store refuses
-writes until `prepare_close` succeeds, which then records the seal the files hold as `open` does.
-A host that closes several stores prepares each and releases them once all are prepared.
-
-`SqliteCollaborationStorage` is a working storage, and builds its replacement in a database
-beside its own. `SqliteWorking` is a `Working` whose documents and log documents are held in one
-database, which an adoption replaces in one transaction. A `Database` holds its file against
-every other connection for as long as it or a clone of it lives: a second `Database::open` of the
-file fails with `database_held`, whichever process asks, and the operating system releases the
-hold when the process exits. The exclusions a workspace keeps in its process's memory therefore
-cover every writer of the database. `PortableFiles` names the storage the
-store's documents are copied into, the `SealStorage` of the seal and the mark, and the log
-store, the blob store and the leases of the files. `FileSeals` keeps the seal and the mark as files of
-the root of the workspace's files, apart from every document. The hold of
-`FileCollaborationStorage` excludes a second process that asks for the hold on the directory. `held` creates a root that does not exist, and `held_existing` refuses one, so a
-store is opened without creating its directory.
+A `Database` of `clerkenwell-sqlite` holds its file against every other connection for as long as
+it or a clone of it lives: a second `Database::open` of the file fails with `database_held`,
+whichever process asks, and the operating system releases the hold when the process exits.
 
 A session host grants access to a document's history through `ProjectionHost::history_store`.
 The `document.watch` reply identifies the subscription and starting cursor. Each

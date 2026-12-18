@@ -775,8 +775,6 @@ pub struct LoggedChange {
 /// feature: its tests implement the suite's `Harness` and invoke
 /// `collaboration_storage_conformance!`.
 ///
-/// For a file-backed store, register
-/// [`FileCollaborationStorage`](../clerkenwell_fs_kernel/collaboration_storage/struct.FileCollaborationStorage.html).
 /// For a store held in a SQLite database, register
 /// [`SqliteCollaborationStorage`](../clerkenwell_sqlite/struct.SqliteCollaborationStorage.html).
 /// The [consumer example](https://github.com/thirtytwobits/london/blob/main/examples/micro/src/list.rs)

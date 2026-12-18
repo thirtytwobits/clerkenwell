@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+### Breaking
+
+- `clerkenwell-fs-kernel`, `clerkenwell-fs-workspace`, `clerkenwell-fs-logs`,
+  `clerkenwell-fs-upgrades`, `clerkenwell-fs-ops` and `clerkenwell-portable` are removed, with
+  the filesystem contract. A store is kept in SQLite or in an application's own adapter of
+  `CollaborationStoragePort`.
+- `clerkenwell-sqlite` depends only on `clerkenwell-store` and `clerkenwell-events`.
+  `Database::open` takes the crate's `Durability` and returns a `StoreResult`; a refusal as
+  `database_held` carries the code in its `data`. `SqliteLogStore` and `SqliteWorking` are
+  removed, and `SqliteCollaborationStorage` is not a `WorkingStorage`. A database is in format 3,
+  and `Database::open` refuses a database in format 2.
+
 ## 0.29.0
 
 ### Breaking

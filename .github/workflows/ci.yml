@@ -59,30 +59,17 @@ jobs:
       - name: Test
         run: cargo test --workspace --all-features --locked
 
-  filesystem-consumer:
-    name: File-backed consumer across releases
-    runs-on: ubuntu-26.04
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@v7
-      - run: rustup toolchain install 1.95.0 --profile minimal
-      - uses: Swatinem/rust-cache@v2
-      - run: python3 conformance/filesystem/verify.py
-        env:
-          RUSTUP_TOOLCHAIN: 1.95.0
-          CARGO_TARGET_DIR: ${{ github.workspace }}/target
-
   windows:
-    name: Windows workspace storage
+    name: Windows SQLite storage
     runs-on: windows-2025
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
       - run: rustup toolchain install 1.99.0 --profile minimal --component clippy
       - uses: Swatinem/rust-cache@v2
-      - run: cargo +1.99.0 clippy -p "clerkenwell-fs-*" -p clerkenwell-sqlite -p clerkenwell-example-fs-ops --all-targets --all-features --locked -- -D warnings
-      - run: cargo +1.99.0 test -p "clerkenwell-fs-*" -p clerkenwell-sqlite -p clerkenwell-example-fs-ops --all-features --locked
-      - run: cargo +1.99.0 doc -p "clerkenwell-fs-*" -p clerkenwell-sqlite -p clerkenwell-example-fs-ops --all-features --locked --no-deps
+      - run: cargo +1.99.0 clippy -p clerkenwell-sqlite --all-targets --all-features --locked -- -D warnings
+      - run: cargo +1.99.0 test -p clerkenwell-sqlite --all-features --locked
+      - run: cargo +1.99.0 doc -p clerkenwell-sqlite --all-features --locked --no-deps
 
   clippy:
     name: Clippy

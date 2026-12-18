@@ -1,6 +1,6 @@
 [package]
 name = "clerkenwell-sqlite"
-description = "Collaboration envelopes and log documents kept in one SQLite database"
+description = "Collaboration envelopes kept in one SQLite database"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,18 +10,11 @@ publish = false
 
 [dependencies]
 clerkenwell-events = { path = "../clerkenwell-events" }
-clerkenwell-fs-kernel = { path = "../clerkenwell-fs-kernel" }
-clerkenwell-fs-logs = { path = "../clerkenwell-fs-logs" }
-clerkenwell-portable = { path = "../clerkenwell-portable" }
 clerkenwell-store = { path = "../clerkenwell-store" }
-jiff.workspace = true
 rusqlite.workspace = true
 serde_json.workspace = true
-uuid.workspace = true
+sha2 = "0.11.0"
 
 [dev-dependencies]
-clerkenwell-notebook = { path = "../clerkenwell-notebook" }
-clerkenwell-fs-logs = { path = "../clerkenwell-fs-logs", features = ["conformance"] }
 clerkenwell-store = { path = "../clerkenwell-store", features = ["conformance"] }
-rusqlite = { workspace = true, features = ["limits"] }
 tempfile.workspace = true

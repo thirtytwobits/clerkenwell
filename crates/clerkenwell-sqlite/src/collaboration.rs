@@ -4,13 +4,13 @@
 
 use crate::database::Database;
 use clerkenwell_events::Principal;
-use clerkenwell_fs_kernel::hashing::sha256_hex;
 use clerkenwell_store::{
     CollaborationAuditEvent, CollaborationAuditQuery, CollaborationAuditRecord,
     CollaborationDocumentId, CollaborationStoragePort, EnvelopeWrite, JournalPosition,
-    LoggedChange, StoreError, StoreResult, StoredEnvelope, WorkingStorage,
+    LoggedChange, StoreError, StoreResult, StoredEnvelope,
 };
 use rusqlite::{params, OptionalExtension, TransactionBehavior};
+use sha2::{Digest, Sha256};
 
 /// The start of each place [`CollaborationStoragePort::preserve`] names.
 const EVIDENCE: &str = "evidence/";
@@ -23,12 +23,6 @@ const EVIDENCE: &str = "evidence/";
 /// row holds the version the writer read, and appends the write's entries to the change log. A
 /// source is the document's entity and resource with a `/` between them, each `%` and `/` of the
 /// entity percent-encoded.
-///
-/// As a [`WorkingStorage`], its identity is the identity the database was given when it was
-/// created, and its record is kept in the database, in a row no envelope or change-log entry
-/// shares. Its replacement is a database beside its own, and an adoption replaces the log
-/// documents the database holds with the replacement database's, in the transaction that
-/// replaces its envelopes.
 #[derive(Debug, Clone)]
 pub struct SqliteCollaborationStorage {
     database: Database,
@@ -50,6 +44,14 @@ fn named(source: &str) -> Option<(String, &str)> {
     let (entity, resource) = source.split_once('/')?;
     let entity = entity.replace("%2F", "/").replace("%25", "%");
     (source_of(&entity, resource) == source).then_some((entity, resource))
+}
+
+/// The SHA-256 of `bytes`, as lowercase hexadecimal.
+fn sha256_hex(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 /// The failure of `action` on storage.
@@ -462,99 +464,10 @@ impl CollaborationStoragePort for SqliteCollaborationStorage {
     }
 }
 
-impl WorkingStorage for SqliteCollaborationStorage {
-    fn identity(&self) -> StoreResult<String> {
-        self.database
-            .connection()
-            .query_row("SELECT identity FROM working_storage", [], |row| row.get(0))
-            .map_err(failed("read the identity of the database"))
-    }
-
-    fn record(&self) -> StoreResult<Option<Vec<u8>>> {
-        self.database
-            .connection()
-            .query_row("SELECT record FROM working_storage", [], |row| row.get(0))
-            .map_err(failed("read the record of the portable files"))
-    }
-
-    fn compare_and_record(&self, expected: Option<&[u8]>, bytes: &[u8]) -> StoreResult<bool> {
-        self.database
-            .connection()
-            .execute(
-                "UPDATE working_storage SET record = ?2 WHERE record IS ?1",
-                params![expected, bytes],
-            )
-            .map(|kept| kept == 1)
-            .map_err(failed("keep the record of the portable files"))
-    }
-
-    fn replacement(&self) -> StoreResult<Box<dyn WorkingStorage>> {
-        let replacement = self
-            .database
-            .replacement()
-            .map_err(|error| StoreError::internal(error.to_string()))?;
-        Ok(Box::new(Self::new(replacement)))
-    }
-
-    fn adopt(&self, expected: Option<&[u8]>, log_end: u64, record: &[u8]) -> StoreResult<bool> {
-        let path = self.database.replacement_path();
-        let named = path.to_str().ok_or_else(|| {
-            StoreError::internal(format!(
-                "The replacement database {} is not at a UTF-8 path.",
-                path.display()
-            ))
-        })?;
-        let mut connection = self.database.connection();
-        connection
-            .execute("ATTACH DATABASE ?1 AS replacement", [named])
-            .map_err(failed("attach the replacement database"))?;
-        let adopted = (|| {
-            let adopting = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let kept = adopting.execute(
-                "UPDATE working_storage SET record = ?2 WHERE record IS ?1",
-                params![expected, record],
-            )?;
-            let end: i64 = adopting.query_row(
-                "SELECT COALESCE(MAX(sequence), 0) FROM main.change_log",
-                [],
-                |row| row.get(0),
-            )?;
-            // Dropping the transaction leaves the record as it was.
-            if kept != 1 || end.cast_unsigned() != log_end {
-                return Ok(false);
-            }
-            for table in [
-                "envelope",
-                "history_block",
-                "change_log",
-                "log_document",
-                "log_record",
-            ] {
-                adopting.execute_batch(&format!(
-                    "DELETE FROM main.{table};
-                     INSERT INTO main.{table} SELECT * FROM replacement.{table};"
-                ))?;
-            }
-            adopting.commit()?;
-            Ok(true)
-        })();
-        connection
-            .execute("DETACH DATABASE replacement", [])
-            .map_err(failed("detach the replacement database"))?;
-        let adopted = adopted.map_err(failed("adopt the replacement database"))?;
-        if adopted {
-            // A replacement that is not removed here is removed when the next one is built.
-            let _ = crate::database::remove_database(&path);
-        }
-        Ok(adopted)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use clerkenwell_fs_kernel::durability::WriteDurability;
-    use clerkenwell_store::conformance::working::WorkingHarness;
+    use crate::database::Durability;
     use clerkenwell_store::conformance::Harness;
     use std::sync::{Mutex, PoisonError};
 
@@ -579,9 +492,8 @@ mod tests {
         fn storage(&self) -> Box<dyn CollaborationStoragePort> {
             let mut built = self.built.lock().unwrap_or_else(PoisonError::into_inner);
             let path = self.scratch.path().join(format!("{}.sqlite", built.len()));
-            let storage = SqliteCollaborationStorage::new(
-                Database::open(&path, WriteDurability::System).unwrap(),
-            );
+            let storage =
+                SqliteCollaborationStorage::new(Database::open(&path, Durability::System).unwrap());
             built.push(storage.clone());
             Box::new(storage)
         }
@@ -590,39 +502,6 @@ mod tests {
             let built = self.built.lock().unwrap_or_else(PoisonError::into_inner);
             built.last().unwrap().evidence(place).unwrap()
         }
-    }
-
-    impl WorkingHarness for SqliteHarness {
-        fn working(&self) -> Box<dyn WorkingStorage> {
-            let mut built = self.built.lock().unwrap_or_else(PoisonError::into_inner);
-            let path = self.scratch.path().join(format!("{}.sqlite", built.len()));
-            let storage = SqliteCollaborationStorage::new(
-                Database::open(&path, WriteDurability::System).unwrap(),
-            );
-            built.push(storage.clone());
-            Box::new(storage)
-        }
-    }
-
-    clerkenwell_store::working_storage_conformance!(harness = SqliteHarness::new());
-
-    /// A database opened again reports the identity it was given and the record it kept. The
-    /// first storage is dropped before the database is opened again.
-    #[test]
-    fn a_database_opened_again_keeps_its_identity_and_its_record() {
-        let scratch = tempfile::tempdir().unwrap();
-        let path = scratch.path().join("store.sqlite");
-        let open = || {
-            SqliteCollaborationStorage::new(Database::open(&path, WriteDurability::System).unwrap())
-        };
-        let first = open();
-        let identity = first.identity().unwrap();
-        assert!(first.compare_and_record(None, b"record").unwrap());
-        drop(first);
-
-        let again = open();
-        assert_eq!(again.identity().unwrap(), identity);
-        assert_eq!(again.record().unwrap(), Some(b"record".to_vec()));
     }
 
     clerkenwell_store::collaboration_storage_conformance!(harness = SqliteHarness::new());
@@ -661,9 +540,8 @@ mod tests {
     fn an_envelope_and_the_change_log_outlive_the_port_that_kept_them() {
         let scratch = tempfile::tempdir().unwrap();
         let path = scratch.path().join("store.sqlite");
-        let open = || {
-            SqliteCollaborationStorage::new(Database::open(&path, WriteDurability::System).unwrap())
-        };
+        let open =
+            || SqliteCollaborationStorage::new(Database::open(&path, Durability::System).unwrap());
         let document = CollaborationDocumentId::new("note", "a");
         let position = |generation| JournalPosition {
             incarnation: "first".into(),
