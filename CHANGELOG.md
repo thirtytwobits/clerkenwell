@@ -13,6 +13,9 @@
   `database_held` carries the code in its `data`. `SqliteLogStore` and `SqliteWorking` are
   removed, and `SqliteCollaborationStorage` is not a `WorkingStorage`. A database is in format 3,
   and `Database::open` refuses a database in format 2.
+- `Kind::Workspace` of `clerkenwell-operations` and `Contributor::unattributed` of
+  `clerkenwell-clapham` are removed. A `Contributor` calls each operation as the caller its
+  `GrantHost` maps the grant to.
 
 ## 0.29.0
 

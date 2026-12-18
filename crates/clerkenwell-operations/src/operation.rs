@@ -138,9 +138,6 @@ pub enum Kind {
     /// A projection, mutation or command of the application's definition,
     /// run by its server.
     Generated,
-    /// A workspace of files under its lease, which needs no server and
-    /// judges no principal.
-    Workspace,
 }
 
 /// An operation as a front end describes it to its callers.
@@ -457,7 +454,7 @@ mod tests {
         TypedOperation::new(
             "notes.note.length",
             "The length of a note's title.",
-            Kind::Workspace,
+            Kind::Recovery,
             Effect::Query,
             "notes:read",
             |call: Call, note: Note| async move {
@@ -481,7 +478,7 @@ mod tests {
         let described = operation.operation();
 
         assert_eq!(described.name, "notes.note.length");
-        assert_eq!(described.kind, Kind::Workspace);
+        assert_eq!(described.kind, Kind::Recovery);
         assert_eq!(described.scope, "notes:read");
         assert_eq!(described.input["required"], serde_json::json!(["title"]));
         assert_eq!(

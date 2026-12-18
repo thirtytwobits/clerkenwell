@@ -13,7 +13,6 @@ impl Visit for clerkenwell_clapham::Contributor
 impl std::fmt::Debug for clerkenwell_clapham::Contributor
 fn clerkenwell_clapham::Contributor::contribution(self) -> Contribution
 fn clerkenwell_clapham::Contributor::new(namespace: &str, host: Arc<dyn GrantHost>) -> Self
-fn clerkenwell_clapham::Contributor::unattributed(namespace: &str) -> Self
 struct clerkenwell_clapham::Forbidden
 derive clerkenwell_clapham::Forbidden: Clone, Debug, PartialEq
 field clerkenwell_clapham::Forbidden::details: Option<Value>
