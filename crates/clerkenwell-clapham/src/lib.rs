@@ -119,7 +119,7 @@ pub fn contribute<A: GeneratedHost>(
             operation,
             Generated {
                 entry,
-                host: Some(host.clone()),
+                host: host.clone(),
             },
         );
     }
@@ -128,8 +128,7 @@ pub fn contribute<A: GeneratedHost>(
 }
 
 /// The recovery operations over `authoring`'s stores, for a process that
-/// holds the workspace under the application's exclusivity and runs no
-/// server.
+/// holds the stores under the application's exclusivity and runs no server.
 pub fn contribute_held(
     authoring: AuthoringStates,
     host: Arc<dyn GrantHost>,
@@ -201,7 +200,7 @@ where
 pub struct Contributor {
     namespace: String,
     contribution: Contribution,
-    host: Option<Arc<dyn GrantHost>>,
+    host: Arc<dyn GrantHost>,
 }
 
 impl Contributor {
@@ -211,18 +210,7 @@ impl Contributor {
         Self {
             namespace: namespace.to_owned(),
             contribution: Contribution::new(namespace),
-            host: Some(host),
-        }
-    }
-
-    /// The contribution of `namespace`, each of whose operations is called
-    /// by no principal: for operations that judge none, which Clapham's
-    /// scopes and policies alone gate.
-    pub fn unattributed(namespace: &str) -> Self {
-        Self {
-            namespace: namespace.to_owned(),
-            contribution: Contribution::new(namespace),
-            host: None,
+            host,
         }
     }
 
@@ -237,7 +225,6 @@ impl std::fmt::Debug for Contributor {
         formatter
             .debug_struct("Contributor")
             .field("namespace", &self.namespace)
-            .field("attributed", &self.host.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -282,7 +269,7 @@ impl Visit for Contributor {
             contribution.typed_operation(typed, move |call: clapham::Call, input: I| {
                 let (operation, host) = (operation.clone(), host.clone());
                 async move {
-                    let (call, sink) = call_of(host.as_deref(), &call)?;
+                    let (call, sink) = call_of(&*host, &call)?;
                     operation
                         .call(call, input)
                         .await
@@ -296,13 +283,13 @@ impl Visit for Contributor {
 /// The handler of one generated operation.
 struct Generated {
     entry: Entry,
-    host: Option<Arc<dyn GrantHost>>,
+    host: Arc<dyn GrantHost>,
 }
 
 impl Handler for Generated {
     fn call(&self, call: clapham::Call) -> HandlerFuture<'_> {
         Box::pin(async move {
-            let (neutral, sink) = call_of(self.host.as_deref(), &call)?;
+            let (neutral, sink) = call_of(&*self.host, &call)?;
             self.entry
                 .call(neutral, call.input)
                 .await
@@ -364,20 +351,13 @@ impl Sink {
     }
 }
 
-/// `call` as an operation takes it, and the sink that keeps a refusal of
-/// its records. With a `host` the call is made by the caller its grant acts
-/// as; without one, by no principal.
-fn call_of(
-    host: Option<&dyn GrantHost>,
-    call: &clapham::Call,
-) -> Result<(Call, Sink), clapham::Refusal> {
-    let neutral = match host {
-        Some(host) => Call::new(
-            host.caller(&call.auth)
-                .ok_or_else(|| refusal(Refusal::unauthenticated()))?,
-        ),
-        None => Call::unattributed(),
-    };
+/// `call` as an operation takes it, made by the caller its grant acts as
+/// through `host`, and the sink that keeps a refusal of its records.
+fn call_of(host: &dyn GrantHost, call: &clapham::Call) -> Result<(Call, Sink), clapham::Refusal> {
+    let neutral = Call::new(
+        host.caller(&call.auth)
+            .ok_or_else(|| refusal(Refusal::unauthenticated()))?,
+    );
     let sink = Sink::default();
     let (records, kept) = (call.records.clone(), sink.clone());
     let records = Records::new(move |record| {
@@ -439,12 +419,11 @@ fn effect(effect: Effect) -> clapham::Effect {
     }
 }
 
-/// Where Clapham runs an operation: a recovery or workspace operation in
-/// the process that holds the workspace, any other in the daemon that runs
-/// the server.
+/// Where Clapham runs an operation: a recovery operation in the process that
+/// holds the store, any other in the daemon that runs the server.
 fn locality(kind: Kind) -> Locality {
     match kind {
-        Kind::Recovery | Kind::Workspace => Locality::Workspace,
+        Kind::Recovery => Locality::Workspace,
         Kind::Document | Kind::Generated => Locality::Daemon,
     }
 }

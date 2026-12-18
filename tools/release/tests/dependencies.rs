@@ -1,52 +1,81 @@
 //! Workspace crate dependency contracts.
 
-/// A crate, the filesystem crates it may build on, and the Clapham crates it may build on.
-type Policy = (
-    &'static str,
-    &'static [&'static str],
-    &'static [&'static str],
-);
+/// A library under `crates/` and the Clerkenwell and Clapham crates it may build on. A library
+/// builds on a crate below it in the stack, never on one beside or above it.
+type Policy = (&'static str, &'static [&'static str]);
 
-/// Dependency policies for the filesystem crates, and for the crates that build on their ports.
-const CRATES: &[Policy] = &[
-    ("clerkenwell-fs-kernel", &[], &[]),
-    ("clerkenwell-fs-logs", &["clerkenwell-fs-kernel"], &[]),
-    ("clerkenwell-fs-workspace", &["clerkenwell-fs-kernel"], &[]),
-    ("clerkenwell-fs-upgrades", &["clerkenwell-fs-kernel"], &[]),
+/// The dependency policy of every library under `crates/`.
+const LIBRARIES: &[Policy] = &[
+    ("clerkenwell-events", &[]),
+    ("clerkenwell-schema", &["clerkenwell-events"]),
     (
-        "clerkenwell-fs-ops",
-        &[
-            "clerkenwell-fs-kernel",
-            "clerkenwell-fs-workspace",
-            "clerkenwell-fs-upgrades",
-        ],
-        &["clapham"],
+        "clerkenwell-doc",
+        &["clerkenwell-events", "clerkenwell-schema"],
     ),
     (
-        "clerkenwell-portable",
-        &["clerkenwell-fs-kernel", "clerkenwell-fs-logs"],
-        &[],
+        "clerkenwell-store",
+        &[
+            "clerkenwell-doc",
+            "clerkenwell-events",
+            "clerkenwell-schema",
+        ],
     ),
     (
         "clerkenwell-sqlite",
-        &["clerkenwell-fs-kernel", "clerkenwell-fs-logs"],
-        &[],
+        &["clerkenwell-events", "clerkenwell-store"],
+    ),
+    (
+        "clerkenwell-session",
+        &[
+            "clerkenwell-events",
+            "clerkenwell-schema",
+            "clerkenwell-store",
+        ],
+    ),
+    (
+        "clerkenwell-axum",
+        &[
+            "clerkenwell-events",
+            "clerkenwell-session",
+            "clerkenwell-store",
+        ],
+    ),
+    (
+        "clerkenwell-tauri",
+        &[
+            "clerkenwell-axum",
+            "clerkenwell-events",
+            "clerkenwell-session",
+        ],
+    ),
+    (
+        "clerkenwell-operations",
+        &[
+            "clerkenwell-axum",
+            "clerkenwell-events",
+            "clerkenwell-schema",
+            "clerkenwell-session",
+            "clerkenwell-store",
+        ],
+    ),
+    (
+        "clerkenwell-clapham",
+        &[
+            "clapham",
+            "clerkenwell-axum",
+            "clerkenwell-operations",
+            "clerkenwell-session",
+        ],
+    ),
+    ("clerkenwell-codegen", &["clerkenwell-schema"]),
+    ("clerkenwell-notebook", &["clerkenwell-schema"]),
+    (
+        "clerkenwell-conformance",
+        &["clerkenwell-doc", "clerkenwell-schema"],
     ),
 ];
 
-/// Dependency policies for the filesystem examples.
-const EXAMPLES: &[Policy] = &[(
-    "clerkenwell-example-fs-ops",
-    &["clerkenwell-fs-kernel", "clerkenwell-fs-ops"],
-    &[
-        "clapham",
-        "clapham-cli",
-        "clapham-conformance",
-        "clapham-mcp-server",
-    ],
-)];
-
-/// Crate families a filesystem crate never builds on: the products and frameworks above it.
+/// Crate families a library never builds on: the products and frameworks above it.
 const FORBIDDEN_PREFIXES: &[&str] = &["primrose-", "battersea-"];
 
 /// `cargo metadata` for the workspace, without its dependencies.
@@ -74,54 +103,51 @@ fn is_library(package: &serde_json::Value) -> bool {
     })
 }
 
-/// Every direct dependency of each released crate, by name and kind.
+/// Each library builds, as a normal dependency, only on the Clerkenwell and Clapham crates its
+/// policy names, and every library has a policy.
 #[test]
-fn workspace_crates_respect_their_dependency_boundaries() -> Result<(), Box<dyn std::error::Error>>
+fn libraries_build_only_on_the_crates_their_policies_name() -> Result<(), Box<dyn std::error::Error>>
 {
     let metadata = metadata()?;
     let packages = metadata["packages"].as_array().ok_or("No packages")?;
     let mut errors = Vec::new();
-    let policies = CRATES.iter().chain(EXAMPLES);
-    for (name, allowed, clapham) in policies.clone() {
-        let package = packages
-            .iter()
-            .find(|package| package["name"] == *name)
-            .ok_or_else(|| format!("{name} is not a workspace package"))?;
-        for dependency in package["dependencies"].as_array().into_iter().flatten() {
-            let dependency = dependency["name"].as_str().unwrap_or_default();
+    for package in packages.iter().filter(|package| is_library(package)) {
+        let name = package["name"].as_str().ok_or("Missing package name")?;
+        let Some((_, allowed)) = LIBRARIES.iter().find(|(known, _)| *known == name) else {
+            errors.push(format!("{name} has no dependency policy"));
+            continue;
+        };
+        for dependency in package["dependencies"]
+            .as_array()
+            .ok_or("No dependencies")?
+        {
+            // A dependency without a kind is a normal one, which a consumer builds.
+            if !dependency["kind"].is_null() {
+                continue;
+            }
+            let other = dependency["name"]
+                .as_str()
+                .ok_or("Missing dependency name")?;
             if FORBIDDEN_PREFIXES
                 .iter()
-                .any(|prefix| dependency.starts_with(prefix))
+                .any(|prefix| other.starts_with(prefix))
             {
-                errors.push(format!("{name} must not build on {dependency}"));
-            } else if (dependency.starts_with("clerkenwell-fs-") && !allowed.contains(&dependency))
-                || (dependency.starts_with("clapham") && !clapham.contains(&dependency))
+                errors.push(format!("{name} must not build on {other}"));
+            } else if (other.starts_with("clerkenwell-") || other.starts_with("clapham"))
+                && !allowed.contains(&other)
             {
-                errors.push(format!("{name} may not build on {dependency}"));
+                errors.push(format!("{name} may not build on {other}"));
             }
         }
     }
-    for package in packages {
-        let name = package["name"].as_str().unwrap_or_default();
-        let governed = policies.clone().any(|(known, ..)| *known == name);
-        if !governed && is_library(package) {
-            if !name.starts_with("clerkenwell-") {
-                errors.push(format!("{name} must use the clerkenwell- crate prefix"));
-            }
-            for dependency in package["dependencies"]
-                .as_array()
-                .ok_or("No dependencies")?
-            {
-                let other = dependency["name"]
-                    .as_str()
-                    .ok_or("Missing dependency name")?;
-                if other.starts_with("clerkenwell-fs-") {
-                    errors.push(format!("{name} may not build on {other}"));
-                }
-            }
-        }
-        if name.starts_with("clerkenwell-fs-") && !governed {
-            errors.push(format!("{name} has no dependency policy in the workspace"));
+    for (name, _) in LIBRARIES {
+        if !packages
+            .iter()
+            .any(|package| package["name"] == *name && is_library(package))
+        {
+            errors.push(format!(
+                "{name} has a policy and is not a library under crates/"
+            ));
         }
     }
     if errors.is_empty() {

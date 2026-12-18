@@ -67,8 +67,7 @@ impl CollaborationService {
     /// holds an envelope whose journal it lacks. An envelope of this store
     /// that does not name its document is refused, and `target` keeps what it
     /// held for that document. A copy that fails is run
-    /// again from the cursor it was given, and settles each document
-    /// `target` already holds as this store does. Each envelope the copy keeps logs,
+    /// again from the cursor it was given. Each envelope the copy keeps logs,
     /// in `target`'s change log, the journal events the envelope adds to
     /// `target`. A service opened on `target` under this store's name serves
     /// what this store serves. `target` has no other writer while the copy
@@ -178,21 +177,17 @@ impl CollaborationService {
         let kept = self.storage.read(&source)?;
         let copied = target.read(&target.source(document))?;
         let version = copied.as_ref().map(|copied| copied.version.as_str());
-        // A target that already holds what the copy would write may hold it
-        // from a write that failed before it was durable, so the copy
-        // settles the document in place of the write.
         let Some(kept) = kept else {
             return match version {
                 Some(version) if !target.compare_and_remove(document, version)? => {
                     Err(moved(document))
                 }
-                Some(_) => Ok(()),
-                None => target.settle(document),
+                _ => Ok(()),
             };
         };
         let (_, head) = identified(self.storage.as_ref(), &source, &kept.bytes)?;
         if copied.as_ref().map(|copied| &copied.bytes) == Some(&kept.bytes) {
-            return target.settle(document);
+            return Ok(());
         }
         let known = copied
             .as_ref()

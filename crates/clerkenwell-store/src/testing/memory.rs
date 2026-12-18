@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 use crate::{
     CollaborationAuditQuery, CollaborationAuditRecord, CollaborationDocumentId,
     CollaborationStoragePort, EnvelopeWrite, JournalPosition, LoggedChange, StoreError,
-    StoreResult, StoredEnvelope, WorkingStorage,
+    StoreResult, StoredEnvelope,
 };
 
 #[derive(Debug, Default)]
@@ -29,23 +29,6 @@ struct MemoryState {
     withhold_stamps: bool,
     lose_swaps: bool,
     fail_swaps: bool,
-    /// The identity the port gives as a working storage, once it has given
-    /// one.
-    identity: Option<String>,
-    /// The record the port keeps as a working storage.
-    record: Option<Vec<u8>>,
-    /// The storage a replacement of this port's contents is built in.
-    replacement: Option<MemoryStorage>,
-}
-
-/// Keeps `bytes` in `kept` when `kept` holds `expected`, and returns whether
-/// it kept them.
-fn swap(kept: &mut Option<Vec<u8>>, expected: Option<&[u8]>, bytes: &[u8]) -> bool {
-    let stands = kept.as_deref() == expected;
-    if stands {
-        *kept = Some(bytes.to_vec());
-    }
-    stands
 }
 
 /// Envelopes kept in memory under counter versions, whose stamp is the
@@ -292,10 +275,6 @@ impl CollaborationStoragePort for MemoryStorage {
             .collect())
     }
 
-    fn settle(&self, _: &CollaborationDocumentId) -> StoreResult<()> {
-        Ok(())
-    }
-
     fn discard_audit_before(&self, unix_ms: u128) -> StoreResult<usize> {
         let mut state = self.state();
         state.writes += 1;
@@ -304,53 +283,6 @@ impl CollaborationStoragePort for MemoryStorage {
             .audit
             .retain(|record| record.timestamp_unix_ms >= unix_ms);
         Ok(kept - state.audit.len())
-    }
-}
-
-impl WorkingStorage for MemoryStorage {
-    fn identity(&self) -> StoreResult<String> {
-        Ok(self
-            .state()
-            .identity
-            .get_or_insert_with(|| uuid::Uuid::new_v4().to_string())
-            .clone())
-    }
-
-    fn record(&self) -> StoreResult<Option<Vec<u8>>> {
-        Ok(self.state().record.clone())
-    }
-
-    fn compare_and_record(&self, expected: Option<&[u8]>, bytes: &[u8]) -> StoreResult<bool> {
-        Ok(swap(&mut self.state().record, expected, bytes))
-    }
-
-    fn replacement(&self) -> StoreResult<Box<dyn WorkingStorage>> {
-        let replacement = MemoryStorage::default();
-        self.state().replacement = Some(replacement.clone());
-        Ok(Box::new(replacement))
-    }
-
-    fn adopt(&self, expected: Option<&[u8]>, log_end: u64, record: &[u8]) -> StoreResult<bool> {
-        let mut state = self.state();
-        if state.record.as_deref() != expected || state.changes.len() as u64 != log_end {
-            return Ok(false);
-        }
-        let replacement = state.replacement.take().ok_or_else(|| {
-            StoreError::internal("The working storage was given no replacement to adopt.")
-        })?;
-        let mut built = replacement.state();
-        state.envelopes = std::mem::take(&mut built.envelopes);
-        // A version this storage gave before the adoption names no adopted
-        // envelope.
-        let state = &mut *state;
-        for envelope in state.envelopes.values_mut() {
-            state.next_version += 1;
-            envelope.version = state.next_version.to_string();
-        }
-        state.blocks = std::mem::take(&mut built.blocks);
-        state.changes = std::mem::take(&mut built.changes);
-        state.record = Some(record.to_vec());
-        Ok(true)
     }
 }
 
@@ -381,13 +313,6 @@ mod tests {
         }
     }
 
-    impl crate::conformance::working::WorkingHarness for MemoryHarness {
-        fn working(&self) -> Box<dyn WorkingStorage> {
-            Box::new(MemoryStorage::default())
-        }
-    }
-
-    crate::working_storage_conformance!(harness = MemoryHarness::default());
     crate::collaboration_storage_conformance!(harness = MemoryHarness::default());
     crate::collaboration_merge_conformance!(harness = MemoryHarness::default());
     crate::collaboration_soundness_conformance!(harness = MemoryHarness::default());

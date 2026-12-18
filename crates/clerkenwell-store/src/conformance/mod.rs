@@ -17,16 +17,12 @@
 //! [`collaboration_soundness_conformance!`](crate::collaboration_soundness_conformance)`(harness = ...)`
 //! runs [`soundness`]: the check that a storage holds each of its documents
 //! whole, over storages the harness builds.
-//!
-//! [`working_storage_conformance!`](crate::working_storage_conformance)`(harness = ...)`
-//! runs [`working`]: the rules of [`WorkingStorage`](crate::WorkingStorage).
 
 pub mod merge;
 mod model;
 pub mod property;
 pub mod rules;
 pub mod soundness;
-pub mod working;
 
 use crate::{
     CollaborationAuditEvent, CollaborationAuditQuery, CollaborationAuditRecord,
@@ -88,7 +84,6 @@ macro_rules! collaboration_storage_conformance {
             writers_at_once_log_an_entry_for_each_write_the_port_keeps,
             reads_change_nothing,
             entities_names_each_entity_the_port_keeps_an_envelope_of,
-            settling_a_document_changes_nothing_the_port_holds,
         );
         #[test]
         fn the_port_agrees_with_the_reference_model() {
@@ -164,34 +159,6 @@ macro_rules! collaboration_soundness_conformance {
             #[test]
             fn $rule() {
                 $crate::conformance::soundness::$rule(&$harness);
-            }
-        )*
-    };
-}
-
-/// Runs the rules of [`WorkingStorage`](crate::WorkingStorage) as one test
-/// per rule, over the [`working::WorkingHarness`] `expr`. Each test
-/// evaluates `expr` afresh.
-#[macro_export]
-macro_rules! working_storage_conformance {
-    (harness = $harness:expr) => {
-        $crate::working_storage_conformance!(@rules $harness;
-            a_working_storage_given_nothing_keeps_no_record,
-            each_working_storage_keeps_one_identity_of_its_own,
-            a_record_is_kept_only_over_the_record_the_writer_read,
-            the_record_is_kept_apart_from_the_envelopes,
-            a_replacement_holds_nothing_and_is_kept_apart,
-            adopting_replaces_the_documents_and_keeps_the_identity,
-            adopting_over_another_record_changes_nothing,
-            adopting_over_a_change_log_that_moved_changes_nothing,
-            a_version_given_before_an_adoption_keeps_no_write_after_it,
-        );
-    };
-    (@rules $harness:expr; $($rule:ident),* $(,)?) => {
-        $(
-            #[test]
-            fn $rule() {
-                $crate::conformance::working::$rule(&$harness);
             }
         )*
     };

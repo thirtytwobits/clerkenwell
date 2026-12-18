@@ -73,7 +73,6 @@ derive clerkenwell_operations::Kind: Clone, Copy, Debug, Deserialize, Eq, Hash, 
 variant clerkenwell_operations::Kind::Document
 variant clerkenwell_operations::Kind::Generated
 variant clerkenwell_operations::Kind::Recovery
-variant clerkenwell_operations::Kind::Workspace
 const clerkenwell_operations::NAMESPACE: &str
 struct clerkenwell_operations::Operation
 derive clerkenwell_operations::Operation: Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize

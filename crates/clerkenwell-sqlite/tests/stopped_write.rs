@@ -2,8 +2,7 @@
 //!
 //! What a database holds after the process writing to it is stopped during a write.
 
-use clerkenwell_fs_kernel::durability::WriteDurability;
-use clerkenwell_sqlite::{Database, SqliteCollaborationStorage};
+use clerkenwell_sqlite::{Database, Durability, SqliteCollaborationStorage};
 use clerkenwell_store::{CollaborationDocumentId, CollaborationStoragePort, JournalPosition};
 use std::io::{BufRead, BufReader};
 use std::path::Path;
@@ -23,7 +22,7 @@ fn document() -> CollaborationDocumentId {
 }
 
 fn open(path: &Path) -> SqliteCollaborationStorage {
-    SqliteCollaborationStorage::new(Database::open(path, WriteDurability::System).unwrap())
+    SqliteCollaborationStorage::new(Database::open(path, Durability::System).unwrap())
 }
 
 /// The envelope a writer keeps on its `turn`: the turn, repeated.

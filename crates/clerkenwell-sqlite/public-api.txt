@@ -1,22 +1,17 @@
 # The public API of clerkenwell_sqlite. Written by `cargo run -p clerkenwell-public-api`.
-# Types named from: clerkenwell_fs_kernel, clerkenwell_fs_logs, clerkenwell_portable, clerkenwell_store
+# Types named from: clerkenwell_store
 
 struct clerkenwell_sqlite::Database { .. }
 derive clerkenwell_sqlite::Database: Clone
 impl fmt::Debug for clerkenwell_sqlite::Database
-fn clerkenwell_sqlite::Database::open(path: &Path, durability: WriteDurability) -> KernelResult<Self>
+fn clerkenwell_sqlite::Database::open(path: &Path, durability: Durability) -> StoreResult<Self>
+enum clerkenwell_sqlite::Durability
+derive clerkenwell_sqlite::Durability: Clone, Copy, Debug, Eq, PartialEq
+variant clerkenwell_sqlite::Durability::Device
+variant clerkenwell_sqlite::Durability::System
 struct clerkenwell_sqlite::SqliteCollaborationStorage { .. }
 derive clerkenwell_sqlite::SqliteCollaborationStorage: Clone, Debug
 impl CollaborationStoragePort for clerkenwell_sqlite::SqliteCollaborationStorage
-impl WorkingStorage for clerkenwell_sqlite::SqliteCollaborationStorage
 fn clerkenwell_sqlite::SqliteCollaborationStorage::evidence(&self, place: &str) -> StoreResult<Option<Vec<u8>>>
 fn clerkenwell_sqlite::SqliteCollaborationStorage::new(database: Database) -> Self
-struct clerkenwell_sqlite::SqliteLogStore { .. }
-impl LogStore for clerkenwell_sqlite::SqliteLogStore
-impl fmt::Debug for clerkenwell_sqlite::SqliteLogStore
-fn clerkenwell_sqlite::SqliteLogStore::new(database: Database, leases: Arc<dyn Leases>, clock: WallClock) -> Self
-struct clerkenwell_sqlite::SqliteWorking { .. }
-derive clerkenwell_sqlite::SqliteWorking: Clone, Debug
-impl Working for clerkenwell_sqlite::SqliteWorking
-fn clerkenwell_sqlite::SqliteWorking::new(database: Database, blobs: Arc<dyn BlobStore>, leases: Arc<dyn Leases>, clock: WallClock) -> Self
 const clerkenwell_sqlite::reason_codes::DATABASE_HELD: &str

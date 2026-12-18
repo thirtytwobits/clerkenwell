@@ -1,14 +1,11 @@
-//! A store kept on one adapter is copied into storage on another. Among memory, files and a
-//! SQLite database, a copy holds what the store holds and reports the store's digest.
+//! A store kept on one adapter is copied into storage on another. Between memory and a SQLite
+//! database, a copy holds what the store holds and reports the store's digest.
 use clerkenwell_events::{ActorKind, ChangeEvent, Principal};
 use clerkenwell_example_operations::{
     model::GENERATED_COLLABORATION_SPECS, peer_key, task, validate, COMMIT_POLICY, TASK,
     TASKS_STORE,
 };
-use clerkenwell_fs_kernel::{
-    collaboration_storage::FileCollaborationStorage, durability::WriteDurability, WallClock,
-};
-use clerkenwell_sqlite::{Database, SqliteCollaborationStorage};
+use clerkenwell_sqlite::{Database, Durability, SqliteCollaborationStorage};
 use clerkenwell_store::testing::MemoryStorage;
 use clerkenwell_store::{
     CollaborationAttribution, CollaborationDocumentEdit, CollaborationDocumentRead,
@@ -26,7 +23,6 @@ const TASKS: [&str; 5] = ["a", "b", "c", "d", "e"];
 #[derive(Debug, Clone, Copy)]
 enum Adapter {
     Memory,
-    Files,
     Sqlite,
 }
 
@@ -37,7 +33,7 @@ struct Store {
 }
 
 impl Store {
-    /// A store on `adapter`, which keeps what it keeps in files under `at`.
+    /// A store on `adapter`, which keeps a database under `at`.
     fn open(adapter: Adapter, at: &Path) -> Self {
         fn over(storage: impl CollaborationStoragePort + Clone + 'static) -> Store {
             Store {
@@ -55,18 +51,8 @@ impl Store {
         std::fs::create_dir_all(at).unwrap();
         match adapter {
             Adapter::Memory => over(MemoryStorage::default()),
-            Adapter::Files => over(
-                FileCollaborationStorage::new(
-                    &at.join("files"),
-                    WriteDurability::System,
-                    WallClock::new(|| std::time::UNIX_EPOCH),
-                )
-                .unwrap()
-                .with_records_at(&at.join("records"))
-                .unwrap(),
-            ),
             Adapter::Sqlite => over(SqliteCollaborationStorage::new(
-                Database::open(&at.join("store.sqlite"), WriteDurability::System).unwrap(),
+                Database::open(&at.join("store.sqlite"), Durability::System).unwrap(),
             )),
         }
     }
@@ -183,22 +169,15 @@ fn assert_same(origin: &Store, copy: &Store, what: &str) {
 /// copy reports, the envelopes and the journal of the store, and a copy made from that copy
 /// into empty storage on the third adapter holds what the first store holds.
 ///
-/// The test runs every order of memory, files and a SQLite database as the first, second and
-/// third. The second is copied whole after four tasks are created and edited, and then follows
+/// The test runs memory and a SQLite database in turn as the first, second and third, so that
+/// each copy is from one adapter into the other. The second is copied whole after four tasks are created and edited, and then follows
 /// the first store's log over a task changed, one created, one deleted and created again, one
 /// deleted, and one with a proposal opened on it. Each copy must report the position of the
 /// last entry of the first store's log.
 #[test]
 fn a_store_on_any_adapter_is_copied_into_storage_on_any_other() {
-    use Adapter::{Files, Memory, Sqlite};
-    for order in [
-        [Memory, Files, Sqlite],
-        [Memory, Sqlite, Files],
-        [Files, Memory, Sqlite],
-        [Files, Sqlite, Memory],
-        [Sqlite, Memory, Files],
-        [Sqlite, Files, Memory],
-    ] {
+    use Adapter::{Memory, Sqlite};
+    for order in [[Memory, Sqlite, Memory], [Sqlite, Memory, Sqlite]] {
         let scratch = tempfile::tempdir().unwrap();
         let place = |name: &str| scratch.path().join(name);
         let [origin, copy, third] = [
@@ -232,32 +211,4 @@ fn a_store_on_any_adapter_is_copied_into_storage_on_any_other() {
             .expect("a copy of the copy");
         assert_same(&origin, &third, &format!("{order:?}, the third storage"));
     }
-}
-
-/// An envelope file changed on disk, by a writer that is no store, changes the digest a
-/// service computes from storage.
-///
-/// The file is written again as the same JSON, indented, so it holds the same document.
-#[test]
-fn an_envelope_file_changed_on_disk_changes_the_digest_computed_from_storage() {
-    let scratch = tempfile::tempdir().unwrap();
-    let store = Store::open(Adapter::Files, scratch.path());
-    create(&store.service, "a");
-    edit(&store.service, "a", "first", "First.");
-    let digest = store.service.digest_of_storage().expect("a digest");
-    let read = store.service.read_document(TASK, &task("a")).unwrap();
-
-    let file = store.storage.source(&task("a"));
-    let envelope: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
-    std::fs::write(&file, serde_json::to_vec_pretty(&envelope).unwrap()).unwrap();
-
-    let reopened = Store::open(Adapter::Files, scratch.path());
-    assert_eq!(
-        reopened.service.read_document(TASK, &task("a")).unwrap(),
-        read
-    );
-    assert_ne!(
-        reopened.service.digest_of_storage().expect("a digest"),
-        digest
-    );
 }

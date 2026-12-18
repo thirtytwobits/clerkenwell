@@ -110,10 +110,6 @@ impl CollaborationStoragePort for Tampered {
         self.kept.audit(query)
     }
 
-    fn settle(&self, document: &CollaborationDocumentId) -> StoreResult<()> {
-        self.kept.settle(document)
-    }
-
     fn discard_audit_before(&self, unix_ms: u128) -> StoreResult<usize> {
         self.kept.discard_audit_before(unix_ms)
     }

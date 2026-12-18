@@ -1,5 +1,28 @@
 # Changelog
 
+## Unreleased
+
+### Breaking
+
+- `clerkenwell-fs-kernel`, `clerkenwell-fs-workspace`, `clerkenwell-fs-logs`,
+  `clerkenwell-fs-upgrades`, `clerkenwell-fs-ops` and `clerkenwell-portable` are removed, with
+  the filesystem contract. A store is kept in SQLite or in an application's own adapter of
+  `CollaborationStoragePort`.
+- `clerkenwell-sqlite` depends only on `clerkenwell-store` and `clerkenwell-events`.
+  `Database::open` takes the crate's `Durability` and returns a `StoreResult`; a refusal as
+  `database_held` carries the code in its `data`. `SqliteLogStore` and `SqliteWorking` are
+  removed, and `SqliteCollaborationStorage` is not a `WorkingStorage`. A database is in format 3,
+  and `Database::open` refuses a database in format 2.
+- `Kind::Workspace` of `clerkenwell-operations` and `Contributor::unattributed` of
+  `clerkenwell-clapham` are removed. A `Contributor` calls each operation as the caller its
+  `GrantHost` maps the grant to.
+- `WorkingStorage`, `working_storage_conformance!`, `CollaborationStoragePort::settle`,
+  `CollaborationStores::register_once` and `unregistered` are removed from `clerkenwell-store`, with
+  `CollaborationService`'s `name`, `log_end`, `log_cursor`, `close_to_writes`,
+  `reopen_to_writes`, `release` and `unjournalled_ahead_of`. A store does not refuse a write as
+  `collaboration_store_closing` or `collaboration_store_released`. `WallClock::rfc3339`,
+  `WallClock::epoch_ms` and `clock::utc_rfc3339` are removed.
+
 ## 0.29.0
 
 ### Breaking
@@ -384,7 +407,7 @@
   and `documentDelete`.
 - The blob conformance suite runs over a collaborative document's blobs, which `FileBlobStore`
   keeps under a layout that registers the document's entity with no files.
-  [`docs/filesystem-contract.md`](docs/filesystem-contract.md#blobs) describes where.
+  [`docs/filesystem-contract.md`](https://github.com/thirtytwobits/clerkenwell/blob/v0.28.0/docs/filesystem-contract.md#blobs) describes where.
 
 ### Fixed
 
