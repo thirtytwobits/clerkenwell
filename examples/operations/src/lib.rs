@@ -26,9 +26,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use clerkenwell_axum::RpcFailure;
 use clerkenwell_doc::CollaborationReplica;
 use clerkenwell_events::{ChangeEvent, Principal};
+use clerkenwell_rpc::RpcFailure;
 use clerkenwell_schema::CollaborationExchangeMode;
 use clerkenwell_session::transport::ProjectionErrorCode;
 use clerkenwell_session::{

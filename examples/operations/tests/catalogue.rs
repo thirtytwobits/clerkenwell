@@ -4,13 +4,13 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
-use clerkenwell_axum::ProjectionServer;
 use clerkenwell_events::{ActorKind, Principal};
 use clerkenwell_example_operations::operations::{self, TasksOperations};
 use clerkenwell_example_operations::Tasks;
 use clerkenwell_operations::{
     Call, Catalogue, Category, Dispatch, DocumentInput, Kind, Records, Refusal, VisitInputs,
 };
+use clerkenwell_rpc::ProjectionServer;
 use clerkenwell_session::Caller;
 use clerkenwell_store::WallClock;
 use schemars::generate::SchemaSettings;

@@ -293,8 +293,8 @@ proposals.
 
 ## Serving WebSocket connections
 
-`ProjectionServer` serves the host over the session protocol, and its router accepts WebSocket
-connections at a path:
+`ProjectionServer` serves the host over the session protocol, and `clerkenwell_axum::router`
+accepts WebSocket connections to it at a path:
 
 <!-- source: examples/notes/src/bin/notes-server.rs -->
 ```rust
@@ -307,11 +307,15 @@ async fn main() -> std::io::Result<()> {
     );
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", arguments.port)).await?;
     println!("ws://{}/projections", listener.local_addr()?);
-    axum::serve(listener, server.router("/projections", writer_named_in)).await
+    axum::serve(
+        listener,
+        clerkenwell_axum::router(server, "/projections", writer_named_in),
+    )
+    .await
 }
 ```
 
-The second argument of `router` authenticates a connection: it names the principal of an
+The third argument of `router` authenticates a connection: it names the principal of an
 upgrade request, and the router refuses a request it names none for. The example trusts a
 query parameter. An application authenticates the request and returns the principal it
 authenticated, with its kind:

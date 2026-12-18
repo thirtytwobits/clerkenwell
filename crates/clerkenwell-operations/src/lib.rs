@@ -44,7 +44,7 @@ mod scope;
 
 use std::sync::Arc;
 
-use clerkenwell_axum::ProjectionServer;
+use clerkenwell_rpc::ProjectionServer;
 use clerkenwell_session::AuthoringStates;
 use clerkenwell_store::CollaborationStores;
 

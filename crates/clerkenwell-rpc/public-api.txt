@@ -1,0 +1,22 @@
+# The public API of clerkenwell_rpc. Written by `cargo run -p clerkenwell-public-api`.
+# Types named from: clerkenwell_events, clerkenwell_session, futures_util, serde_json
+
+struct clerkenwell_rpc::Admission<A: ProjectionHost> { .. }
+impl<A> fn clerkenwell_rpc::Admission::serve<I, O, T, E>(self, incoming: I, outgoing: O, principal: Principal) -> impl Future<Output = ()> + Send + 'static where I: Stream<Item = Result<T, E>> + Send + 'static, O: Sink<String> + Send + 'static, T: std::ops::Deref<Target = str> + Send + 'static, E: 'static, where A: ProjectionHost<Failure = RpcFailure> + Send + 'static, A::Snapshot: 'static, A::Patch: Sync + 'static, A::Delivery: Sync + 'static, A::MutationResult: 'static, A::CommandResult: 'static, A::Announcement: 'static,
+struct clerkenwell_rpc::ProjectionServer<A: ProjectionHost> { .. }
+impl<A> fn clerkenwell_rpc::ProjectionServer::admit(self: &Arc<Self>) -> Result<Admission<A>, ServerStopping> where A: ProjectionHost<Failure = RpcFailure> + Send + 'static, A::Snapshot: 'static, A::Patch: Sync + 'static, A::Delivery: Sync + 'static, A::MutationResult: 'static, A::CommandResult: 'static, A::Announcement: 'static,
+impl<A> fn clerkenwell_rpc::ProjectionServer::application(&self) -> &A where A: ProjectionHost<Failure = RpcFailure> + Send + 'static, A::Snapshot: 'static, A::Patch: Sync + 'static, A::Delivery: Sync + 'static, A::MutationResult: 'static, A::CommandResult: 'static, A::Announcement: 'static,
+impl<A> async fn clerkenwell_rpc::ProjectionServer::command(self: &Arc<Self>, caller: &Caller, command: &str, params: Value, encode: impl FnOnce(&A::CommandResult) -> serde_json::Result<Value> + Send + 'static) -> Result<Modified<Value>, RpcFailure> where A: ProjectionHost<Failure = RpcFailure> + Send + 'static, A::Snapshot: 'static, A::Patch: Sync + 'static, A::Delivery: Sync + 'static, A::MutationResult: 'static, A::CommandResult: 'static, A::Announcement: 'static,
+impl<A> async fn clerkenwell_rpc::ProjectionServer::mutate(&self, caller: &Caller, mutation: &str, params: Value, encode: impl FnOnce(&A::MutationResult) -> serde_json::Result<Value>) -> Result<Modified<Value>, RpcFailure> where A: ProjectionHost<Failure = RpcFailure> + Send + 'static, A::Snapshot: 'static, A::Patch: Sync + 'static, A::Delivery: Sync + 'static, A::MutationResult: 'static, A::CommandResult: 'static, A::Announcement: 'static,
+impl<A> fn clerkenwell_rpc::ProjectionServer::new(application: A, publication_window: NonZeroUsize, command_limit: NonZeroUsize) -> Arc<Self> where A: ProjectionHost<Failure = RpcFailure> + Send + 'static, A::Snapshot: 'static, A::Patch: Sync + 'static, A::Delivery: Sync + 'static, A::MutationResult: 'static, A::CommandResult: 'static, A::Announcement: 'static,
+impl<A> async fn clerkenwell_rpc::ProjectionServer::shut_down(&self) where A: ProjectionHost<Failure = RpcFailure> + Send + 'static, A::Snapshot: 'static, A::Patch: Sync + 'static, A::Delivery: Sync + 'static, A::MutationResult: 'static, A::CommandResult: 'static, A::Announcement: 'static,
+struct clerkenwell_rpc::RpcFailure { .. }
+derive clerkenwell_rpc::RpcFailure: Clone, Debug, PartialEq
+impl ProjectionFailure for clerkenwell_rpc::RpcFailure
+fn clerkenwell_rpc::RpcFailure::new(code: ProjectionErrorCode, message: impl Into<String>, details: Option<Value>) -> Self
+struct clerkenwell_rpc::ServerStopping
+derive clerkenwell_rpc::ServerStopping: Clone, Copy, Debug, Eq, PartialEq
+impl std::error::Error for clerkenwell_rpc::ServerStopping
+impl std::fmt::Display for clerkenwell_rpc::ServerStopping
+#[cfg(feature = "testing")] use clerkenwell_rpc::testing::WIRE_PROTOCOL_RECORD = clerkenwell_session::testing::WIRE_PROTOCOL_RECORD
+#[cfg(feature = "testing")] fn clerkenwell_rpc::testing::wire_protocol() -> Value

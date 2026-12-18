@@ -21,12 +21,12 @@ use std::sync::{Arc, Mutex, PoisonError};
 use clapham::{
     Contribution, Evidence, Handler, HandlerFuture, Locality, OAuthContext, Outcome, ResourcePolicy,
 };
-use clerkenwell_axum::ProjectionServer;
 use clerkenwell_operations::{
     Call, CatalogueError, Category, Dispatch, DocumentInput, DocumentScope, Effect, Entry,
     GeneratedHost, Kind, Operation, OperationsHost, Records, Refusal, TypedOperation, Visit,
     VisitInputs, NAMESPACE,
 };
+use clerkenwell_rpc::ProjectionServer;
 use clerkenwell_session::{AuthoringStates, Caller};
 use schemars::{JsonSchema, Schema};
 use serde::de::DeserializeOwned;

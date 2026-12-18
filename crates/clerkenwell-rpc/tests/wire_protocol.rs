@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use clerkenwell_axum::testing::{wire_protocol, WIRE_PROTOCOL_RECORD};
+use clerkenwell_rpc::testing::{wire_protocol, WIRE_PROTOCOL_RECORD};
 
 #[test]
 fn the_wire_protocol_matches_its_record() {
@@ -18,7 +18,7 @@ fn the_wire_protocol_matches_its_record() {
     assert!(
         recorded == text,
         "{} differs from the wire protocol. Run \
-         `CLERKENWELL_WRITE_RECORDS=1 cargo test -p clerkenwell-axum --test wire_protocol` \
+         `CLERKENWELL_WRITE_RECORDS=1 cargo test -p clerkenwell-rpc --test wire_protocol` \
          to rewrite it.",
         path.display()
     );

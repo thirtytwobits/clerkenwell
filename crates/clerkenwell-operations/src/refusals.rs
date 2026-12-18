@@ -1,6 +1,6 @@
 //! The codes Clerkenwell's operations refuse with, and their categories.
 
-use clerkenwell_axum::RpcFailure;
+use clerkenwell_rpc::RpcFailure;
 use clerkenwell_session::transport::ProjectionErrorCode;
 use clerkenwell_session::ProjectionFailure;
 use clerkenwell_store::{StoreError, StoreErrorKind};

@@ -8,7 +8,6 @@ use clapham::{
     Bounds, Cancellation, Category, ComposeOptions, ComposedSet, CompositionCode, Configuration,
     Evidence, ExecutionMode, Exposure, OAuthContext, Outcome, RecordSink, Refusal,
 };
-use clerkenwell_axum::ProjectionServer;
 use clerkenwell_clapham::GrantHost;
 use clerkenwell_events::{ActorKind, Principal};
 use clerkenwell_example_operations::operations::{
@@ -16,6 +15,7 @@ use clerkenwell_example_operations::operations::{
 };
 use clerkenwell_example_operations::Tasks;
 use clerkenwell_operations::{DocumentScope, Invalid, OperationsHost, Unavailable};
+use clerkenwell_rpc::ProjectionServer;
 use clerkenwell_session::{Caller, ConnectionId};
 use clerkenwell_store::{CollaborationCandidate, WallClock};
 use futures_util::{SinkExt, StreamExt};
@@ -1136,7 +1136,7 @@ async fn subscribe(socket: &mut Socket, id: u64, projection: &str, params: Value
 async fn a_subscriber_takes_the_change_of_an_edit_and_of_a_mutation_made_through_the_operations() {
     let server = server();
     let set = composed(server.clone());
-    let router = server.clone().router("/projections", |_| {
+    let router = clerkenwell_axum::router(server.clone(), "/projections", |_| {
         Some(Principal::new("subscriber", ActorKind::Human))
     });
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
@@ -1254,7 +1254,7 @@ async fn history_watch_and_blame_deliver_the_same_accepted_record() {
     assert_eq!(initial["records"].as_array().unwrap().len(), 1);
     let after = initial["through"].clone();
     let input = json!({"entity":"Task","id":"task-1","after":after});
-    let router = server.clone().router("/events", |_| {
+    let router = clerkenwell_axum::router(server.clone(), "/events", |_| {
         Some(Principal::new("reader", ActorKind::Human))
     });
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1286,14 +1286,11 @@ async fn history_watch_and_blame_deliver_the_same_accepted_record() {
     assert_eq!(next(&mut socket).await["params"]["kind"], "end");
     let (mut tx, requests) = futures_channel::mpsc::channel(4);
     let (responses, mut rx) = futures_channel::mpsc::channel(4);
-    let frames = server
-        .clone()
-        .try_serve_frames(
-            requests.map(Ok::<_, std::convert::Infallible>),
-            responses,
-            Principal::new("reader", ActorKind::Human),
-        )
-        .unwrap();
+    let frames = server.clone().admit().unwrap().serve(
+        requests.map(Ok::<_, std::convert::Infallible>),
+        responses,
+        Principal::new("reader", ActorKind::Human),
+    );
     let driver = tokio::spawn(frames);
     tx.send(request(3, input.clone()).into_text().unwrap().to_string())
         .await
@@ -1354,7 +1351,7 @@ async fn a_session_reviewer_observes_and_accepts_a_clapham_agents_proposal() {
     let read = result(&set, "clerkenwell.document.get", task("task-1")).await;
     let mut edited = read["document"].clone();
     edited["title"] = json!("Reviewed");
-    let router = server.router("/events", |_| {
+    let router = clerkenwell_axum::router(server, "/events", |_| {
         Some(Principal::new("reviewer", ActorKind::Human))
     });
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1639,15 +1636,11 @@ async fn a_session_reverses_changes_and_reports_an_unreachable_document_as_refus
     let private = retitle(&set, owner, PRIVATE_TASK, "Replanned").await;
     let (mut tx, incoming) = futures_channel::mpsc::channel(4);
     let (out, mut rx) = futures_channel::mpsc::channel(4);
-    let driver = tokio::spawn(
-        server
-            .try_serve_frames(
-                incoming.map(Ok::<_, std::convert::Infallible>),
-                out,
-                Principal::new("person", ActorKind::Human),
-            )
-            .unwrap(),
-    );
+    let driver = tokio::spawn(server.admit().unwrap().serve(
+        incoming.map(Ok::<_, std::convert::Infallible>),
+        out,
+        Principal::new("person", ActorKind::Human),
+    ));
 
     let request = revert("undo", &[&edit, &private]);
     let reverted = frame_request(&mut tx, &mut rx, "document.revert", request).await;
@@ -1670,15 +1663,11 @@ async fn a_session_creates_and_deletes_a_document_and_reverses_the_deletion() {
     let set = composed(server.clone());
     let (mut tx, incoming) = futures_channel::mpsc::channel(4);
     let (out, mut rx) = futures_channel::mpsc::channel(4);
-    let driver = tokio::spawn(
-        server
-            .try_serve_frames(
-                incoming.map(Ok::<_, std::convert::Infallible>),
-                out,
-                Principal::new("person", ActorKind::Human),
-            )
-            .unwrap(),
-    );
+    let driver = tokio::spawn(server.admit().unwrap().serve(
+        incoming.map(Ok::<_, std::convert::Infallible>),
+        out,
+        Principal::new("person", ActorKind::Human),
+    ));
 
     let create = creation("task-trip", "plan", "Plan the trip");
     let created = frame_request(&mut tx, &mut rx, "document.create", create).await;
@@ -1755,15 +1744,11 @@ async fn session_proposals_can_be_read_rejected_and_withdrawn() {
     let propose = json!({"entity":"Task","id":"task-1","draft":{"edited":edited,"base_frontier_base64":read["accepted_frontier_base64"]}});
     let (mut tx, incoming) = futures_channel::mpsc::channel(4);
     let (out, mut rx) = futures_channel::mpsc::channel(4);
-    let driver = tokio::spawn(
-        server
-            .try_serve_frames(
-                incoming.map(Ok::<_, std::convert::Infallible>),
-                out,
-                Principal::new("author", ActorKind::Agent),
-            )
-            .unwrap(),
-    );
+    let driver = tokio::spawn(server.admit().unwrap().serve(
+        incoming.map(Ok::<_, std::convert::Infallible>),
+        out,
+        Principal::new("author", ActorKind::Agent),
+    ));
     for decision in ["withdraw", "reject"] {
         let open = frame_request(&mut tx, &mut rx, "document.propose", propose.clone()).await;
         let mut input = task("task-1");
@@ -1822,15 +1807,11 @@ async fn authoring_presence_ends_on_unsubscribe_and_disconnect() {
     let set = composed(server.clone());
     let (mut tx, incoming) = futures_channel::mpsc::channel(4);
     let (out, mut rx) = futures_channel::mpsc::channel(4);
-    let driver = tokio::spawn(
-        server
-            .try_serve_frames(
-                incoming.map(Ok::<_, std::convert::Infallible>),
-                out,
-                Principal::new("subscriber", ActorKind::Human),
-            )
-            .unwrap(),
-    );
+    let driver = tokio::spawn(server.admit().unwrap().serve(
+        incoming.map(Ok::<_, std::convert::Infallible>),
+        out,
+        Principal::new("subscriber", ActorKind::Human),
+    ));
     async fn agent_edit(set: &ComposedSet, title: &str) -> Result<Outcome, Refusal> {
         let read = result(set, "clerkenwell.document.get", task("task-1")).await;
         let mut edited = read["document"].clone();

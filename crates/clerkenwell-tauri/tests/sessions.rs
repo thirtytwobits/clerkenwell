@@ -4,8 +4,8 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use clerkenwell_axum::ProjectionServer;
 use clerkenwell_events::{ActorKind, Principal};
+use clerkenwell_rpc::ProjectionServer;
 use clerkenwell_tauri::testing;
 use serde_json::{json, Value};
 use tauri::ipc::{CallbackFn, InvokeBody};
@@ -15,7 +15,7 @@ use tauri::webview::InvokeRequest;
 use tauri::{AppHandle, Manager, Webview, WebviewUrl, WebviewWindowBuilder};
 use tokio::sync::mpsc;
 
-#[path = "../../clerkenwell-axum/tests/support/protocol.rs"]
+#[path = "../../clerkenwell-rpc/tests/support/protocol.rs"]
 mod protocol;
 use protocol::{closed, connect, increment, next, start, Counters};
 

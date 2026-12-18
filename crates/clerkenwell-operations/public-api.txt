@@ -1,5 +1,5 @@
 # The public API of clerkenwell_operations. Written by `cargo run -p clerkenwell-public-api`.
-# Types named from: clerkenwell_axum, clerkenwell_events, clerkenwell_schema, clerkenwell_session, clerkenwell_store, schemars, serde, serde_json
+# Types named from: clerkenwell_events, clerkenwell_rpc, clerkenwell_schema, clerkenwell_session, clerkenwell_store, schemars, serde, serde_json
 
 struct clerkenwell_operations::Call { .. }
 impl fmt::Debug for clerkenwell_operations::Call

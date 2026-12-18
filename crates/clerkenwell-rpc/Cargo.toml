@@ -1,0 +1,28 @@
+[package]
+name = "clerkenwell-rpc"
+description = "Projection sessions as JSON-RPC over ordered text frames"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+clerkenwell-store = { path = "../clerkenwell-store" }
+clerkenwell-events = { path = "../clerkenwell-events" }
+clerkenwell-session = { path = "../clerkenwell-session" }
+futures-util = { version = "0.3.32", default-features = false, features = ["sink", "std"] }
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio = { version = "1.50.0", features = ["sync", "macros", "rt"] }
+
+[features]
+# The wire-protocol record, for Clerkenwell's own tests.
+testing = ["clerkenwell-session/testing"]
+
+[dev-dependencies]
+futures-channel = { version = "0.3.32", features = ["sink"] }
+clerkenwell-rpc = { path = ".", features = ["testing"] }
+clerkenwell-schema = { path = "../clerkenwell-schema" }
+tokio = { version = "1.50.0", features = ["macros", "net", "rt-multi-thread", "test-util", "time"] }

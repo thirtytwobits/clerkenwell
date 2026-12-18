@@ -2,10 +2,10 @@
 //! address clients connect to.
 
 use clap::Parser;
-use clerkenwell_axum::ProjectionServer;
 use clerkenwell_example_notes::server::{
     writer_named_in, NotesServer, COMMAND_LIMIT, PUBLICATION_WINDOW,
 };
+use clerkenwell_rpc::ProjectionServer;
 use clerkenwell_session::MonotonicClock;
 use clerkenwell_store::WallClock;
 
@@ -27,5 +27,9 @@ async fn main() -> std::io::Result<()> {
     );
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", arguments.port)).await?;
     println!("ws://{}/projections", listener.local_addr()?);
-    axum::serve(listener, server.router("/projections", writer_named_in)).await
+    axum::serve(
+        listener,
+        clerkenwell_axum::router(server, "/projections", writer_named_in),
+    )
+    .await
 }

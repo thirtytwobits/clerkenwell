@@ -1,5 +1,5 @@
 # The public API of clerkenwell_tauri. Written by `cargo run -p clerkenwell-public-api`.
-# Types named from: clerkenwell_axum, clerkenwell_events, clerkenwell_session, tauri
+# Types named from: clerkenwell_events, clerkenwell_rpc, clerkenwell_session, tauri
 
 const clerkenwell_tauri::PLUGIN: &str
 fn clerkenwell_tauri::init<R, A>(server: Arc<ProjectionServer<A>>, principal: impl Fn(&Webview<R>) -> Option<Principal> + Send + Sync + 'static) -> TauriPlugin<R> where R: Runtime, A: ProjectionHost<Failure = RpcFailure> + Send + 'static, A::Snapshot: 'static, A::Patch: Sync + 'static, A::Delivery: Sync + 'static, A::MutationResult: 'static, A::CommandResult: 'static, A::Announcement: 'static,

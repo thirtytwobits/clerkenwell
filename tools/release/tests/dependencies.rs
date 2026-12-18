@@ -33,7 +33,7 @@ const LIBRARIES: &[Policy] = &[
         ],
     ),
     (
-        "clerkenwell-axum",
+        "clerkenwell-rpc",
         &[
             "clerkenwell-events",
             "clerkenwell-session",
@@ -41,18 +41,26 @@ const LIBRARIES: &[Policy] = &[
         ],
     ),
     (
+        "clerkenwell-axum",
+        &[
+            "clerkenwell-events",
+            "clerkenwell-rpc",
+            "clerkenwell-session",
+        ],
+    ),
+    (
         "clerkenwell-tauri",
         &[
-            "clerkenwell-axum",
             "clerkenwell-events",
+            "clerkenwell-rpc",
             "clerkenwell-session",
         ],
     ),
     (
         "clerkenwell-operations",
         &[
-            "clerkenwell-axum",
             "clerkenwell-events",
+            "clerkenwell-rpc",
             "clerkenwell-schema",
             "clerkenwell-session",
             "clerkenwell-store",
@@ -62,8 +70,8 @@ const LIBRARIES: &[Policy] = &[
         "clerkenwell-clapham",
         &[
             "clapham",
-            "clerkenwell-axum",
             "clerkenwell-operations",
+            "clerkenwell-rpc",
             "clerkenwell-session",
         ],
     ),
@@ -148,42 +156,6 @@ fn libraries_build_only_on_the_crates_their_policies_name() -> Result<(), Box<dy
             errors.push(format!(
                 "{name} has a policy and is not a library under crates/"
             ));
-        }
-    }
-    if errors.is_empty() {
-        Ok(())
-    } else {
-        Err(errors.join("\n").into())
-    }
-}
-
-/// A library takes `clerkenwell-axum` without the WebSocket server. Cargo gives a build every
-/// feature any of its crates asks for, so a library that asked for the server would build it into
-/// each of its consumers. A library's tests may ask for the server: no consumer builds them.
-#[test]
-fn libraries_leave_the_websocket_server_to_their_consumers(
-) -> Result<(), Box<dyn std::error::Error>> {
-    let metadata = metadata()?;
-    let packages = metadata["packages"].as_array().ok_or("No packages")?;
-    let mut errors = Vec::new();
-    for package in packages.iter().filter(|package| is_library(package)) {
-        let name = package["name"].as_str().ok_or("Missing package name")?;
-        for dependency in package["dependencies"]
-            .as_array()
-            .ok_or("No dependencies")?
-        {
-            // A dependency without a kind is a normal one, which a consumer builds.
-            if dependency["name"] != "clerkenwell-axum" || !dependency["kind"].is_null() {
-                continue;
-            }
-            let features = dependency["features"].as_array().ok_or("No features")?;
-            if dependency["uses_default_features"] != false
-                || features.iter().any(|feature| feature == "websocket")
-            {
-                errors.push(format!(
-                    "{name} must take clerkenwell-axum without its WebSocket server"
-                ));
-            }
         }
     }
     if errors.is_empty() {

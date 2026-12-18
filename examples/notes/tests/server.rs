@@ -4,13 +4,13 @@ use std::collections::VecDeque;
 use std::convert::Infallible;
 use std::sync::Arc;
 
-use clerkenwell_axum::ProjectionServer;
 use clerkenwell_doc::CollaborationReplica;
 use clerkenwell_events::{ActorKind, Principal};
 use clerkenwell_example_notes::server::{
     writer_named_in, NotesServer, COMMAND_LIMIT, PUBLICATION_WINDOW,
 };
 use clerkenwell_example_notes::NOTE;
+use clerkenwell_rpc::ProjectionServer;
 use clerkenwell_store::CollaborationDocumentId;
 use futures_channel::mpsc;
 use futures_util::{SinkExt, StreamExt};
@@ -88,11 +88,11 @@ impl Client {
         let (send, incoming) = mpsc::channel(8);
         let (outgoing, receive) = mpsc::channel(8);
         let principal = Principal::new(writer, ActorKind::Human);
-        tokio::spawn(
-            server
-                .try_serve_frames(incoming.map(Ok::<_, Infallible>), outgoing, principal)
-                .expect("an admitted session"),
-        );
+        tokio::spawn(server.admit().expect("an admitted session").serve(
+            incoming.map(Ok::<_, Infallible>),
+            outgoing,
+            principal,
+        ));
         Self {
             socket: Socket::Ipc { send, receive },
             requests: 0,
@@ -211,7 +211,7 @@ async fn start() -> (String, Arc<ProjectionServer<NotesServer>>) {
         .await
         .expect("a listener");
     let address = listener.local_addr().expect("an address");
-    let router = server.clone().router("/projections", writer_named_in);
+    let router = clerkenwell_axum::router(server.clone(), "/projections", writer_named_in);
     tokio::spawn(async move { axum::serve(listener, router).await.expect("serve") });
     (format!("ws://{address}/projections"), server)
 }

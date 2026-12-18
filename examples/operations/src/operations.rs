@@ -9,10 +9,10 @@ use std::future::{ready, Ready};
 use std::sync::Arc;
 
 use clapham::{Configuration, Exposure, OAuthContext};
-use clerkenwell_axum::ProjectionServer;
 use clerkenwell_clapham::{document_policies, Forbidden, GrantHost};
 use clerkenwell_events::{ActorKind, Principal};
 use clerkenwell_operations::{DocumentScope, Invalid, OperationsHost};
+use clerkenwell_rpc::ProjectionServer;
 use clerkenwell_session::{Caller, MonotonicClock};
 use clerkenwell_store::{CollaborationCandidate, WallClock};
 

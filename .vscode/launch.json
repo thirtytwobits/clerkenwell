@@ -121,6 +121,7 @@
                 "clerkenwell-doc",
                 "clerkenwell-events",
                 "clerkenwell-notebook",
+                "clerkenwell-rpc",
                 "clerkenwell-schema",
                 "clerkenwell-session",
                 "clerkenwell-store",

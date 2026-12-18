@@ -1,5 +1,5 @@
 # The public API of clerkenwell_clapham. Written by `cargo run -p clerkenwell-public-api`.
-# Types named from: clapham, clerkenwell_axum, clerkenwell_operations, clerkenwell_session, serde_json
+# Types named from: clapham, clerkenwell_operations, clerkenwell_rpc, clerkenwell_session, serde_json
 
 struct clerkenwell_clapham::ContributionError
 derive clerkenwell_clapham::ContributionError: Clone, Debug, Eq, PartialEq

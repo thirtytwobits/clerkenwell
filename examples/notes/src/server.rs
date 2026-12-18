@@ -12,8 +12,8 @@ use std::sync::Arc;
 
 use axum::http::request::Parts;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
-use clerkenwell_axum::RpcFailure;
 use clerkenwell_events::{ActorKind, ChangeEvent, Principal};
+use clerkenwell_rpc::RpcFailure;
 use clerkenwell_session::transport::ProjectionErrorCode;
 use clerkenwell_session::{
     AuthoringStates, Caller, Held, ModificationCounter, Modified, MonotonicClock, NumberedSnapshot,
